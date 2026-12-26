@@ -939,8 +939,21 @@ local function refresh(e, all)
 	if not kids.ready then
 		return
 	end
+	-- ([KIT_BOARD_LAID] the rules' marks for this player, over everyone's)
+	local lay = e:shown("own_laid")
+	lay = type(lay) == "table" and lay.piece and lay or {}
+	local function over(all, own)
+		local l = {}
+		for _, t in ipairs({all or {}, own or {}}) do
+			for k, v in pairs(t) do
+				l[k] = v
+			end
+		end
+		return l
+	end
 	local d = {params = e.params, kids = {}, seats = seats_of(e),
-		tops = e.params.each_seat and K.board_tops(e.id) or nil, state = {marks = e.state.marks, labels = e.state.labels}}
+		tops = e.params.each_seat and K.board_tops(e.id) or nil,
+		state = {marks = over(e.state.marks, lay.marks), labels = over(e.state.labels, lay.labels)}}
 	-- (hide_moves: as this player sees it)
 	local view = e:shown("view")
 	view = type(view) == "table" and view.pieces and view or e.gone and e.seen or {}
@@ -959,6 +972,11 @@ local function refresh(e, all)
 		e.pick, e.held, e.last = nil, nil, nil
 	end
 	b:index()
+	for id, m in pairs(lay.pieces or {}) do
+		if b.ids[tonumber(id)] then
+			b.ids[tonumber(id)].mark = m
+		end
+	end
 	e.faces = {}
 	local own = e:shown("mine")
 	for id, f in pairs(type(own) == "table" and own or {}) do
@@ -1111,20 +1129,11 @@ local function truth(e)
 	draw_marks(e)
 end
 
--- The piece this player laid (confirm), waiting: its id (of one from a supply what
--- they know is where from); nil: none, or it is not sure which
+-- The piece this player laid (confirm), waiting: its id; nil: none
 local function laid(e)
-	local mine = nil
-	for id, q in pairs(e.laid and e.P or {}) do
-		local o = q.was and (id == e.laid or q.was == e.laid) and e.b:info(q.spot)
-		if o and (o.seat == 0 or o.seat == my_seat(e)) then
-			if mine then
-				return nil
-			end
-			mine = id
-		end
-	end
-	return mine
+	local l = e:shown("own_laid")
+	l = type(l) == "table" and l.piece or nil
+	return l and e.P[l] and e.P[l].was and l or nil
 end
 
 -- [KIT_BOARD_DRAG_ONLY] Where one held was, while it is: its look again, dim, on its
@@ -1143,7 +1152,6 @@ end
 
 -- A wish to the server, shown as done
 local function wish(e, id, to)
-	e.laid = id
 	local b = e.b
 	local may = lit(e)
 	e.asked = e.asked + 1
@@ -1202,7 +1210,8 @@ local part = {
 			end
 			draw_marks(e)
 		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" or
-				key == "marks" or key == "labels" or key == "view" or key == "last" then
+				key == "marks" or key == "labels" or key == "view" or key == "last" or
+				key == "own_laid" then
 			-- (all done: the pieces come apart from it, the last view till then)
 			if key == "view" then
 				local v = e:shown("view")

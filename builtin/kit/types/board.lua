@@ -192,8 +192,8 @@ end
 
 -- The row of the piece this player has laid tentatively (confirm); nil: none
 local function laid(c, by)
-	local r = c.board:row(c.state.laid[by])
-	return r and r.was and r
+	local p = c.board:laid(by)
+	return p and c.board:row(p.id)
 end
 
 local function answer(c, by, v)
@@ -220,7 +220,6 @@ local function confirm(c, by, over)
 		return not over and refuse(c, by, why)
 	end
 	local to, p, again = r.spot, b:before(r)
-	c.state.laid[by] = nil
 	ok, why = may_land(c, by, p, to, spots_for(c, by, p))
 	if ok then
 		move(c, by, p, to, over)
@@ -305,14 +304,15 @@ local function put_back(c, by)
 	local r, o = b:row(l.id), b:info(l.from)
 	c.state.last[by] = nil
 	b.d.by = by
-	r.was, b.dirty = l.from, true
-	if c.params.confirm then
-		c.state.laid[by] = l.id
-	else
-		b:unlay(r)
-	end
 	b.d.on_act("moved_back", b:world(l.from), {piece = l.id, kind = l.kind, from = l.to,
 		to = l.from, x = o.x, y = o.y, seat = o.seat or 0})
+	if c.params.confirm then
+		b:put(r, l.from)
+		b:lay(l.id, l.to, by)
+	else
+		r.was = l.from
+		b:unlay(r)
+	end
 	if b:row(l.id) then
 		pick(c, by, l.id)
 	end
@@ -329,6 +329,7 @@ local function wish(c, by, what, to, of)
 		local r = b:row(what)
 		if r and r.was == to then
 			b:unlay(r)
+			c:after(0, "sole")
 			return answer(c, by, {of = of})
 		elseif r and r.was then
 			-- (asked as if still where it came from)
@@ -350,11 +351,7 @@ local function wish(c, by, what, to, of)
 			b:unlay(other)
 		end
 		b:hide(b:seat(by))
-		local id = b:lay(p.id, to).id
-		for who, i in pairs(c.state.laid) do
-			c.state.laid[who] = i ~= id and i or nil
-		end
-		c.state.laid[by] = id
+		b:lay(p.id, to, by)
 		return
 	end
 	move(c, by, p, to)
@@ -482,7 +479,7 @@ end
 -- The pieces as at the start, what is wrong in how it is set up said
 local function start(c)
 	c.board:start()
-	c.state.lit, c.state.laid, c.state.last = {}, {}, {}
+	c.state.lit, c.state.last = {}, {}
 	for _, why in ipairs(c.board.wrong) do
 		c:log("wrong: " .. why)
 	end
@@ -562,6 +559,8 @@ return {
 		},
 		outputs = {
 			moved = "A piece was moved. Value: where it is now (a place in the world; a game's type beside it gets more, by each output).",
+			laid = "With confirm: a player laid a piece, or laid it again elsewhere, and has not confirmed it (moved comes then). Value: where it lies.",
+			unlaid = "With confirm: a piece a player had laid is back, not confirmed: by them, as they laid another, or as their turn or time ran out. Value: where it is back.",
 			taken = "A piece was taken off the board. Value: where it was.",
 			flipped = "A piece was flipped. Value: where it is.",
 			rotated = "A piece was rotated. Value: where it is.",
@@ -630,7 +629,9 @@ return {
 		-- became of a wish of theirs: {n, of = its report's n, why = refused})
 		-- (secret: where a card may go tells which it is)
 		lit = {default = {}, per_player = true, secret = true},
-		laid = {default = {}}, -- {[by] = the id of the piece they laid} (confirm)
+		-- (confirm: what each player laid, client_lua/board.lua's head)
+		laid = {default = {}}, -- {[by] = its id}
+		own_laid = {default = {}, per_player = true, secret = true},
 		-- (take_back: each player's own last move, last() above)
 		last = {default = {}, per_player = true, secret = true},
 		n = {default = 0},
@@ -639,7 +640,8 @@ return {
 		shuffle = "string", deal = "any", confirm = "none", reset = "none", began = "any",
 		round = "number", turn = "string", timeout = "string", skipped = "string", ended = "string",
 		back = "string", all_done = "number", take_back = "none", acts_again = "string"},
-	outputs = {moved = "position", moved_back = "position", taken = "position", flipped = "position",
+	outputs = {moved = "position", moved_back = "position", laid = "position", unlaid = "position",
+		taken = "position", flipped = "position",
 		rotated = "position", rolled = "string", dealt = "position", shuffled = "string",
 		refused = "string", stuck = "string"},
 	on_start = start,
@@ -678,13 +680,10 @@ return {
 				b.hid, b.dirty = nil, true
 			end
 			-- (what one laid whose turn it is no more: back)
-			for who in pairs(c.state.laid) do
+			for who in pairs(b.lays) do
 				local r = laid(c, who)
-				if not r or not may_act(c, who) then
-					c.state.laid[who] = nil
-					if r then
-						b:unlay(r)
-					end
+				if r and not may_act(c, who) then
+					b:unlay(r)
 				end
 			end
 			local bot = nil
@@ -699,7 +698,6 @@ return {
 			end
 		elseif input == "skipped" then
 			local r = laid(c, v)
-			c.state.laid[v] = nil
 			if r then
 				b:unlay(r)
 			end

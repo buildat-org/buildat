@@ -800,6 +800,24 @@ namespace interface
 //   again; till then its face is seen by those who saw it where it came from.
 //   [KIT_BOARD_OWN_CLOCK] confirm_after: it is confirmed for them so many
 //   seconds after their own last tap or move, each one starting the time anew.
+//   [KIT_BOARD_LAID] The rules hear of it before the confirm: `laid` as a piece is
+//   laid, and laid again elsewhere; `unlaid` as it is back unconfirmed (put back by
+//   its player, another laid instead, a turn over, skipped, the move refused at the
+//   confirm); confirmed: `moved` alone. A take-back lays it again: moved_back, then
+//   laid. In all of b: a laid piece is on its NEW spot, tentative = true, `from` its
+//   old one: on `laid` the board is as if confirmed (but that one it would take
+//   still lies under it, in b:all), so work out points or lines there and change
+//   nothing; elsewhere pass by a tentative one. A preview: b:mark and b:label with
+//   the player's by as the third argument are seen by them alone, over everyone's,
+//   and go by themselves as it is laid elsewhere, put back or confirmed. With
+//   c:sound(name, {to = by}) for its click nothing of it reaches the others under
+//   hide_moves (a link from the outputs laid and unlaid does what it is linked to):
+//     elseif input == "laid" then
+//         c:sound("click", {to = by})
+//         for _, name in ipairs(broken(c, v)) do c.board:mark(name, "#404040", by) end
+//   A client part of the game's type on the board has it as e:shown("own_laid"):
+//   {piece, kind, from, to} what this player has laid ({} none), on_state's key
+//   "own_laid" as it changes.
 //   At kit/table's timeout what one laid is confirmed; with nothing laid a random
 //   move is made for them, or with on_timeout "laid" none. At its skipped what
 //   one laid goes back.
@@ -845,7 +863,8 @@ namespace interface
 //   their budget the rules are off, not the board, and no player's move goes
 //   till the type is put again, Stop or Play (its log says why). The board's
 //   outputs are its inputs of the same names, with no links:
-//     inputs = {moved = "any", taken = "any", flipped = "any", rotated = "any",
+//     inputs = {moved = "any", laid = "any", unlaid = "any", taken = "any",
+//       flipped = "any", rotated = "any",
 //       rolled = "any", dealt = "any", shuffled = "string", stuck = "string"}
 //       (those it needs; "any": a table, not the output's position), each
 //       {piece = its id, kind, from, to, x, y, from_x, from_y, seat} by who did
@@ -859,12 +878,13 @@ namespace interface
 //     b.pieces (all in play: none on taken_to), b:piece(id or spot),
 //     b:at(x, y[, seat]) (the top one or nil), b:all(spot) (from the bottom
 //     up): {id, kind, name, side, spot, x, y (nil: not on a cell), seat, rot,
-//       face, up, tentative, mark}; kind its key, name its entity's, side its seat,
+//       face, up, tentative, from, mark}; kind its key, name its entity's, side its seat,
 //       up: its face is seen by all; face (with suits rank and suit too): nil
 //       in a question from a player who may not see it
 //     b:spot(x, y[, seat]) (nil: off the board), b:spots(), b:near(spot),
 //     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1
 //       across, 2 up right, 3 up left; hex_flat 1 up, 2 up right, 3 down right): lists of spots, b:world(spot) (its place, for an effect),
+//     b:laid(by or seat) (the piece they have laid and not confirmed, or nil),
 //     b:hand(by or seat) (their first spot that they alone see), b:seat(by)
 //       (0: watching; true in Lua), b:name(seat), b.seats (how many), b.stock[spot] (what is
 //       left of a supply; nil: no end to it)
@@ -876,7 +896,9 @@ namespace interface
 //       the type that did it
 //     b:mark(piece or a spot's name, "#rrggbb" to light it, a word for
 //       draw_face or nil), b:label(seat, text or nil) (by their own board or
-//       hand): seen by all, kept with the pieces, gone at a new game
+//       hand): seen by all, kept with the pieces, gone at a new game; with a
+//       player's by after them seen by that one alone while what they laid lies
+//       there ([KIT_BOARD_LAID]; none laid: nothing is done)
 //   A button's link to kit/board's `roll` or `deal` does not ask may_move: link
 //   it to an input of the rules that does it once a turn.
 //   A turn ends with a move by hand (turn_ends move), or by the rules' own

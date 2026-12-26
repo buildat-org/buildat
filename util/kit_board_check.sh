@@ -203,6 +203,8 @@ class Log:
         os.write(self.fd, ("\n".join(l) + "\n").encode())
     def shot(self, name):
         p = "%s/%s.png" % (out, name)
+        if os.path.exists(p): # (not the one before it)
+            os.remove(p)
         self.cmd("frames 4", "screenshot " + p, "sync 10000")
         until(lambda: os.path.exists(p) and os.path.getsize(p) > 0, p)
         return p
@@ -476,6 +478,53 @@ return {
 		end
 	end,
 }"""
+LINES = """-- All at once: a tile laid shows its player alone what the move would do
+return {
+	version = 1, component = true, client_params = {},
+	inputs = {round = "number", laid = "any", unlaid = "any", moved = "any", moved_back = "any"},
+	spots_for = function(c, p, by)
+		local b, l = c.board, {}
+		for _, name in ipairs(p.seat == b:seat(by) and p.kind == "t" and (p.x and {} or b:spots()) or {}) do
+			local o = b:info(name)
+			l[#l + 1] = o.x and o.seat == p.seat and not b:at(name) and name or nil
+		end
+		return l
+	end,
+	on_input = function(c, input, v, by)
+		local b = c.board
+		if input == "round" then
+			for i = 1, b.seats do
+				if v == 1 then b:add("p", "1,2 " .. i) end
+				if not b:at("next " .. i) then b:add("t", "next " .. i) end
+			end
+			return
+		end
+		local p, n = b:laid(by), 0
+		if input == "laid" then
+			assert(p.id == b:laid(b:seat(by)).id and p.tentative and p.from == v.from and b:at(v.to).id == p.id)
+			c:sound("kit/click", {to = by})
+			for _, line in ipairs(b:lines(1, v.seat)) do
+				local on = false
+				for _, name in ipairs(line) do on = on or name == v.to end
+				for _, name in ipairs(on and line or {}) do
+					b:mark(name, "#e040e0", by)
+					n = n + 1
+				end
+			end
+			b:mark(b:at("1,2 " .. v.seat), "#40e0e0", by)
+			b:label(v.seat, n .. " cells", by)
+		elseif input == "moved" then
+			c:send(c.id, "done", nil, by)
+		end
+		c:log(input .. " " .. v.from .. " to " .. v.to .. ", laid " .. tostring(p and p.spot) .. " cells " .. n)
+	end,
+}"""
+LINES_CLIENT = """return {on_state = function(e, key)
+	local l = key == "own_laid" and (e:shown(key) or {})
+	local n = 0
+	for _ in pairs(l and l.marks or {}) do n = n + 1 end
+	if l then e:log("mine " .. tostring(l.kind) .. " " .. tostring(l.from) .. " to " .. tostring(l.to) .. ", " .. n) end
+end}"""
 SPY = """return {
 	on_state = function(e, key)
 		local v = e:shown(key)
@@ -1407,6 +1456,93 @@ else:
     boss.still("a drag's ghost gone")
     ok("a drag that begins on an empty cell moves the only piece")
     ok("confirmed by itself after one's own last change; at the limit what is laid, no random move")
+    # ---- 7d. The rules hear of a piece laid and not confirmed; what they show of it
+    # its player alone sees, till it is back or confirmed
+    call("stop")
+    call("delete", {"id": table})
+    put("lines", LINES, LINES_CLIENT)
+    table = placed("kit/part", {"size": [9, 0.3, 5], "color": "#3a5a4a"}, pos=AT)
+    add(table, "kit/board", {"grid": "hex_flat", "setup": "3/4/5/4/3", "each_seat": True, "hide_moves": True,
+        "cell": 0.8, "turn_ends": "done", "confirm": True, "take_back": True, "squares": "#506878"})
+    for key, col in ("t", "#e8d060"), ("p", "#c0c4c8"):
+        man = placed("kit/part", {"size": [0.5, 0.2, 0.5], "color": col}, pos=[0, 45, 0], parent=table)
+        add(man, "kit/piece", {"key": key})
+    placed("kit/spot", {"lay": "one", "seat": "each"}, pos=[-2.6, TOP, 0], parent=table, name="next")
+    add(table, "local/spy")
+    add(table, "local/lines")
+    add(table, "kit/table", {"max_seats": 2, "settle": 0.1})
+    set_p(ctl, {"frame": table})
+    for l in srv, boss, bob:
+        l.mark()
+    call("start")
+    boss.wait("kit: framed entity %d" % table)
+    call("try_input", {"id": table, "input": "start"})
+    names = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    B, C = names.index("kitboss") + 1, names.index("kitcat") + 1
+    has("a tile for each", "tnext %d" % B, "tnext %d" % C)
+    said = "local/lines %d: " % table
+    def near(q, c, d):
+        return max(abs(a - b) for a, b in zip(q, c)) < d
+    PREVIEW = (0xe0, 0x40, 0xe0), (0x40, 0xe0, 0xe0)
+    def seen(l, name):
+        """How much of the preview's two colours this client draws"""
+        im = Image.open(l.shot(name + "_phone" * l.touch)).convert("RGB")
+        n = [sum(1 for q in im.getdata() if near(q, c, 40)) for c in PREVIEW]
+        return n
+    def lay(as_, piece, to):
+        call("try_input", {"id": table, "input": "move", "value": {"piece": piece, "to": to}, "as": as_})
+    lay("kitboss", "next %d" % B, "3,3 %d" % B)
+    says(srv, said + r"laid next %d to 3,3 %d, laid 3,3 %d cells 5" % (B, B, B))
+    boss.wait("mine t next %d to 3,3 %d, 5" % (B, B))
+    boss.wait("kit: sound kit/click")
+    until(lambda: min(seen(boss, "laid")) > 30, "the preview drawn")
+    srv.none("moved|unlaid")
+    boss.mark()
+    lay("kitboss", "3,3 %d" % B, "2,1 %d" % B)
+    says(srv, said + r"laid next %d to 2,1 %d, laid 2,1 %d cells 4" % (B, B, B))
+    boss.wait("mine t next %d to 2,1 %d, 4" % (B, B))
+    lay("kitboss", "2,1 %d" % B, "next %d" % B)
+    says(srv, said + r"unlaid 2,1 %d to next %d, laid nil cells 0" % (B, B))
+    boss.wait("mine nil nil to nil")
+    until(lambda: max(seen(boss, "laid_back")) == 0, "the preview gone")
+    boss.still("a preview gone")
+    lay("kitboss", "next %d" % B, "3,3 %d" % B)
+    srv.wait(said + "laid")
+    call("try_input", {"id": table, "input": "confirm", "as": "kitboss"})
+    says(srv, said + r"moved next %d to 3,3 %d, laid nil cells 0" % (B, B))
+    until(lambda: max(seen(boss, "laid_confirmed")) == 0, "the preview gone with the confirm")
+    call("try_input", {"id": table, "input": "take_back", "as": "kitboss"})
+    says(srv, r"(?s)%smoved_back 3,3 %d to next %d.*%slaid next %d to 3,3 %d" % (said, B, B, said, B, B))
+    until(lambda: min(seen(boss, "laid")) > 30, "the preview once more")
+    # (nothing of it all reached the other)
+    assert max(seen(bob, "laid_other")) == 0, "the other sees a preview"
+    bob.none(r"kit: sound kit/click|mine t|spy \w+ .*t(3,3|2,1) %d" % B)
+    # (by hand, seen flat from above: from the spot of one's own, then on from where it lies)
+    set_p(ctl, {"ortho": True, "angle": 90})
+    lay("kitboss", "3,3 %d" % B, "next %d" % B)
+    srv.wait(said + "unlaid")
+    def blob(l, c, d):
+        """The middle of the largest patch of a colour"""
+        im = Image.open(l.shot("blob")).convert("RGB")
+        px = [(x, y) for y in range(0, im.height, 2) for x in range(0, im.width, 2) if near(im.getpixel((x, y)), c, d)]
+        n = {}
+        for x, y in px:
+            n[x // 24, y // 24] = n.get((x // 24, y // 24), 0) + 1
+        k = max(n, key=n.get)
+        q = [(x, y) for x, y in px if abs(x - 24 * k[0] - 12) < 36 and abs(y - 24 * k[1] - 12) < 36]
+        return [sum(p[i] for p in q) // len(q) for i in (0, 1)]
+    for l, i in (boss, B), (bob, C):
+        l.cmd("frames 20")
+        srv.mark()
+        l.drag(blob(l, (0xe8, 0xd0, 0x60), 40), blob(l, (0x48, 0xb0, 0x70), 16), hold="lay_ghost" + "_phone" * l.touch)
+        a = srv.wait(said + r"laid next %d to (\S+) %d," % (i, i))[1]
+        l.cmd("frames 20")
+        at_ = blob(l, (0xe8, 0xd0, 0x60), 40)
+        srv.mark()
+        l.drag(at_, [at_[0], at_[1] + (90 if l.touch else 110)], hold="laid_ghost" + "_phone" * l.touch)
+        srv.wait(said + r"laid next %d to (?!%s )\S+ %d," % (i, a, i))
+        l.still("a piece laid")
+    ok("a piece laid, laid elsewhere, back, confirmed: the rules hear, its player alone sees and hears it")
     # ---- 8. In a room: two at the checkers from their chairs, a third walks by
     call("stop")
     set_p(ctl, {"frame": 0, "camera": "first_person", "body": True})

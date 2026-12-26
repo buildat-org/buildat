@@ -703,6 +703,7 @@ type kit/board input timeout | string
 type kit/board input turn | string
 type kit/board output dealt | position
 type kit/board output flipped | position
+type kit/board output laid | position
 type kit/board output moved | position
 type kit/board output moved_back | position
 type kit/board output refused | string
@@ -711,6 +712,7 @@ type kit/board output rotated | position
 type kit/board output shuffled | string
 type kit/board output stuck | string
 type kit/board output taken | position
+type kit/board output unlaid | position
 type kit/board state faces
 type kit/board state hidden
 type kit/board state labels | shared
@@ -720,6 +722,7 @@ type kit/board state lit | per_player
 type kit/board state marks | shared
 type kit/board state mine | per_player
 type kit/board state n
+type kit/board state own_laid | per_player
 type kit/board state pieces | shared
 type kit/board state stock | shared
 type kit/board state view | per_player

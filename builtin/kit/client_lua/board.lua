@@ -10,10 +10,11 @@
 --   {..., spot = kit/spot's} or {id, pos} a chair...}, the board's children;
 --   seats {{by, name, seat, entity, state}...} (kit/table's seated ones);
 --   phase kit/table's (nil: none beside it); state {pieces, faces, stock, marks,
---   labels, hidden}
+--   labels, hidden, own_laid}
 --   tops {{x0, z0, x1, z1, y, own}...} what the board may lie on (under)
 --   random(n)  a whole number 1...n; at, yaw  the board's place in the world
---   on_act(name, place, value)  an act done (an output, a rules' input)
+--   on_act(name, place, value, by)  an act done (an output, a rules' input), by
+--       that player (nil: whoever this run is by)
 --   log(s)  a line to the log
 -- A piece is a row of the state `pieces`, one string: rows joined by ';', each
 --   <id><kind's letter><spot>[|f<n>][|t<degrees>][|r<n>][|d][|m<mark>][|?<spot>]
@@ -22,6 +23,9 @@
 -- tentatively, from that spot. Within a spot the rows go from the bottom up.
 -- The faces not everyone may see are in `faces` ({["<id>"] = n}: secret, sent to
 -- nobody) and `mine` ({[by] = the same}: what that player alone may see).
+-- What each player has laid (confirm) is in `own_laid`, sent to them alone: {[by] =
+-- {piece, kind, from, to, and the rules' marks for them alone meanwhile: pieces =
+-- {["<id>"] = mark}, marks = {[spot] = mark}, labels = {["<seat>"] = text}}}.
 -- A spot is a cell "x,y" (x from the left, y from the near side, from 1; on
 -- hex_flat x is the column, y the cell from its near end), a
 -- cell of a seat's own board "x,y seat" (each_seat), a kit/spot's name, or
@@ -583,6 +587,10 @@ function B:index()
 			self[key][k] = v
 		end
 	end
+	self.lays = {}
+	for by, l in pairs(type(st.own_laid) == "table" and st.own_laid or {}) do
+		self.lays[by] = type(l) == "table" and l.piece and l or nil
+	end
 	return rows
 end
 
@@ -604,7 +612,7 @@ function B:obj(r)
 	local s = self:info(r.spot) or {}
 	o.id, o.kind, o.name, o.side = r.id, r.k, k.name, k.side or 0
 	o.spot, o.x, o.y, o.seat = r.spot, s.x, s.y, s.seat or 0
-	o.rot, o.tentative, o.mark = r.rot or 0, r.was ~= nil, r.mark
+	o.rot, o.tentative, o.from, o.mark = r.rot or 0, r.was ~= nil, r.was, r.mark
 	local seen = seen_by(self, r)
 	o.up = seen == "all"
 	local f = (not self.view or seen == "all" or seen ~= 0 and
@@ -669,6 +677,17 @@ function B:all(spot)
 	end
 	return l
 end
+-- [KIT_BOARD_LAID] The piece a player (by, or a seat's number) has laid and not yet
+-- confirmed: on the spot it lies on, `from` where it came from; nil: none
+function B:laid(who)
+	self:index()
+	for by, l in pairs(self.lays) do
+		local r = (by == who or self:seat(by) == who) and self.ids[l.piece]
+		if r and r.was then
+			return self:obj(r)
+		end
+	end
+end
 
 -- ---- Acts: seen at once, told by on_act
 
@@ -710,13 +729,23 @@ local function piece_arg(b, p, what)
 	end
 	return r
 end
-local function tell(b, name, r, from, to)
+local function tell(b, name, r, from, to, by)
 	if not b.d.on_act then
 		return
 	end
 	local a, z = b:info(from) or {}, b:info(to) or {}
 	b.d.on_act(name, b:world(to), {piece = r.id, kind = r.k, from = from, to = to,
-		x = z.x, y = z.y, from_x = a.x, from_y = a.y, seat = z.seat or 0})
+		x = z.x, y = z.y, from_x = a.x, from_y = a.y, seat = z.seat or 0}, by)
+end
+-- A piece laid no more, the marks for its player gone with it -> their by; nil: it
+-- was not
+local function drop(b, r)
+	for by, l in pairs(b.lays) do
+		if l.piece == r.id then
+			b.lays[by] = nil
+			return by
+		end
+	end
 end
 
 local function make(b, k, spot, face)
@@ -783,6 +812,7 @@ function B:move(p, to)
 		piece_arg(self, p, "move")
 	end
 	r.was = nil
+	drop(self, r)
 	tell(self, "moved", r, from, to)
 	if o.supply == r.k then
 		out_of(self, r)
@@ -794,10 +824,20 @@ function B:move(p, to)
 	return self:obj(r)
 end
 
--- Laid tentatively (confirm), told to nobody -> its row; unlay: back where it was
-function B:lay(p, to)
+-- Laid tentatively (confirm) by a player -> its row; unlay: back where it was. Their
+-- rules hear of both (nothing new where it lay there already)
+function B:lay(p, to, by)
 	local r, from = bring(self, p, to)
 	r.was = r.was or from
+	local l = self.lays[by]
+	if not l or l.piece ~= r.id or l.to ~= to then
+		local who = drop(self, r)
+		if who and who ~= by then -- (laid by another till now)
+			tell(self, "unlaid", r, to, r.was, who)
+		end
+		self.lays[by] = {piece = r.id, kind = r.k, from = r.was, to = to}
+		tell(self, "laid", r, r.was, to, by)
+	end
 	return r
 end
 -- One laid, as it was before (for a question, or its move) -> it, and what lays
@@ -813,7 +853,7 @@ function B:before(r)
 	end
 end
 function B:unlay(r)
-	local was = r.was
+	local was, at, by = r.was, r.spot, drop(self, r)
 	r.was = nil
 	if (self:info(was) or {}).supply then
 		out_of(self, r)
@@ -822,6 +862,9 @@ function B:unlay(r)
 		end
 	else
 		self:put(r, was)
+	end
+	if by then
+		tell(self, "unlaid", r, at, was, by)
 	end
 end
 
@@ -836,6 +879,7 @@ function B:take(p, by)
 	end
 	local o = self:info(to)
 	r.was = nil
+	drop(self, r)
 	if o and to ~= from then
 		self:put(r, to)
 	else
@@ -874,22 +918,38 @@ function B:rotate(p, degrees)
 end
 
 -- A mark all see, on a piece (or its id) or on a spot itself (its name): a colour
--- "#rrggbb" to light it in, or a word for the game's draw_face; nil: none
-function B:mark(p, mark)
+-- "#rrggbb" to light it in, or a word for the game's draw_face; nil: none.
+-- [KIT_BOARD_LAID] by: only that player sees it, over what all see, and only while the
+-- piece they laid lies where it does (none laid: nothing is done)
+local function own(b, by, key)
+	if type(by) ~= "string" then
+		error((key == "labels" and "label" or "mark") .. ": for a player alone: their by", 3)
+	end
+	local l = b.lays[by] or {}
+	l[key] = type(l[key]) == "table" and l[key] or {}
+	return l[key]
+end
+function B:mark(p, mark, by)
 	check(self, "mark")
 	if mark ~= nil and (type(mark) ~= "string" or #mark > 32 or mark:find("[;|%c]")) then
 		error("mark: a colour \"#rrggbb\" or a word of at most 32 letters, no ; nor |", 2)
 	elseif type(p) ~= "string" then
-		piece_arg(self, p, "mark").mark = mark
+		local r = piece_arg(self, p, "mark")
+		if by ~= nil then
+			own(self, by, "pieces")[tostring(r.id)] = mark
+		else
+			r.mark = mark
+		end
 	elseif self:info(p) then
-		self.marks[p] = mark
+		(by ~= nil and own(self, by, "marks") or self.marks)[p] = mark
 	else
 		error("mark: no spot " .. p, 2)
 	end
 	self.dirty = true
 end
--- A few words all see by a seat's own board or hand; nil: none
-function B:label(seat, text)
+-- A few words all see (by: that player alone, as a mark) by a seat's own board or
+-- hand; nil: none
+function B:label(seat, text, by)
 	check(self, "label")
 	if type(seat) ~= "number" or seat % 1 ~= 0 or seat < 1 or seat > self.seats then
 		error("label: a seat's number, 1 to " .. self.seats .. " (b:seat(by)), not " .. tostring(seat), 2)
@@ -898,7 +958,7 @@ function B:label(seat, text)
 	while s and (s:byte(n + 1) or 0) >= 128 and s:byte(n + 1) < 192 do -- (no letter cut)
 		n = n - 1
 	end
-	self.labels[tostring(seat)] = s and s:sub(1, n)
+	(by ~= nil and own(self, by, "labels") or self.labels)[tostring(seat)] = s and s:sub(1, n)
 	self.dirty = true
 end
 
@@ -1048,7 +1108,7 @@ end
 -- on. (random: none, as a client shows a stopped game: nothing shuffled)
 function B:start()
 	self.rows, self.on, self.ids, self.stock, self.dirty = {}, {}, {}, {}, true
-	self.marks, self.labels, self.hid = {}, {}, nil
+	self.marks, self.labels, self.lays, self.hid = {}, {}, {}, nil
 	local id = 0
 	local function put(k, spot, face)
 		if not self.kinds[k] then
@@ -1143,12 +1203,15 @@ function B:save()
 		l[i] = s
 	end
 	local all = table.concat(l, ";")
-	local pieces, view = all, {}
+	local pieces, view, laid = all, {}, {}
+	for by, q in pairs(self.lays) do
+		laid[by] = q.piece
+	end
 	if self.hid then
 		pieces, view = views(self, l)
 	end
 	return {pieces = pieces, faces = faces, mine = mine, marks = self.marks, labels = self.labels,
-		stock = self.hid and self.d.state.stock or self.stock, view = view,
+		stock = self.hid and self.d.state.stock or self.stock, view = view, own_laid = self.lays, laid = laid,
 		hidden = self.hid and {pieces = all, seats = self.hid, stock = self.stock} or {}}
 end
 
