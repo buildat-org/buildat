@@ -338,7 +338,8 @@ namespace network
 		// (add_local_peer()). A module that keeps something of a peer it is
 		// told of by another (a player put in, a name in the chat) asks
 		// this first: the peer's network:client_disconnected may have come
-		// to it before, and does not come again. True here, it comes after.
+		// to it before, and does not come again. True here, it comes after
+		// (but of a module's own, whose removal is no event).
 		virtual bool has_peer(PeerInfo::Id peer) = 0;
 		// How many bytes wait in front of a peer's socket, and behind it in
 		// a client that has read them and not handled them yet
@@ -468,7 +469,7 @@ namespace network
 		// (JSON), or "" for none
 		virtual void let_guests(const ss_ &link){}
 		// The guest has joined, by a name: until then it is heard only as
-		// far as a join takes, and dropped after a minute
+		// far as a join takes, and dropped after some minutes
 		virtual void guest_named(PeerInfo::Id peer){}
 
 		// [KIT_AGENT_OPEN_GAME] The requests for `path` (exactly) not
