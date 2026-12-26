@@ -37,6 +37,11 @@ address it sees, replacing what the client sent. For nginx:
   limit_conn). The service limits WebSockets, not other requests.
 - Check it: GET /v1/health answers {"ok":true}.
 
+It takes little: with 400 games and 450 guests connected, 30 MB of memory
+and 2 % of a processor core, and 6 ms of processor time an introduction; with
+50 hosts sending all they may at once, 90 MB (measured 2026-12-27). The
+first start compiles the app and takes longer.
+
 There is no database. After a restart the hosts' pages register again by
 themselves; games in progress do not notice.
 
