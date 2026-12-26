@@ -211,7 +211,8 @@ end
 -- type, sent at join, run as the client's own Lua is (this module's
 -- sandbox); it returns a table of handlers, each given `e`, the entity as
 -- this client has it:
---   on_add(e), on_state(e, key) (a shared state changed: e.state[key];
+--   on_add(e) (e.state filled), on_state(e, key) (a shared state changed:
+--   e.state[key];
 --   [KIT_BOARD_GAMES] this player's own of a per_player one: e:shown(key)),
 --   [KIT_REPORT] on_click(e, hit) (part_click below),
 --   [KIT_PART_DRAG] on_press(e, hit), on_drag, on_release (part_press below),
@@ -2133,6 +2134,14 @@ local function update_play(_, data)
 			local fresh = not n.added
 			if fresh then
 				n.added, n.vals = true, {}
+				-- (the state there already: a part that draws in on_add read
+				-- nil, failed and was off, the editor's starter too)
+				for _, k in ipairs(type(show.shared) == "table" and
+						show.shared or {}) do
+					local v = n.node:GetVar("kit:" .. tostring(k))
+					e.state[k] = network.parse_json(v:IsEmpty() and "" or
+							v:GetString())
+				end
 				for _, part in ipairs(parts) do
 					call(n, part, "on_add")
 				end
