@@ -144,6 +144,20 @@ magic.SubscribeToEvent("KeyDown", function(_, d)
 				rows.f.text = "a"
 			end
 		end)
+	elseif k == magic.KEY_I then
+		rows.b:Remove() -- (following the field, it has the frames drawn)
+		rows.b = nil
+		local y, at, gap = 0, buildat.get_time_us(), 0
+		magic.SubscribeToEvent("Update", function()
+			buildat.idle(true)
+			-- What the frame before this one moved, and how long after its last
+			local now, y1 = buildat.get_time_us(), -rows.f.childOffset.y
+			if y1 ~= y and gap > 200000 then
+				log:info("tsdrag: moved on after a rest, " .. y .. " to " .. y1)
+			end
+			y, at, gap = y1, now, now - at
+		end)
+		log:info("tsdrag: idle")
 	elseif k == magic.KEY_F2 then
 		rows.f.text = "short"
 	elseif k == magic.KEY_F3 then
@@ -170,7 +184,7 @@ magic.SubscribeToEvent("KeyDown", function(_, d)
 				f.cursorPosition .. " sel " .. t.selectionStart .. " " ..
 				t.selectionLength .. " focus " .. tostring(f:HasFocus()) ..
 				" view " .. rows.v.viewPosition.y ..
-				" knob " .. rows.b.slider.knob.height)
+				" knob " .. (rows.b and rows.b.slider.knob.height or 0))
 	elseif k == magic.KEY_P then
 		log:info("tsdrag: at " .. rows[5].screenPosition.y .. " slider " ..
 				math.floor(rows.slider.value))
@@ -276,6 +290,23 @@ keypress F
 wait_log 5000 tsdrag: page
 delay 300
 $look"
+# [SCROLL_GLIDE_IDLE] In a client that draws only on a change, a hard flick's
+# glide in a field with no bar goes on past the 0.5 s drawn after an input: it
+# is not left where that ended, to jump on in the next frame some seconds later
+run idle "keypress I
+wait_log 5000 tsdrag: idle
+finger_down 1 300 340
+frames 1
+$(for y in 272 204 136 68; do echo "finger_move 1 300 $y"; echo "frames 1"; done)
+finger_up 1
+wait_log_absent 2500 nothing at all
+$look
+frames 3"
+grep -aq "tsdrag: moved on" "$t/idle.log" &&
+	fail "a field flicked in an idle client: $(grep -a "tsdrag: moved on" "$t/idle.log" | head -1) ($t/idle.log)"
+i0=$(grep -a "tsdrag: field [0-9]" "$t/idle.log" | sed -n '2s/.*tsdrag: field \([0-9]*\).*/\1/p')
+[ "${i0:-0}" -gt 300 ] || fail "a field flicked in an idle client: at ${i0:-?} ($t/idle.log)"
+echo "ok: the glide of a field with no bar comes to its rest in an idle client ($i0)"
 sed_field(){ grep -a "tsdrag: field [0-9]" "$t/field.log" | sed 's/.*tsdrag: field //' | sed -n "$1p"; }
 run field "$(fdrag 300 360 300 60)
 $look
