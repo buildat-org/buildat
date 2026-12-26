@@ -274,6 +274,7 @@ function __buildat_reset_sandbox()
 		-- the launcher's own fields ([KIT_TYPE_EDITOR])
 		if ui_utils then
 			pcall(ui_utils.safe.fields_tick)
+			ui_utils.forget_notification()
 		end
 	end
 	local replicate = __buildat_loaded_extension("replicate")
