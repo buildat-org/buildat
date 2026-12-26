@@ -920,9 +920,17 @@ elif part == "e":
     boss.shot("eights_over")
     srv.none(r"local/eights:\d+: |disabled")
     ok("eights to its end")
-    # Three dice, rolled by a tap on one: the same faces told as drawn
+    # Three dice, rolled by a tap on one: the same faces told as drawn. The
+    # table the camera frames deleted: it frames none, and an undo has it again
     call("stop")
-    set_p(ctl, {"frame": 0})
+    def framed():
+        e = json.loads(call("get_state", {"ids": [ctl]})[0])["entities"][0]
+        return e["components"][0]["params"].get("frame", 0)
+    assert framed() == table
+    call("delete", {"id": table})
+    assert framed() == 0
+    call("undo")
+    assert framed() == table
     call("delete", {"id": table})
     table = placed("kit/part", {"size": [3, 0.3, 3], "color": "#2f5a44"}, pos=AT)
     add(table, "kit/board", {"grid": "none"})

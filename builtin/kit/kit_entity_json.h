@@ -738,6 +738,19 @@
 							it.key() == "own_look" || it.key() == "merge_parts") &&
 							!decl.get(it.key()).is_object())
 						continue;
+					// A game's saved one naming an entity deleted since (before
+					// delete_change() cleared them): none, not a game that
+					// does not open
+					const int64_t to = m_loading && jstr(decl.get(it.key()),
+							"type") == "entity" ? json::jint(pj, it.key().c_str(), 0) : 0;
+					if(to > 1 && !m_entities.count((uint64_t)to) &&
+							!m_pending_ids.count((uint64_t)to)){
+						log_w(MODULE, "Entity %s: %s's %s was entity %s, which is "
+								"not there: none", cs(itos(e.id)), cs(in.type),
+								cs(it.key()), cs(itos(to)));
+						in.params.set(it.key(), 0);
+						continue;
+					}
 					const ss_ bad = !decl.get(it.key()).is_object() ? "" :
 							check_param(decl.get(it.key()), *it);
 					// [KIT_CUSTOM_TYPES] A custom type's file edited under
@@ -999,6 +1012,7 @@
 		m_from_dig_zone.clear();
 		for(unsigned i = 0; i < es.size(); i++)
 			m_pending_ids.insert((uint64_t)json::jint(es.at(i), "id", 0));
+		m_loading = true;
 		for(unsigned i = 0; i < es.size(); i++){
 			Entity e;
 			const bool ok = entity_from_json(es.at(i), e, why);
@@ -1008,12 +1022,14 @@
 				why = "entity "+itos(e.id)+" twice";
 			if(!ok || e.kind == "player" || m_entities.count(e.id)){
 				m_pending_ids.clear();
+				m_loading = false;
 				return false;
 			}
 			m_entities[e.id] = e;
 			scene_moved();
 		}
 		m_pending_ids.clear();
+		m_loading = false;
 		m_next_id = std::max<uint64_t>((uint64_t)json::jint(c, "next_id", 2), 2);
 		for(auto &p : m_entities){
 			Entity &e = p.second;

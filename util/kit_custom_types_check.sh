@@ -150,7 +150,8 @@ cat > "$d0/composition.json" <<'EOF'
 		{"id": 3, "parent": 2, "name": "the ground", "components": [{"type": "kit/terrain", "params": {"generator": "flat", "surface": "voxels", "biome": "grassland", "decorations": false, "width": 32, "depth": 32}}]},
 		{"id": 4, "parent": 2, "name": "start", "pos": [0, 1, -4], "components": [{"type": "kit/spawner", "params": {"players": true}}]},
 		{"id": 5, "parent": 2, "name": "lamp", "pos": [3, 1, -4], "components": [{"type": "local/lamp"}]},
-		{"id": 6, "parent": 2, "name": "chair", "pos": [0, 1, -2], "components": [{"type": "local/chair"}]}
+		{"id": 6, "parent": 2, "name": "chair", "pos": [0, 1, -2], "components": [{"type": "local/chair"}]},
+		{"id": 7, "parent": 2, "name": "to one deleted", "pos": [12, 1, 12], "components": [{"type": "kit/teleporter", "params": {"target": 99}}]}
 	]
 }
 EOF
@@ -289,7 +290,8 @@ step 60 "kit editor: edit mode on" "frames 3" 'click Button "Create"'
 await "$CL" 0 30 "player physics enabled"
 await "$CL" 0 10 "kit: entity 5's client part: lamp v1 added"
 for re in "The template's type local/lamp \([0-9]+ bytes\)" "The template's type local/chair " \
-		"Custom types: 2"; do
+		"Custom types: 2" \
+		"Entity 7: kit/teleporter's target was entity 99, which is not there: none"; do
 	grep -aqE "$re" "$SL" || fail "no \"$re\" in $SL"
 done
 echo "ok: a project from the template, its types imported and run"
