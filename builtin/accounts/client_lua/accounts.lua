@@ -161,6 +161,21 @@ local function notice(text)
 	end
 end
 
+-- text on the clipboard, said once it is there (a web page's browser may
+-- refuse: the page then has a button of its own for it)
+function M.copy(text, said)
+	if buildat.page_clipboard then
+		(ui_utils.safe or ui_utils).copy(text, function(ok)
+			if ok then
+				notice(said)
+			end
+		end)
+	else
+		magic.ui:SetClipboardText(text)
+		notice(said)
+	end
+end
+
 -- **Keep me logged in** ([ACC_KEEP]): the token a login asked to be kept
 -- got, in the client's storage for this server, which the next hello logs
 -- in with and asks nothing
@@ -2013,8 +2028,7 @@ end
 -- A Copy button (named "copy <what>" for a drive) putting text there
 function ag.copy(parent, what, text)
 	button(parent, "Copy", function()
-		magic.ui:SetClipboardText(text)
-		notice("Copied the " .. what)
+		M.copy(text, "Copied the " .. what)
 		log:info("accounts: agents: the " .. what .. " copied")
 	end):SetName("copy " .. what)
 end
@@ -2283,8 +2297,7 @@ users_page = function(back)
 		e.textSelectable = true
 		e:SetText(code)
 		button(r, "Copy", function()
-			magic.ui:SetClipboardText(code)
-			notice("Copied the invite code")
+			M.copy(code, "Copied the invite code")
 		end)
 	else
 		page_text(w, message ~= "" and message or " ", WARN).minHeight = 22
@@ -3380,8 +3393,7 @@ function M.invite_page(back)
 		e:SetText(link)
 		e.cursorPosition = 0
 		button(w, "Copy", function()
-			magic.ui:SetClipboardText(link)
-			notice("Copied the invite link")
+			M.copy(link, "Copied the invite link")
 			log:info("accounts: the invite link copied")
 		end)
 		local q = qr_image(w, link, math.min(w.width - 32,

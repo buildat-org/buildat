@@ -256,6 +256,30 @@ static magic::LineEdit *web_username_field(magic::UIElement *e)
 	return nullptr;
 }
 
+// The name of a Button the page lays its own Paste button over
+// ([KIT_AI_COPY_GUIDE], web_fields_publish())
+static const char *WEB_PASTE = "page paste";
+
+// Where its text goes with no field focused: the first editable one shown in
+// the button's window
+static magic::LineEdit *web_paste_field(magic::UI *ui)
+{
+	magic::UIElement *w = ui->GetRoot()->GetChild(magic::String(WEB_PASTE), true);
+	if(!w)
+		return nullptr;
+	while(w->GetParent() && w->GetParent()->GetParent())
+		w = w->GetParent();
+	magic::PODVector<magic::UIElement*> all;
+	w->GetChildren(all, true);
+	for(magic::UIElement *c : all){
+		if(c->GetType() == magic::LineEdit::GetTypeStatic() &&
+				c->IsVisibleEffective() &&
+				static_cast<magic::LineEdit*>(c)->IsEditable())
+			return static_cast<magic::LineEdit*>(c);
+	}
+	return nullptr;
+}
+
 // The page's hidden stand-in follows the focused LineEdit ([WEB_KEYS] steps
 // 2 and 4, src/client/web/index.html): its place, text and selection, and
 // whether it is a password's. The browser's IME, a touchscreen's keyboard,
@@ -265,6 +289,8 @@ static magic::LineEdit *web_username_field(magic::UIElement *e)
 //   "i<text>"          type the text (a paste; its lines kept in a
 //                      multi-line field)
 //   "s<start>,<len>"   select
+//   "p<text>"          the page's Paste button (web_fields_publish()): type
+//                      it into the field with the focus, else its window's
 //   "e"                Enter, from a touchscreen's keyboard
 //   "u<text>"          the name field beside a password is this: a
 //                      password manager filled the page's login form
@@ -290,6 +316,10 @@ static void web_text_sync(magic::UI *ui)
 			e->GetTextElement()->ClearSelection();
 		} else if(e && a[0] == 'i'){
 			e->OnTextInput(magic::String(a + 1));
+		} else if(a[0] == 'p'){
+			magic::LineEdit *to = e && e->IsEditable() ? e : web_paste_field(ui);
+			if(to)
+				to->OnTextInput(magic::String(a + 1));
 		} else if(e && a[0] == 'u'){
 			// The page's name input filled by a password manager
 			if(magic::LineEdit *u = web_username_field(e))
@@ -345,6 +375,10 @@ static void web_text_sync(magic::UI *ui)
 // sight: clipped by what it scrolls in (a ScrollView, its window), and none
 // under another element at that part's middle -- the phone test of
 // 2026-11-12 had a field scrolled out of a pane take the taps over it.
+// A Button named WEB_PASTE is given too (kind 3): the page lays a button of
+// its own over it, which reads the clipboard in the tap's own event, as a
+// browser wants it. A script sees no more than what the user pasted into
+// its field, and cannot disguise the button: the page draws it.
 // simplified: a field partly under another element counts by its middle;
 // the next frame's sync takes the stand-in away again if the engine did not
 // focus it
@@ -369,10 +403,12 @@ static void web_fields_publish(magic::UI *ui)
 		all.Clear();
 		root->GetChildren(all, true);
 		for(magic::UIElement *c : all){
-			if(c->GetType() != magic::LineEdit::GetTypeStatic() || !c->IsEditable() ||
+			magic::LineEdit *le = c->GetType() == magic::LineEdit::GetTypeStatic() ?
+					static_cast<magic::LineEdit*>(c) : nullptr;
+			if(!(le ? le->IsEditable() : c->GetName() == WEB_PASTE) ||
 					!c->IsVisibleEffective())
 				continue;
-			magic::LineEdit *e = static_cast<magic::LineEdit*>(c);
+			magic::UIElement *e = c;
 			const magic::IntVector2 p = e->GetScreenPosition(), s = e->GetSize();
 			magic::IntRect r(p.x_, p.y_, p.x_ + s.x_, p.y_ + s.y_);
 			for(magic::UIElement *a = e->GetParent(); a; a = a->GetParent()){
@@ -397,8 +433,8 @@ static void web_fields_publish(magic::UI *ui)
 			snprintf(buf, sizeof buf, "%d,%d,%d,%d,%d;", (int)(r.left_ * k),
 					(int)(r.top_ * k), (int)((r.right_ - r.left_) * k),
 					(int)((r.bottom_ - r.top_) * k),
-					!e->IsTextCopyable() || e->GetEchoCharacter() ? 1 :
-					e->IsTouchScrolling() ? 2 : 0);
+					!le ? 3 : !le->IsTextCopyable() || le->GetEchoCharacter() ? 1 :
+					le->IsTouchScrolling() ? 2 : 0);
 			out += buf;
 		}
 	}
@@ -2750,6 +2786,7 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(user_activated)
 		DEF_BUILDAT_FUNC(get_ui_scale)
 		DEF_BUILDAT_FUNC(keyboard_height)
+		DEF_BUILDAT_FUNC(page_clipboard)
 		DEF_BUILDAT_FUNC(display_density)
 		DEF_BUILDAT_FUNC(received)
 		DEF_BUILDAT_FUNC(last_arrival)
