@@ -1620,7 +1620,9 @@
 		const std::set<ss_> maps_out = m_queue.empty() ? std::set<ss_>() :
 				left_out_maps();
 		while(!m_queue.empty() && spent < budget && m_box){
-			const Run r = next_run();
+			const Run r = m_queue.front();
+			m_queue.pop_front();
+			m_of_report = r.of_report || r.handler == "on_report";
 			if(!left_out(r.entity, maps_out))
 				spent += run(r);
 		}

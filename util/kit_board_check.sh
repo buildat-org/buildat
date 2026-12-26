@@ -133,6 +133,9 @@ def rpc(method, params=None):
 def call(name, args={}, error=False):
     r = rpc("tools/call", {"name": name, "arguments": args})
     c = r["content"]
+    if "calls a minute: wait" in c[0]["text"]:
+        time.sleep(1)
+        return call(name, args, error)
     assert r["isError"] == error, (name, args, c[0]["text"][:800])
     print("   ", name, json.dumps(args)[:100], "->", c[0]["text"][:200].replace("\n", " "))
     return c[0]["text"], [Image.open(io.BytesIO(base64.b64decode(
@@ -283,9 +286,10 @@ def join(name, size, **env):
     who[name].cmd("max_fps 30")
     return who[name]
 def entity_pieces(l):
-    """The pieces as this client was last told them (local/spy)"""
+    """The pieces as this client was last told them (local/spy; of the board that
+    has some, where there are two)"""
     with open(l.path, errors="replace") as f:
-        m = re.findall(r"spy pieces (.*)", f.read())
+        m = re.findall(r"spy pieces (.+)", f.read())
     return {q[2]: q[1] for q in re.finditer(r"\d+(\w)([^;|]*)(\|[^;]*)?", m[-1])} if m else {}
 def has(what, *want, l=None):
     """want: "w4,4" there, "-3,3" nothing there"""
@@ -570,12 +574,21 @@ elif part == "d":
                 for _, r in ipairs(v.l) do kit.report(r) end
                 e:log("hostile said " .. #v.l)
             end
+            if key == "say" then e.flood = v.to == "player:" .. tostring(e.you) and v.flood end
             local a = key == "lit" and e:shown("lit")
             if a and a.why then e:log("hostile told " .. a.why) end
+        end,
+        on_update = function(e, dt) -- (within what a client may send a second)
+            e.wait = (e.wait or 0) - dt
+            if e.flood and e.wait <= 0 then
+                e.wait = 0.23
+                for _, r in ipairs(e.flood) do kit.report(r) end
+            end
+            return e.flood and true or false
         end}""")
-    put("onlymay", """return {version = 1, component = true, inputs = {stuck = "string", moved = "any"},
+    MAY = """return {version = 1, component = true, inputs = {stuck = "string", moved = "any"},
         may_move = function(c, m, by) return true end,
-        on_input = function(c, i, v) c:log("rules heard " .. i) end}""")
+        on_input = function(c, i, v) c:log("rules heard " .. i) end}"""
     def small(**p):
         """4 x 4, two men a side, a pile of three faces nobody sees"""
         b = placed("kit/part", {"size": [6, 0.3, 4.4], "color": "#4a2c18"}, pos=AT)
@@ -636,11 +649,41 @@ elif part == "d":
     expect("another's piece confirmed", "a2,2|?2,1" in p, p)
     assert not bad, bad
     ok("a hostile client: two moves in a tick, a flip, a spot's false name, a buried piece, another's confirm: all refused")
-    # ---- 10. Rules with may_move alone: never stuck; an input's wrong type
-    # named; what a board is set up wrong in, said in its log
+    # A move in the very tick where the turn's limit runs out is one move, not the
+    # limit's random one too: turns of a few ticks, moves sent all the time
     call("stop")
     set_p(table, {"confirm": False}, 1)
+    seating = [c["type"] for c in json.loads(call("get_state", {"ids": [table]})[0])["entities"][0]["components"]]
+    set_p(table, {"time_limit": 0.1}, seating.index("kit/table"))
+    put("onlymay", """return {version = 1, component = true, inputs = {turn = "string", timeout = "string", moved = "any"},
+        state = {out = {default = false}, n = {default = 0}, turns = {default = 0}, most = {default = 0}, theirs = {default = 0}},
+        spots_for = function(c, p, by) return p.kind == "a" and p.x == 1 and {"1,2", "1,3"} or {} end,
+        on_input = function(c, i, v)
+            c.state.out = i == "timeout" or i == "moved" and c.state.out
+            if i == "turn" then c.state.n, c.state.turns = 0, c.state.turns + 1 end
+            if i ~= "moved" then return end
+            c.state.theirs = c.state.theirs + (c.state.out and 0 or 1)
+            c.state.n = c.state.n + 1
+            c.state.most = math.max(c.state.most, c.state.n)
+        end}""")
     add(table, "local/onlymay")
+    begin_small()
+    moves = [{"piece": "1,2", "to": "1,3"}, {"piece": "1,3", "to": "1,2"}] # (one of them is a move)
+    call("try_input", {"id": table, "input": "say", "value": {"to": ids[seat], "l": [], "flood": moves}})
+    def turns():
+        time.sleep(0.5)
+        s = state(table, "local/onlymay")
+        return (s["most"] > 1 or s["theirs"] > 30) and s
+    st = until(turns, "30 moves by the player", 40)
+    print("    turns of a few ticks:", st)
+    assert st["most"] == 1, "two moves in a turn, at its limit"
+    call("try_input", {"id": table, "input": "say", "value": {"to": "", "l": []}})
+    call("stop")
+    set_p(table, {"time_limit": 0}, seating.index("kit/table"))
+    ok("a move at the turn's limit: one move")
+    # ---- 10. Rules with may_move alone: never stuck; an input's wrong type
+    # named; what a board is set up wrong in, said in its log
+    put("onlymay", MAY)
     begin_small()
     assert "a1,2" in says(seat, {"piece": "1,1", "to": "1,2"})
     srv.wait("rules heard moved")

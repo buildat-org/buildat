@@ -170,8 +170,12 @@ function L.open(d)
 				end
 				o.name = each and k.name .. " " .. seat or k.name
 				o.each, o.seat = each, each and seat or tonumber(p.seat) or 0
-				b.places[o.name] = o
-				b.order[#b.order + 1] = o
+				if b.places[o.name] then
+					wrong(b, "two kit/spots are \"" .. o.name .. "\"")
+				else
+					b.places[o.name] = o
+					b.order[#b.order + 1] = o
+				end
 			end
 		end
 	end

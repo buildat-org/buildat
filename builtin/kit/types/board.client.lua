@@ -342,10 +342,10 @@ local function make(e, k)
 		kit.shapes(n, {{at = {0, 0}, r = r, sides = 20, y = 0.04, color = GREY}}, {lit = true})
 		kit.text(n, k.key, {at = {0, 0.05, 0}, size = r, color = "#202020"}).rotation =
 				magic.Quaternion(90, e.view, 0)
-		return {node = n, k = k.key, lost = true, lo = 0, hi = 0.05, r = r, col = GREY}
+		return {node = n, kind = k.key, lost = true, lo = 0, hi = 0.05, r = r, col = GREY}
 	end
 	local n, lo, hi, r, col = K.board_copy(k.id, e.top)
-	return {node = n, k = k.key, lo = lo, hi = hi, r = r, col = col}
+	return {node = n, kind = k.key, lo = lo, hi = hi, r = r, col = col}
 end
 
 -- Where piece q is drawn, the i-th of n on a spot
@@ -378,7 +378,7 @@ local function place(e, now)
 		local k = b.kinds[r.k] or {key = r.k, faces = {}}
 		if b:info(r.spot) then
 			local q, new = e.P[r.id], nil
-			if q and (q.k ~= r.k or q.lost ~= (not k.id or nil)) then -- (a man now a king)
+			if q and (q.kind ~= r.k or q.lost ~= (not k.id or nil)) then -- (a man now a king)
 				new = make(e, k)
 				new.at = q.at
 				q.node:Remove()
@@ -772,6 +772,7 @@ local part = {
 	on_state = function(e, key)
 		if key == "lit" then
 			local v = e:shown("lit")
+			e.told = v ~= nil and e.told or nil -- (Play again: counted from 1)
 			local told = type(v) == "table" and v.n or e.told
 			local new = e.b and told ~= e.told -- (not one from before this client was here)
 			e.told = told

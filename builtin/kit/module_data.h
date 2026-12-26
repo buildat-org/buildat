@@ -147,7 +147,8 @@ static const char *const RADAR_TYPE = "kit/radar";
 static const char *const TRIGGER_TYPE = "kit/trigger_zone";
 // [KIT_PIECES] kit/board, and what it hears of the kit/table beside it
 static const char *const BOARD_TYPE = "kit/board";
-static const std::set<ss_> BOARD_HEARS = {"began", "round", "turn", "timeout"};
+static const std::set<ss_> BOARD_HEARS = {"began", "round", "turn", "timeout",
+		"ended"};
 // [KIT_RACE_PIECES] its state `last` its scene's (share_checkpoints())
 static const char *const CHECKPOINT_TYPE = "kit/checkpoint";
 static const char *const LOBBY_TYPE = "kit/lobby"; // [KIT_LOBBY_OUT_OF_PLAY]

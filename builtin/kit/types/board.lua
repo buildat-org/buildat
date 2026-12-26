@@ -141,6 +141,11 @@ local function move(c, by, p, to, over)
 		return b:take(p.id, by)
 	end
 	local here = o.lay == "one" and b:at(to)
+	local r = here and here.id ~= p.id and b:row(here.id)
+	if r and r.was then -- (one only laid there: back)
+		b:unlay(r)
+		here = b:at(to)
+	end
 	if here and here.id ~= p.id and c.params.landing == "take" then
 		b:take(here.id, by)
 	end
@@ -351,6 +356,7 @@ return {
 			began = "From the kit/table beside it: a game began.",
 			round = "From the kit/table beside it.",
 			turn = "From the kit/table beside it.",
+			ended = "From the kit/table beside it: pieces not confirmed go back.",
 			timeout = "From the kit/table beside it: a random move for that seat, of those the rules offer.",
 		},
 		outputs = {
@@ -410,7 +416,7 @@ return {
 	},
 	inputs = {move = "any", take = "any", flip = "any", rotate = "any", shuffle = "string",
 		confirm = "none", reset = "none", began = "any", round = "number", turn = "string",
-		timeout = "string"},
+		timeout = "string", ended = "string"},
 	outputs = {moved = "position", taken = "position", flipped = "position",
 		rotated = "position", shuffled = "string", refused = "string", stuck = "string"},
 	on_start = start,
@@ -419,7 +425,7 @@ return {
 		b.d.by = by
 		if input == "reset" or input == "began" then
 			start(c)
-		elseif input == "turn" or input == "round" then
+		elseif input == "turn" or input == "round" or input == "ended" then
 			-- (what one laid whose turn it is no more: back)
 			for who in pairs(c.state.laid) do
 				local r = laid(c, who)

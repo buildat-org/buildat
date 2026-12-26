@@ -679,6 +679,7 @@ type kit/board param turn_to_me | {"default": true, "kind": "bool"}
 type kit/board param who | {"choices": ["everyone", "owner", "turn"], "default": "everyone", "kind": "string"}
 type kit/board input began | any
 type kit/board input confirm | none
+type kit/board input ended | string
 type kit/board input flip | any
 type kit/board input move | any
 type kit/board input reset | none

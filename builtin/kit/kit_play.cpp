@@ -2487,26 +2487,15 @@ namespace kit {
 					cs(r.handler), cs(itos(r.entity)));
 			return;
 		}
-		m_queue.push_back(r);
-		m_queue.back().of_report = m_of_report;
-	}
-
-	// [KIT_PIECES] The queue's next: its first; but a player's report waits until
-	// all that the report before it set off is delivered (a turn's end: else two
-	// sent in one tick are two moves in a turn), the rest going past it
-	Run Module::next_run()
-	{
-		auto report = [](const Run &r){
-			return r.handler == "on_report" && !r.of_report;
-		};
-		auto it = m_queue.begin();
-		if(report(*it) && std::any_of(m_queue.rbegin(), m_queue.rend(),
-				[](const Run &r){ return r.of_report; }))
-			it = std::find_if_not(it, m_queue.end(), report);
-		const Run r = *it;
-		m_queue.erase(it);
-		m_of_report = r.of_report || r.handler == "on_report";
-		return r;
+		// [KIT_PIECES] What a player's report set off goes before all else, in
+		// its own order: the report and it are one step (a move and the turn's
+		// end: a second report or the turn's limit in the same tick would else
+		// come between). So these are always the queue's first ones
+		auto at = m_queue.end();
+		if(m_of_report)
+			at = std::find_if_not(m_queue.begin(), m_queue.end(),
+					[](const Run &q){ return q.of_report; });
+		m_queue.insert(at, r)->of_report = m_of_report;
 	}
 
 	// [KIT_SCENE_PACKAGES] The scenes a kit/scene_info (on the scene, as a

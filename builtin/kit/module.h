@@ -1620,7 +1620,6 @@ struct Module: public interface::Module, public Interface
 	bool under_piece(const Entity &e);
 	Instance* board_of(Entity &e);
 	Instance* rules_of(Entity &e);
-	Run next_run();
 	void board_lit(const Entity &e, const Instance &in, ss_ &o);
 	json::Value told_state(const Instance &in);
 

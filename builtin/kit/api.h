@@ -775,8 +775,8 @@ namespace interface
 //   which only answer (no state set, no c:emit; c has id, params, state, now,
 //   players, name, log and board there). One that errs refuses that move; past
 //   their budget the rules are disabled, not the board, and no player's move
-//   goes till the type is put again ("The game's rules are off"; its log says
-//   why). The board's outputs are its inputs of the same names, with no links:
+//   goes till the type is put again, Stop or Play ("The game's rules are off";
+//   its log says why). The board's outputs are its inputs of the same names, with no links:
 //     inputs = {moved = "any", taken = "any", flipped = "any", rotated = "any",
 //       shuffled = "string", stuck = "string"} (those it needs; "any": a table,
 //       not the output's position), each {piece = its id, kind, from, to, x, y,
