@@ -2767,6 +2767,13 @@ struct Module: public interface::Module, public network::Interface
 		return result;
 	}
 
+	bool has_peer(PeerInfo::Id peer)
+	{
+		auto it = m_peers.find(peer);
+		return m_local_peers.count(peer) != 0 ||
+				(it != m_peers.end() && it->second.playing());
+	}
+
 	size_t pending_bytes(PeerInfo::Id peer)
 	{
 		auto it = m_peers.find(peer);

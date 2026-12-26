@@ -212,7 +212,8 @@ void join_invited(PeerId id, Peer &peer, const ss_ &name, bool back)
 	invited_named(id);
 	send(id, "accounts:login_result", pack(std::make_pair(
 			std::make_pair(ss_(), token), name)));
-	m_server->emit_event("accounts:login", new Login(id, name));
+	network::emit_of_peer(m_server, id, "accounts:login",
+			new Login(id, name));
 	send_users_to_staff();
 }
 

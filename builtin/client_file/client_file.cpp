@@ -510,7 +510,8 @@ struct Module: public interface::Module, public client_file::Interface
 
 	void on_all_files_transferred(const network::Packet &packet)
 	{
-		m_server->emit_event(ss_()+"client_file:files_transmitted",
+		network::emit_of_peer(m_server, packet.sender,
+				"client_file:files_transmitted",
 				new FilesTransmitted(packet.sender));
 	}
 

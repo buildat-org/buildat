@@ -252,7 +252,8 @@ struct Module: public interface::Module, public Interface
 		m_peers[m_local].name = m_name;
 		log_i(MODULE, "%s joined, the admin", cs(m_name));
 		reply("");
-		m_server->emit_event("accounts:login", new Login(m_local, m_name));
+		network::emit_of_peer(m_server, m_local, "accounts:login",
+				new Login(m_local, m_name));
 	}
 
 	void on_logout(const network::Packet &packet)

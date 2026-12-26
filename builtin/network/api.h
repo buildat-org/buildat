@@ -334,6 +334,12 @@ namespace network
 		virtual void send(PeerInfo::Id recipient, const ss_ &name,
 				const ss_ &data) = 0;
 		virtual sv_<PeerInfo::Id> list_peers() = 0;
+		// Whether the peer is connected, or a module's own
+		// (add_local_peer()). A module that keeps something of a peer it is
+		// told of by another (a player put in, a name in the chat) asks
+		// this first: the peer's network:client_disconnected may have come
+		// to it before, and does not come again. True here, it comes after.
+		virtual bool has_peer(PeerInfo::Id peer) = 0;
 		// How many bytes wait in front of a peer's socket, and behind it in
 		// a client that has read them and not handled them yet
 		// (network:backlog), so a producer of bulk can hold back while a
@@ -480,6 +486,29 @@ namespace network
 			const ss_ &name, const ss_ &data)
 	{
 		access(server, [&](Interface *i){ i->send(recipient, name, data); });
+	}
+
+	// Whether a peer is there (has_peer())
+	inline bool has_peer(interface::Server *server, PeerInfo::Id peer)
+	{
+		bool here = false;
+		access(server, [&](Interface *i){ here = i->has_peer(peer); });
+		return here;
+	}
+
+	// An event of a peer's joining (accounts:login), unless the peer has
+	// left meanwhile. Emitted in the network module's turn, as
+	// network:client_disconnected is: each module has it before that one,
+	// or not at all
+	template<typename PrivateT>
+	inline void emit_of_peer(interface::Server *server, PeerInfo::Id peer,
+			const char *type, PrivateT *p)
+	{
+		up_<PrivateT> event(p);
+		access(server, [&](Interface *i){
+			if(i->has_peer(peer))
+				server->emit_event(ss_(type), event.release());
+		});
 	}
 
 	// **A client's JSON request answered** ([REWORK_1019_FIXES] apps 11),

@@ -2400,6 +2400,7 @@
 			if(pi != m_peers.end()){
 				name = pi->second.name;
 				guest = pi->second.guest;
+				log_i(MODULE, "%s left the game", cs(name));
 			}
 			leave_round(old.info.id, true);
 		}
@@ -2463,6 +2464,11 @@
 		}
 		SessionScope sc(*this, id);
 		const bool join = !m_peers.count(peer);
+		// Left before the app put them in: on_left() has been
+		if(join && !network::has_peer(m_server, peer)){
+			log_i(MODULE, "%s left while joining: not put in", cs(name));
+			return;
+		}
 		set_peer_u(peer, name, scene, x, y, z);
 		// [KIT_TEMPLATE_ROUGH_EDGES] One joining a Stopped server: on its
 		// scene's spawner of players, as Play puts them (a round's join does)

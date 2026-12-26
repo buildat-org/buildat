@@ -980,6 +980,7 @@ struct Module: public interface::Module, public network::Interface
 				ids.push_back(pair.first);
 		return ids;
 	}
+	bool has_peer(PeerInfo::Id peer){ return find(peer) != nullptr; }
 	size_t pending_bytes(PeerInfo::Id peer)
 	{
 		Peer *p = find(peer);
