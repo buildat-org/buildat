@@ -2564,10 +2564,17 @@
 			p.pos[2] = z;
 		}
 		// A guest: no account (where builtin/accounts is; without it
-		// nobody is one)
-		if(renamed)
-			p.guest = m_server->has_module("accounts") &&
-					account_of(peer).empty();
+		// nobody is one), or guest<n>, never given twice ([KIT_TABLE_AWAY]:
+		// gone for good as they leave). By an invite link: kept by its name
+		if(renamed){
+			const bool accs = m_server->has_module("accounts");
+			p.guest = accs && account_of(peer).empty();
+			if(accs && name.size() > 5 && name.compare(0, 5, "guest") == 0 &&
+					name.find_first_not_of("0123456789", 5) == ss_::npos)
+				accounts::access(m_server, [&](accounts::Interface *i){
+					p.guest = i->is_guest(peer);
+				});
+		}
 		world_peer(peer, scene, p.pos[0], p.pos[1], p.pos[2]);
 		// [KIT_ENVIRONMENT] The new scene's environment and season
 		if(moved_scene && m_hosted)

@@ -696,6 +696,7 @@ type kit/board input roll | any
 type kit/board input rotate | any
 type kit/board input round | number
 type kit/board input shuffle | string
+type kit/board input skipped | string
 type kit/board input take | any
 type kit/board input take_back | none
 type kit/board input timeout | string
@@ -1746,6 +1747,7 @@ type kit/symmetry param slice | {"choices": ["+x", "-x", "+z", "-z", "+x+z", "-x
 type kit/symmetry param slices | {"choices": ["halves", "quadrants"], "default": "halves", "kind": "string"}
 type kit/table | version 1
 type kit/table handlers | on_away on_input on_join on_params on_rise on_sit on_start on_timer on_ui
+type kit/table param away | {"choices": ["timeout", "skip", "wait"], "default": "timeout", "kind": "string"}
 type kit/table param bots | {"default": false, "kind": "bool"}
 type kit/table param follow | {"choices": ["own", "turn", "none"], "default": "own", "kind": "string"}
 type kit/table param late | {"choices": ["watch", "bot", "seat"], "default": "watch", "kind": "string"}
@@ -1776,6 +1778,7 @@ type kit/table output frame | entity
 type kit/table output left | string
 type kit/table output round | number
 type kit/table output says | string
+type kit/table output skipped | string
 type kit/table output timeout | string
 type kit/table output turn | string
 type kit/table state at
@@ -1783,6 +1786,7 @@ type kit/table state came | kept
 type kit/table state clock
 type kit/table state first
 type kit/table state held
+type kit/table state limit_at
 type kit/table state mode
 type kit/table state next
 type kit/table state own | per_player

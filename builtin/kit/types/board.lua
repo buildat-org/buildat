@@ -556,6 +556,7 @@ return {
 			all_done = "From the kit/table beside it.",
 			back = "From the kit/table beside it: a seat's player came back, or a new one took it; they are told its hand.",
 			turn = "From the kit/table beside it.",
+			skipped = "From the kit/table beside it: that seat is done with no move, its player away; what it laid and had not confirmed goes back.",
 			ended = "From the kit/table beside it: pieces not confirmed go back.",
 			timeout = "From the kit/table beside it: what that seat laid is confirmed; with nothing laid a random move, of those the rules offer (none: a roll, if they may), or nothing (on_timeout).",
 		},
@@ -587,7 +588,7 @@ return {
 			hide_moves = "With each_seat and everyone acting at once: a seat's moves are hidden from the others till all are done (all_done), and what they took from a supply. What goes onto a spot of nobody's is seen.",
 			confirm = "A piece moved by hand lies there until its player taps it to confirm: only then the move is made.",
 			confirm_after = "With confirm: seconds from a player's own last tap or move till what they laid is confirmed for them; each one starts it anew. 0: they confirm it, or the kit/table's time_limit does.",
-			on_timeout = "At the kit/table's time limit, for a player with nothing laid: random (a random move) or laid (none is made for them).",
+			on_timeout = "What this board does at the kit/table's timeout (its time_limit) for a player with nothing laid: random (a random move) or laid (none is made for them). Whether a player who is away is timed out, skipped or waited for is the kit/table's away.",
 			take_back = "With a kit/table where all act at once (mode all, or free by act): a player who is done may change their mind while others are not yet done. A tap on the piece they moved last (it has a small arrow on it) puts it back where it was; with confirm it can then be moved on or confirmed anew. Not a move that took a piece or showed a new face; the rules may refuse it (may_move, does \"undo\").",
 		},
 	},
@@ -636,7 +637,7 @@ return {
 	},
 	inputs = {move = "any", take = "any", flip = "any", rotate = "any", roll = "any",
 		shuffle = "string", deal = "any", confirm = "none", reset = "none", began = "any",
-		round = "number", turn = "string", timeout = "string", ended = "string",
+		round = "number", turn = "string", timeout = "string", skipped = "string", ended = "string",
 		back = "string", all_done = "number", take_back = "none", acts_again = "string"},
 	outputs = {moved = "position", moved_back = "position", taken = "position", flipped = "position",
 		rotated = "position", rolled = "string", dealt = "position", shuffled = "string",
@@ -695,6 +696,12 @@ return {
 		elseif input == "timeout" then
 			if row_by(b, v) and not confirm(c, v, true) and c.params.on_timeout == "random" then
 				random_move(c, v, true)
+			end
+		elseif input == "skipped" then
+			local r = laid(c, v)
+			c.state.laid[v] = nil
+			if r then
+				b:unlay(r)
 			end
 		elseif input == "confirm" then
 			confirm(c, by)

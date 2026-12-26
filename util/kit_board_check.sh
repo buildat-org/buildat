@@ -1383,8 +1383,20 @@ else:
     srv.wait(said + str(B))
     srv.wait(r"kit/table %d: round 2" % table)
     has("none made for one with nothing laid", "m2,2 %d" % B, "-2,2 %d" % C, "mnext %d" % C)
-    # ([KIT_BOARD_DRAG_ONLY] a drag from an empty cell moves the one piece; its ghost)
+    # ([KIT_TABLE_AWAY] a seat skipped: what it laid goes back)
     call("stop")
+    set_p(table, {"time_limit": 0}, 4)
+    anew(confirm=True)
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "next %d" % B, "to": "2,2 %d" % B},
+        "as": "kitboss"})
+    boss.wait(r"spy view .*m2,2 %d\|\?" % B)
+    boss.mark()
+    for by in set(re.findall(r"player:\d+", call("get_state", {"ids": [table]})[0])):
+        call("try_input", {"id": table, "input": "skipped", "value": by})
+    boss.wait(r"spy view .*mnext %d" % B)
+    ok("what a skipped seat laid goes back")
+    call("stop")
+    # ([KIT_BOARD_DRAG_ONLY] a drag from an empty cell moves the one piece; its ghost)
     set_p(table, {"time_limit": 0}, 4)
     anew(confirm=False, on_timeout="random")
     for l, i in (boss, B), (bob, C):

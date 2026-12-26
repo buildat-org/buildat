@@ -719,10 +719,15 @@ namespace interface
 //   [KIT_TABLE_UNDONE] a player who is done may act again (undone, by them;
 //   acts_again tells it) while others of the same round are not done, mode all
 //   or picked by act: the roster's row has again = true, the limit runs on;
+//   [KIT_TABLE_AWAY] its param away, for a seat whose player is away once nobody
+//   here is left to act: timeout (the game makes their move), skip (skipped
+//   comes instead: done with no move) or wait (the game stands till they are
+//   back, their time to act too: says and the roster's awaited tell for whom;
+//   one gone for good is skipped);
 //   and the cameras (frame to kit/controls' frame); the
 //   game's own type, a component on the table's entity, keeps the rules:
 //   it gets the table's outputs as its inputs of the same names (began,
-//   round, turn, all_done, timeout, ended, left, back, acts_again) with no links (c:send
+//   round, turn, all_done, timeout, skipped, ended, left, back, acts_again) with no links (c:send
 //   {kit = false}: Kit's types there, a kit/mover's, get none), sends
 //   c:send(c.id, "done", nil, by) for a player's finished move and stop
 //   "over" for a won game (ended "over"), and its client part reads the
@@ -796,7 +801,8 @@ namespace interface
 //   [KIT_BOARD_OWN_CLOCK] confirm_after: it is confirmed for them so many
 //   seconds after their own last tap or move, each one starting the time anew.
 //   At kit/table's timeout what one laid is confirmed; with nothing laid a random
-//   move is made for them, or with on_timeout "laid" none.
+//   move is made for them, or with on_timeout "laid" none. At its skipped what
+//   one laid goes back.
 //   Where the rules (spots_for) leave a player one piece alone to move, it is
 //   picked for them: a tap where it goes is enough, or a drag that begins on any
 //   empty cell ([KIT_BOARD_DRAG_ONLY]: a press off the board's spots is still the
