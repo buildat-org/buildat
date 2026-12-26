@@ -3737,6 +3737,20 @@ function M.editor(options)
 		end
 		E.state_seen = true
 		MEM.restore(was)
+		if NT.edit_first and E.editing then
+			local t = NT.edit_first
+			NT.edit_first, S.param_cat = nil, nil
+			set_view("walk")
+			for _, e in ipairs(entities()) do
+				for _, c in ipairs(not S.primary and e.components or {}) do
+					if c.type == t then
+						select(e.id)
+						NT.show_inspector()
+						break
+					end
+				end
+			end
+		end
 	end)
 	-- [KIT_TRY_INPUTS] A Try's answer: what the entity emitted ("→ opened"),
 	-- in the inspector for 3 s

@@ -2565,7 +2565,13 @@ end
 -- bottom stays over them; [KIT_TOUCH_THUMBS] with x0, x1 (UI) those over
 -- that stretch only (the stacks stand in the corners)
 local function bars()
-	return {C.bar or false, C.abar or false, C.lbar or false, C.mbar or false}
+	return {C.bar or false, C.abar or false, C.lbar or false, C.mbar or false,
+		C.app_bar or false}
+end
+-- [KIT_BOARD_START] The app's own bar at the screen's bottom (an element; nil:
+-- none): what is framed and the game's UI keep off it as off the touch bars
+function M.set_app_bar(el)
+	C.app_bar = el
 end
 function M.touch_bar_top(x0, x1)
 	local y = nil
@@ -3529,7 +3535,11 @@ local function place_camera(dt, at)
 	-- ([KIT_SPECTATE_CAMERA] no lead for another's body or a target)
 	local leads = (la ~= 0 or lvel ~= 0) and C.s and own
 	local vel = leads and type(C.s.vel) == "table" and C.s.vel or {}
-	local aspect = magic.ui.root.width / math.max(1, magic.ui.root.height)
+	-- ([KIT_BOARD_START] the phone editor's Walk: its world's rect, the HUD
+	-- scaled into it)
+	local tw = M.touch_world and M.touch_world()
+	local aspect = tw and tw[3] / tw[4] or
+			magic.ui.root.width / math.max(1, magic.ui.root.height)
 	local fsize = nil
 	if fb then
 		-- [KIT_CAMERA_FRAME] Fitted to this screen (the UI root's shape, as
@@ -3545,9 +3555,9 @@ local function place_camera(dt, at)
 			return frame_fit(fb, pitch, y, asp, ortho, cam.fov, h, room)
 		end
 		local function fit_hud(y)
-			return fit(y, hud_room(fb, fkey, y, function(room)
+			return fit(y, not tw and hud_room(fb, fkey, y, function(room)
 				return fit(y, room)
-			end))
+			end) or nil)
 		end
 		local q, m
 		want_pos, q, fsize, m = fit_hud(yaw)
