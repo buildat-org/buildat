@@ -1,7 +1,5 @@
 #!/bin/bash
-# tier: broken
-# broken: back to full; the exit dialog opened 2 times, not 3 (dev); never
-#   (the branch) (local/runs/dev_baseline)
+# tier: full
 # cost: ~1 min (2026-10-10)
 # covers: apps/hearth/main/client_lua/init.lua client/api.lua
 # [HEARTH_CLOSE]: Hearth joined from the launcher, at its top:
@@ -40,12 +38,13 @@ drive(){ # log commands [client args...]
 # The lines after the commands' echo, from the one matching $2 on
 after(){ grep -av "command: \|wait_log" "$1" | sed -n "/$2/,\$p"; }
 J="wait_log_any 30000 rows in\nevent join 127.0.0.1:$P\nwait_log 30000 hearth: frame\ndelay 1500\n"
+# The admin's question on notices, over the page, answered first
+J="${J}click Button \"Later\"\ndelay 500\n"
 # A dialog closed logs nothing: the 800 ms after its key is the time for a
 # wrong turn (a leave) to show before the scan
 
 # 1. The dialog's keys
-# (the admin's question on notices first, once: it takes an Escape)
-drive "$t/keys.log" "${J}click Button \"Later\"\ndelay 500\nkeypress Escape\nwait_log 5000 hearth: exit dialog\ndelay 800\nscreenshot $t/dialog.png\nkeypress Escape\ndelay 800\nevent scan closed1\nkeypress Escape\nwait_log 5000 hearth: exit dialog\ndelay 500\nkeypress Up\nkeypress Return\ndelay 800\nevent scan closed2\nkeypress Escape\ndelay 500\nkeypress Down\nkeypress Return\nwait_log 5000 server window: the page\ndelay 300\nscreenshot $t/account.png\nquit\n"
+drive "$t/keys.log" "${J}keypress Escape\nwait_log 5000 hearth: exit dialog\ndelay 800\nscreenshot $t/dialog.png\nkeypress Escape\ndelay 800\nevent scan closed1\nkeypress Escape\nwait_log 5000 hearth: exit dialog\ndelay 500\nkeypress Up\nkeypress Return\ndelay 800\nevent scan closed2\nkeypress Escape\ndelay 500\nkeypress Down\nkeypress Return\nwait_log 5000 server window: the page\ndelay 300\nscreenshot $t/account.png\nquit\n"
 n=$(grep -av "command: \|wait_log" "$t/keys.log" | grep -ac "hearth: exit dialog$")
 [ "$n" = 3 ] || fail "the dialog opened $n times, not 3"
 after "$t/keys.log" "closed1" | grep -aq "launch_menu: back to Home" &&
@@ -69,7 +68,7 @@ after "$t/x.log" "hearth: exit dialog" | grep -aq "launch_menu: back to Home" ||
 echo "ok: the × then Q exits, the launcher back and the kept token empty"
 
 # 3. Joined straight, no launcher: no ×, Escape is My account
-printf 'wait_log 30000 hearth: frame\ndelay 1500\nkeypress Escape\nwait_log 5000 server window: the page\nquit\n' > "$t/cmds"
+printf 'wait_log 30000 hearth: frame\ndelay 1500\nclick Button "Later"\ndelay 500\nkeypress Escape\nwait_log 5000 server window: the page\nquit\n' > "$t/cmds"
 env BUILDAT_HEARTH_NAME=admin BUILDAT_HEARTH_PASSWORD=checkpass12 \
 	timeout 90 bin/buildat -o launch_ui=launch_menu -D "$t/cl2" -w 800x600 -l 3 -o sound_mute=1 \
 	-s 127.0.0.1:$P -c @"$t/cmds" > "$t/straight.log" 2>&1 ||
