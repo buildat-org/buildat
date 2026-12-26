@@ -172,6 +172,8 @@ bool parse_preference_options(const ss_ &s, Options *opt, ss_ *error)
 			opt->music_volume_db = (float)v;
 		} else if(key == "sound_mute"){
 			opt->sound_mute = (v != 0);
+		} else if(key == "vibration"){
+			opt->vibration = (v != 0);
 		} else if(key == "lan_discovery"){
 			opt->lan_discovery = (v != 0);
 		} else if(key == "cache_per_server"){
@@ -432,6 +434,7 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 	// on the other -- which is why the key is a new one.
 	const json::Value &jsv_old = o.get("sound_volume");
 	const json::Value &jsm = o.get("sound_mute");
+	const json::Value &jvi = o.get("vibration");
 	const json::Value &jmv = o.get("music_volume_db");
 	const json::Value &jld = o.get("lan_discovery");
 	const json::Value &jus = o.get("ui_size");
@@ -524,6 +527,8 @@ static bool load_preferences(int desk_w, int desk_h, app::Options *opt)
 	}
 	if(jsm.is_boolean())
 		items += ss_()+(items.empty()?"":",")+"sound_mute="+(jsm.as_boolean()?"1":"0");
+	if(jvi.is_boolean())
+		items += ss_()+(items.empty()?"":",")+"vibration="+(jvi.as_boolean()?"1":"0");
 	if(jmv.is_number())
 		items += ss_()+(items.empty()?"":",")+"music_volume_db="+ftos(jmv.as_number());
 	if(jld.is_boolean())
@@ -704,6 +709,7 @@ static void save_preferences(const app::Options &opt)
 	o.set("multisampling", opt.graphics.multisampling);
 	o.set("sound_volume_db", opt.sound_volume_db);
 	o.set("sound_mute", opt.sound_mute);
+	o.set("vibration", opt.vibration);
 	o.set("music_volume_db", opt.music_volume_db);
 	o.set("lan_discovery", opt.lan_discovery);
 	if(opt.ui_size_auto)

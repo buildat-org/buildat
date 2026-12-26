@@ -148,7 +148,7 @@ static const char *const TRIGGER_TYPE = "kit/trigger_zone";
 // [KIT_PIECES] kit/board, and what it hears of the kit/table beside it
 static const char *const BOARD_TYPE = "kit/board";
 static const std::set<ss_> BOARD_HEARS = {"began", "round", "turn", "timeout",
-		"ended", "back", "all_done"};
+		"ended", "back", "all_done", "acts_again", "skipped"};
 // [KIT_RACE_PIECES] its state `last` its scene's (share_checkpoints())
 static const char *const CHECKPOINT_TYPE = "kit/checkpoint";
 static const char *const LOBBY_TYPE = "kit/lobby"; // [KIT_LOBBY_OUT_OF_PLAY]
@@ -577,6 +577,7 @@ struct Write
 struct Peer
 {
 	ss_ name, scene;
+	int64_t vibrated = 0; // [KIT_SOUND_TO] when last, os::time_us()'s
 	double pos[3] = {0, 0, 0};
 	// [KIT_MOVING_OBJECTS] The moving object their body stands on (0: none) and
 	// where they would be with it at rest: what their node says

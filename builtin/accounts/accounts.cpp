@@ -1787,6 +1787,11 @@ struct Module: public interface::Module, public Interface
 				refused = agent_login(packet.sender, pit->second, token);
 		}
 		send_hello(packet.sender);
+		// A game's own instance, after the join ([SERVE_UPDATE_ADMIN]): an
+		// update that was ready at the login was told to the join's only
+		if(!m_serve_updates.empty() && !pit->second.name.empty() &&
+				level(pit->second.name) >= LV_ADMIN)
+			tell_update(packet.sender, false);
 		if(!refused.empty())
 			send(packet.sender, "accounts:login_result", pack(std::make_pair(
 					std::make_pair(refused, ss_()), ss_())));

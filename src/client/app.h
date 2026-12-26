@@ -95,6 +95,8 @@ namespace app
 		// [MUSIC_SYNTH] the "Music" sound type's, under the master's
 		float music_volume_db = 0.0f;
 		bool sound_mute = false;
+		// [KIT_SOUND_TO] buildat.vibrate does something, where it can
+		bool vibration = true;
 		// **Listening for LAN games** ([WIN_FIREWALL]): off until the
 		// player first opens the list of the LAN's games, then on
 		// from each start. The listen is on every interface, which is what

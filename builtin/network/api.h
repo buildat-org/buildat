@@ -122,8 +122,8 @@ namespace network
 	// **An HTTP request for an app** ([STARPORT]): what a GET or a POST to a
 	// path under /api/ on the server's port carries, as the event
 	// "network:http_request". The module whose path it is answers with
-	// Interface::http_respond(); one not answered within ten seconds is
-	// dropped. The address is the client's as the game would be told it
+	// Interface::http_respond(); one not answered within ten seconds gets
+	// a 503. The address is the client's as the game would be told it
 	// (a trusted proxy's X-Forwarded-For).
 	struct HttpRequest: public interface::Event::Private
 	{
@@ -470,6 +470,18 @@ namespace network
 		// The guest has joined, by a name: until then it is heard only as
 		// far as a join takes, and dropped after a minute
 		virtual void guest_named(PeerInfo::Id peer){}
+
+		// [KIT_AGENT_OPEN_GAME] The requests for `path` (exactly) not
+		// answered yet, told to the modules again: a module reloaded had
+		// them in the queue that went with it, or was not there for them
+		virtual void http_again(const ss_ &path) = 0;
+
+		// Before a module with requests told again handles one: true once
+		// for each, which http_again() then leaves out; its 10 s to answer
+		// start again. *again: it was told again, so it waited. The 503 past
+		// the 10 s says "try again" only of a path taken so before, and not
+		// taken this time: any other may be under way
+		virtual bool http_take(PeerInfo::Id peer, bool *again = nullptr) = 0;
 	};
 
 	inline bool access(interface::Server *server,

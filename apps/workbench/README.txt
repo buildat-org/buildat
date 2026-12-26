@@ -113,10 +113,22 @@ are described at [KIT_AGENTS] in builtin/kit/module.h. The admin turns
 agents off on the Accounts page (util/kit_agents_check.sh), and makes a
 Builder token for any account there with its Tokens...
 export_template returns the game's export as text (edits.bin and
-textures in base64). list_games, copy_game and rename_game are Manage's
-actions, so only an admin's agent can use them, with an Admin token (or a
-sign-in with the Host's actions allowed), and the running game cannot be
-renamed (util/kit_project_export_check.sh).
+textures in base64). list_games, copy_game, rename_game, open_game and
+new_game are Manage's actions, so only an admin's agent can use them,
+with an Admin token (or a sign-in with the Host's actions allowed), and
+the running game cannot be renamed (util/kit_project_export_check.sh).
+open_game and new_game (empty, or from a template; one not there is
+refused with the names of all) switch the server as Play and Create do:
+the running game is saved, and everyone in it joins the new one. With
+other people in the running game, or an unpublished draft of another
+account's agent, they refuse, saying who, unless called with anyway. A
+game that does not open (no save, a newer Buildat's, another release's)
+is refused with the running one left as it was. The answer comes before
+the switch. An agent's call sent meanwhile waits for the new game: a read
+is answered of it and says so; an edit, an open_game or a new_game is
+refused, as it was meant for the game before. If the game did not load,
+get_state says why. These five work with no game open too
+(util/kit_agent_open_game_check.sh).
 
 A tool that signs in by OAuth (claude.ai's or ChatGPT's connectors) needs
 only the URL, https://wb.example.org/api/v1/mcp. It finds the server's
@@ -124,7 +136,7 @@ sign-in by MCP's authorization spec, and the sign-in page at
 /api/v1/oauth/authorize takes the account's password (and TOTP code) or a
 Starport ID the server is listed for, then Allow. An admin gets one more
 step, an unticked box "Also allow the Host's actions (games: list, copy,
-rename...)": the grant is Admin with it ticked and Builder without,
+rename, open...)": the grant is Admin with it ticked and Builder without,
 whatever the tool asked for, and connecting the tool again asks again.
 The tool gets an agent token of the account, listed and revoked like the
 others ([KIT_AGENTS_OAUTH] in builtin/accounts/agents.h;

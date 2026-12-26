@@ -23,6 +23,9 @@
 #      (blip's play_cached)
 #   3. with Chrome and web/: a web player (webear) in the world meanwhile
 #      gets the sounds and plays them in the web client
+#   4. [KIT_SOUND_TO] kit/sound with only_them and vibrate: the web player's
+#      press plays it on the web client alone and vibrates it (the page's
+#      navigator.vibrate, watched); with the preference off it does not
 # Packages carry sounds: kit_publish_check.sh. Screenshots: $t/tab.png,
 # $t/tab2.png, $t/inspector.png, $t/dropdown.png, $t/drive/web.png
 #   util/kit_sounds_check.sh
@@ -133,6 +136,11 @@ EOF
 	set_ 10 size '[13, 6, 13]'
 	set_ 10 dig '"all"'
 	set_ 10 place '"all"'
+	edit '{"op": "place", "type": "kit/sound", "pos": [6, 1, 5]}'
+	set_ 11 sound '"kit/pickup"'
+	set_ 11 only_them true
+	set_ 11 vibrate 60
+	edit '{"op": "link", "id": 5, "comp": 0, "output": "pressed", "to": 11, "input": "play"}'
 	cat <<EOF
 click Button "Entities"
 frames 3
@@ -166,8 +174,10 @@ event kit_use 4
 wait_log 10000 kit: sound kitboss/my_sound at
 event kit_use 5
 wait_log 10000 kit: sound kit/click at
+wait_log_any 10000 kit: sound kit/pickup at
+wait_log_any 10000 kit: vibration [60]: off, or none here
 event kit_use 8
-sync 3000
+wait_log 10000 kit: slots: 1:kit/sword
 event kit_hold kit/sword
 sync 2000
 event kit_hit 7
@@ -201,7 +211,16 @@ if [ -n "$web" ]; then
  ["waitlog", "kit: sound kitboss/my_sound at", 240],
  ["waitlog", "played cached", 10],
  ["waitlog", "kit: sound kit/dig at", 120],
- ["frames", 5], ["shot", "${OUT}/web.png"], ["sync", 2000]
+ ["frames", 5], ["shot", "${OUT}/web.png"], ["sync", 2000],
+ ["eval", "navigator.vibrate = function(l){ window.vib = JSON.stringify(l); return true; }"],
+ ["event", "kit_use 5"], ["waitlog", "kit: sound kit/pickup at", 20],
+ ["until", "window.vib == '[60]'", 20],
+ ["nav", "${URL}?pref=vibration=0"],
+ ["waitlog", "accounts: the login page shown", 120], ["wait", 1000],
+ ["click", 500, 272], ["frames", 2], ["type", "checkpass12"], ["frames", 2], ["key", "Enter"],
+ ["waitlog", "player physics enabled", 120],
+ ["wait", 1000], ["event", "kit_use 5"],
+ ["waitlog", "kit: vibration .60.: off, or none here", 20]
 ]
 J
 	WEB_DRIVE_VIEWPORT=1000x500@1 WEB_DRIVE_URL="http://127.0.0.1:$SERVER_PORT/" \
@@ -243,5 +262,9 @@ echo "ok: the triggers' sounds: the door, the button, kit/sound, the sword's hit
 if [ -n "$web" ]; then
 	want "$t/drive/page.log" "kit: sound kit/click at" "kit: sound kit/hit"
 	echo "ok: the web client got them and blip played them"
+	[ "$(grep -ac "Sound kit/pickup (entity 11's kit/sound) at .* to 1 peers" "$s")" = 3 ] ||
+		fail "kit/pickup not to its one player alone ($s)"
+	[ "$(grep -ac "kit     : kit: sound kit/pickup" "$c")" = 1 ] || fail "kitboss heard another's ($c)"
+	echo "ok: only_them: each heard their own press's sound alone; the web's vibrated, not with the preference off"
 fi
 echo "PASS: Kit's sounds: the Sounds tab's New, Copy as new, Delete and Edit (blip's designer, its Save); the door's, the button's, kit/sound's, an item's and the voxels' sounds on their triggers${web:+, on the web too}; screenshots in $t"

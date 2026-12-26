@@ -1186,6 +1186,45 @@
 		return 0;
 	}
 
+	// [KIT_SOUND_TO] vibrate({ms on, off, on...} | ms) -> bool: the device
+	// vibrated (doc/client_api.txt). A served game reaches it, so it is
+	// capped here: 5 lengths of 400 ms, 0.25 s after the last one's end.
+	static int l_vibrate(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		static int64_t next = 0;
+		const int64_t now = get_timeofday_us();
+		const int n = lua_istable(L, 1) ? std::min((int)lua_objlen(L, 1), 5) : 1;
+		ss_ list;
+		int64_t sum = 0;
+		for(int i = 1; i <= n; i++){
+			if(lua_istable(L, 1))
+				lua_rawgeti(L, 1, i);
+			else
+				lua_pushvalue(L, 1);
+			const double v = lua_tonumber(L, -1);
+			lua_pop(L, 1);
+			const int ms = v > 0 ? (int)std::min(v, 400.0) : 0;
+			sum += ms;
+			list += (list.empty() ? "" : ",")+itos(ms);
+		}
+		bool did = false;
+		if(self->m_options.vibration && sum && now >= next){
+#ifdef __EMSCRIPTEN__
+			did = EM_ASM_INT({
+				return navigator.vibrate && navigator.vibrate(
+						UTF8ToString($0).split(',').map(Number)) ? 1 : 0;
+			}, list.c_str());
+#endif
+			if(did)
+				next = now + sum * 1000 + 250000;
+		}
+		lua_pushboolean(L, did);
+		return 1;
+	}
+
 	// [KIT_PLAYTEST_REC_2] idle_rate() -> bool: the frames held at the rate
 	// for a user away (doc/client_api.txt). simplified: on the web only with
 	// web_idle_fps under 60 (the drives' pages, unfocused, ask for 60: their
@@ -1315,7 +1354,7 @@
 				// Only where it does something
 				"web_idle_fps", "kit_fullscreen",
 				"web_address_bar",
-				"screen_orientation",
+				"screen_orientation", "vibration",
 #endif
 				nullptr};
 		return names;
@@ -1387,6 +1426,8 @@
 					"landscape" : "show");
 		else if(name == "screen_orientation")
 			lua_pushstring(L, o.graphics.screen_orientation.c_str());
+		else if(name == "vibration")
+			lua_pushboolean(L, o.vibration);
 		// Not a preference: why the page's last lock was refused, or nil
 		else if(name == "screen_orientation_error"){
 			char *e = (char*)EM_ASM_PTR({
