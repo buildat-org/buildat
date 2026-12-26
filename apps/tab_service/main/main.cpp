@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <ctime>
 #include <fstream>
+#include <set>
 #include <sstream>
 #define MODULE "main"
 
@@ -104,6 +105,13 @@ static bool made_of(const ss_ &s, const char *alphabet, size_t max)
 			s.find_first_not_of(alphabet) == ss_::npos;
 }
 
+// An IPv6 address's /48, which one customer may have all 65536 /64s of; an
+// IPv4 address as it is, so that the caps by it change nothing for one
+static ss_ network_of(const ss_ &a)
+{
+	return network::address_key(a) == a ? a : network::address_bin(a, 3);
+}
+
 static bool is_game(const ss_ &s)
 {
 	return s.size() == 26 && made_of(s, BASE32, 26);
@@ -136,13 +144,16 @@ static ss_ date(int64_t t, const char *format)
 static const sm_<ss_, int64_t> CAPS = {
 	{"games", MAX_GAMES},
 	{"games_per_address", 10},
+	{"games_per_network", 40},
 	{"registrations_per_address_hour", 60},
 	{"joins_per_game", 8},
 	{"joins_per_game_minute", 30},
 	{"joins_per_address_minute", 20},
 	{"connections_per_address", 32},
+	{"connections_per_network", 100},
 	{"relay_game_mb_day", 2048},
 	{"relay_address_mb_day", 4096},
+	{"relay_network_mb_day", 8192},
 	{"relay_mb_day", 40 * 1024},
 	{"relay_mb_month", 1024 * 1024},
 	{"relay_credential_hours", 6},
@@ -180,7 +191,8 @@ struct Conn
 {
 	enum Kind { NEW, HOST, GUEST };
 	Kind kind = NEW;
-	ss_ address, key; // as it came, and as the limits count it
+	// As it came, and as the limits count it: address_key(), network_of()
+	ss_ address, key, net;
 	int64_t opened_us = 0, heard_us = 0, pinged_us = 0;
 	bool spoken = false; // has asked for something
 	int messages = 0;
@@ -232,11 +244,12 @@ struct Module: public interface::Module
 	ss_ m_month;
 	sm_<ss_, int64_t> m_counts;
 	int64_t m_relay_day = 0, m_relay_month = 0; // bytes
-	struct Used { ss_ key; int64_t bytes = 0; };
+	struct Used { ss_ key, net; int64_t bytes = 0; };
 	sm_<ss_, Used> m_used; // by game, today
-	sm_<ss_, int64_t> m_used_from; // by the host's address, today
+	sm_<ss_, int64_t> m_used_from; // by the host's address and network, today
 	int64_t m_report_s = 0;
 	std::ofstream m_log; // the day's
+	int64_t m_failed_s = 0; // when a failed event was last logged
 
 	Module(interface::Server *server):
 		interface::Module(MODULE),
@@ -259,10 +272,18 @@ struct Module: public interface::Module
 		EVENT_VOIDN("core:start", on_start)
 		EVENT_VOIDN("core:tick", on_tick)
 		EVENT_VOIDN("core:shutdown", write_day)
-		EVENT_TYPEN("network:ws_open", on_open, network::HttpRequest)
-		EVENT_TYPEN("network:ws_message", on_message, network::Packet)
-		EVENT_TYPEN("network:ws_closed", on_closed, network::OldClient)
-		EVENT_TYPEN("network:http_request", on_http, network::HttpRequest)
+		// What anybody sends: the server shuts down on what gets past here
+		try {
+			EVENT_TYPEN("network:ws_open", on_open, network::HttpRequest)
+			EVENT_TYPEN("network:ws_message", on_message, network::Packet)
+			EVENT_TYPEN("network:ws_closed", on_closed, network::OldClient)
+			EVENT_TYPEN("network:http_request", on_http, network::HttpRequest)
+		} catch(std::exception &e){
+			if(wall_s() - m_failed_s >= 60){
+				m_failed_s = wall_s();
+				log_w(MODULE, "A connection's event failed: %s", e.what());
+			}
+		}
 	}
 
 	void on_start()
@@ -277,7 +298,15 @@ struct Module: public interface::Module
 		});
 		m_day = wall_s() / 86400;
 		m_month = date(wall_s(), "%Y-%m");
-		const json::Value v = json::load_file((m_dir+"/relay.json").c_str());
+		const ss_ path = m_dir+"/relay.json";
+		const json::Value v = json::load_file(path.c_str());
+		if(!v.is_object() && std::ifstream(path).good()){
+			interface::fs::rename(path, path+".broken");
+			log_w(MODULE, "%s cannot be read: the relay's day and month begin "
+					"from 0. The file is kept as relay.json.broken; to have "
+					"its counts back, stop the server and put it right",
+					cs(path));
+		}
 		if(v.is_object() && jint(v, "day") == m_day)
 			m_relay_day = std::max((int64_t)0, jint(v, "day_bytes"));
 		if(v.is_object() && jstr(v, "month") == m_month)
@@ -302,6 +331,11 @@ struct Module: public interface::Module
 			return;
 		const bool first = m_settings_text == "?";
 		m_settings_text = text;
+		if(text.empty() && !first){
+			log_w(MODULE, "%s is empty or gone: the settings before it stay",
+					cs(path));
+			return;
+		}
 		json::json_error_t e;
 		json::Value s = json::load_string(text.empty() ? "{}" : text.c_str(),
 				&e);
@@ -315,6 +349,10 @@ struct Module: public interface::Module
 		}
 		m_settings = s;
 		for(auto &c : CAPS){
+			const json::Value &given = s.get(c.first);
+			if(!given.is_undefined() && !given.is_number())
+				log_w(MODULE, "%s is not a number: taken as %lld",
+						cs(c.first), (long long)c.second);
 			const int64_t v = jint(s, c.first.c_str(), c.second);
 			// 1 << 40 MB in bytes is still an int64
 			m_caps[c.first] = std::min(std::max(v, (int64_t)0),
@@ -322,10 +360,11 @@ struct Module: public interface::Module
 					c.first == "log_days" ? (int64_t)10000 :
 					(int64_t)1 << 40);
 		}
-		m_relay = jstr(s, "relay", "on");
+		const json::Value &relay = s.get("relay");
+		m_relay = relay.is_undefined() ? ss_("on") : jstr(s, "relay");
 		if(m_relay != "on" && m_relay != "drain" && m_relay != "off"){
-			log_w(MODULE, "relay is on, drain or off, not %s: taken as off",
-					cs(m_relay));
+			log_w(MODULE, "relay is \"on\", \"drain\" or \"off\", not %s: "
+					"taken as off", cs(relay.stringify()));
 			m_relay = "off";
 		}
 		m_stun.clear();
@@ -532,6 +571,12 @@ struct Module: public interface::Module
 		const char *why = r.path != "/v1/tab" ? "not here" :
 				!r.origin.empty() && std::find(origins.begin(), origins.end(),
 				r.origin) == origins.end() ? "origin" : nullptr;
+		const ss_ net = network_of(r.address);
+		int64_t mine = 0;
+		for(auto &c : m_conns)
+			mine += c.second.kind != Conn::HOST && c.second.net == net;
+		if(!why && mine >= cap("connections_per_network"))
+			why = "busy";
 		if(!why && m_conns.size() - m_games.size() >= MAX_OTHERS){
 			// **Silent ones give way**: the oldest that has asked for
 			// nothing in its first second
@@ -561,6 +606,7 @@ struct Module: public interface::Module
 		Conn &c = m_conns[r.peer];
 		c.address = r.address;
 		c.key = network::address_key(r.address);
+		c.net = net;
 		c.opened_us = c.heard_us = c.pinged_us = now_us();
 	}
 
@@ -657,10 +703,14 @@ struct Module: public interface::Module
 		// **The id proves itself**: only who has the token can register it
 		const ss_ game = in_base(interface::sha256::calculate(
 				ss_("buildat-tab-game")+'\0'+token), 5, BASE32).substr(0, 26);
-		int64_t mine = 0;
-		for(auto &g : m_games)
-			mine += g.first != game && m_conns[g.second].key == c.key;
-		if(mine >= cap("games_per_address")){
+		int64_t mine = 0, nets = 0;
+		for(auto &g : m_games){
+			const Conn &h = m_conns[g.second];
+			mine += g.first != game && h.key == c.key;
+			nets += g.first != game && h.net == c.net;
+		}
+		if(mine >= cap("games_per_address") ||
+				nets >= cap("games_per_network")){
 			error(peer, "too_many_games", 60);
 			return true;
 		}
@@ -762,6 +812,7 @@ struct Module: public interface::Module
 		const ss_ why = relay_why(a.game);
 		if(why.empty()){
 			m_used[a.game].key = c.key;
+			m_used[a.game].net = c.net;
 			m_counts["relay_offered"]++;
 		}
 		json::Value ice = op("ice"), accepted = op("accepted");
@@ -853,8 +904,13 @@ struct Module: public interface::Module
 				(a.signal_bytes[guest] += box.size()) > MAX_SIGNAL_BYTES)
 			return false;
 		auto g = m_games.find(a.game);
-		const PeerId to = !guest ? a.guest :
-				g == m_games.end() ? 0 : g->second;
+		// The host left between its accept and now, and this would be lost:
+		// the guest's page begins anew
+		if(guest && g == m_games.end()){
+			fatal(a.guest, "timeout");
+			return true;
+		}
+		const PeerId to = guest ? g->second : a.guest;
 		if(to == 0)
 			return true;
 		json::Value v = op("signal");
@@ -872,16 +928,20 @@ struct Module: public interface::Module
 	int64_t relay_left(const ss_ &game)
 	{
 		auto u = m_used.find(game);
-		const int64_t used = u == m_used.end() ? 0 : u->second.bytes;
-		ss_ key = u == m_used.end() ? ss_() : u->second.key;
+		Used used = u == m_used.end() ? Used() : u->second;
 		auto g = m_games.find(game);
-		if(g != m_games.end())
-			key = m_conns[g->second].key;
-		auto f = m_used_from.find(key);
-		const int64_t from = f == m_used_from.end() ? 0 : f->second;
-		return std::max((int64_t)0, std::min(
-				(cap("relay_game_mb_day") << 20) - used,
-				(cap("relay_address_mb_day") << 20) - from));
+		if(g != m_games.end()){
+			used.key = m_conns[g->second].key;
+			used.net = m_conns[g->second].net;
+		}
+		auto from = [&](const ss_ &who){
+			auto f = m_used_from.find(who);
+			return f == m_used_from.end() ? 0 : f->second;
+		};
+		return std::max((int64_t)0, std::min({
+				(cap("relay_game_mb_day") << 20) - used.bytes,
+				(cap("relay_address_mb_day") << 20) - from(used.key),
+				(cap("relay_network_mb_day") << 20) - from(used.net)}));
 	}
 
 	bool relay_spent()
@@ -951,14 +1011,17 @@ struct Module: public interface::Module
 			if(!m_used.count(game) && m_used.size() >= MAX_COUNTED)
 				continue;
 			Used &u = m_used[game];
-			if(g != m_games.end())
+			if(g != m_games.end()){
 				u.key = m_conns[g->second].key;
+				u.net = m_conns[g->second].net;
+			}
 			u.bytes += bytes;
 			// One of before a restart whose host has not come back has no
 			// address to count it by
-			if(m_used_from.count(u.key) || (!u.key.empty() &&
-					m_used_from.size() < MAX_COUNTED))
-				m_used_from[u.key] += bytes;
+			for(const ss_ &who : std::set<ss_>{u.key, u.net})
+				if(m_used_from.count(who) || (!who.empty() &&
+						m_used_from.size() < MAX_COUNTED))
+					m_used_from[who] += bytes;
 			if(relay_left(game) == 0)
 				cut.append(game);
 		}

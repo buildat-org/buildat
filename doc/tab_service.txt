@@ -34,7 +34,23 @@ address it sees, replacing what the client sent. For nginx:
 - The web server's own access log has addresses too: keep it as short as
   the service's (below), or turn it off here.
 - Limit new connections per address in the web server (limit_req,
-  limit_conn). The service limits WebSockets, not other requests.
+  limit_conn). The service limits WebSockets, not other requests. Key them
+  by an IPv6 address's /64: $binary_remote_addr is the whole address, of
+  which one visitor has 2^64. In the http block:
+
+    map $remote_addr $visitor {
+        default $remote_addr;
+        "~^(?<a>(?:[0-9a-f]+:){4})" $a;
+        "~^(?<b>(?:[0-9a-f]+:){1,3}):" $b;
+    }
+    limit_conn_zone $visitor zone=tab_conn:10m;
+    limit_req_zone $visitor zone=tab_req:10m rate=2r/s;
+
+  and in location /v1/:
+
+    limit_conn tab_conn 40;
+    limit_req zone=tab_req burst=40 nodelay;
+
 - Check it: GET /v1/health answers {"ok":true}.
 
 It takes little: with 400 games and 450 guests connected, 30 MB of memory
@@ -48,8 +64,8 @@ themselves; games in progress do not notice.
 Settings
 --------
 <user path>/apps/tab_service/settings.json, one JSON object. It is read
-again within 5 seconds of a change. A file that is not JSON is reported in
-the server's log and the settings before it stay. An example:
+again within 5 seconds of a change. When it is not JSON, empty or gone, the
+server's log says so and the settings before it stay. An example:
 
     {"origins": ["https://play.example.org"],
      "stats_key": "<16 characters or more>",
@@ -75,19 +91,24 @@ the server's log and the settings before it stay. An example:
   relay          on; drain: no new credentials, relays in use go on;
                  off: no new ones and the helper cuts the rest
 
-Limits, with their defaults. An address is an IPv4 address or an IPv6 /64.
+Limits, with their defaults. An address is an IPv4 address or an IPv6 /64,
+a network an IPv4 address or an IPv6 /48. One that is not a number is
+reported in the server's log and has its default.
 
   games                           400   in all; no more than 400
   games_per_address                10
+  games_per_network                40
   registrations_per_address_hour   60   a host's page that comes back
                                         counts too
   joins_per_game                    8   under way at once; one address
                                         gets half of them at most
   joins_per_game_minute            30
   joins_per_address_minute         20
-  connections_per_address          32   one more is answered 503
+  connections_per_address          32   one more is answered 503; 0 is as 1
+  connections_per_network         100   without the hosts'
   relay_game_mb_day              2048
   relay_address_mb_day           4096   all games of one host's address
+  relay_network_mb_day           8192   all games of one host's network
   relay_mb_day                  40960   in all
   relay_mb_month              1048576   in all
   relay_credential_hours            6
@@ -95,6 +116,11 @@ Limits, with their defaults. An address is an IPv4 address or an IPv6 /64.
 
 A day is a UTC day. The service holds 450 connections besides the hosts';
 when they are full, one that has said nothing gives way.
+
+What the limits do not stop: somebody with 40 IPv4 addresses or 10 IPv6 /48s
+can still take the 400 games, and with 15 or 5 the other 450 connections, for
+as long as they stay. The games that run are not touched. The log shows the
+addresses to block in the web server.
 
 Switching it off
 ----------------
@@ -122,7 +148,12 @@ In <user path>/apps/tab_service/:
                   log_days; 64 MB a day at most.
   days.txt        a line of counts a day. Nobody is in it. Kept until you
                   remove it.
-  relay.json      the relay's bytes this day and month
+  relay.json      the relay's bytes this day and month. One that cannot be
+                  read at the start is renamed to relay.json.broken, the
+                  counts begin from 0 and the server's log says so.
+  health_token.txt  the token of the server's own /health and /metrics
+                  (doc/server_api.txt), which the setup above does not
+                  pass on
 
 Never written anywhere: tokens, sealed messages, credentials, whole game
 ids. The server's own log (<cache path>/buildat_server.log) has the web
@@ -200,3 +231,8 @@ Bearer <relay_key>", {"use":[{"game","bytes"}]}: the bytes since its last
 report. The answer is {"cut":["<game>",...] or "all","caps":{...}}: the games
 to end, and the caps to go on by if the service does not answer. The user
 name of a credential is <expiry>:<game>.<h or g>.<conn>.
+
+Count both sides' allocations, h and g: for each conn the larger of the two,
+or all bytes halved. The h ones alone are not enough, as somebody who hosts
+and joins a game of their own can relay between two allocations of the g
+credential.

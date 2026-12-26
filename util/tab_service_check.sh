@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: quick
 # ci
-# cost: 25s (2026-12-27)
+# cost: 35s (2026-12-27)
 # covers: apps/tab_service/** builtin/network/network.cpp
 # [TAB_HOST] apps/tab_service, the introduction service of games in a tab
 # (doc/tab_service.txt), with made-up hosts and guests over WebSockets on
@@ -20,14 +20,17 @@
 #      nothing.
 #   6. The relay's switch, caps and reports, the operator's paths, what is
 #      logged and kept.
-#   7. The service restarted; and an X-Forwarded-For nobody trusts.
+#   7. The service restarted, once with a broken relay.json; and an
+#      X-Forwarded-For nobody trusts.
+#   8. apps/play's raw WebSocket, which has no limit of its own: a long
+#      message that comes a byte at a time costs no more than a short one.
 #   util/tab_service_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
 check_build
 check_tmp tab_service; t=$CHECK_TMP
-_CHECK_SERVER_LOGS+=("$t/1.log" "$t/2.log" "$t/3.log")
+_CHECK_SERVER_LOGS+=("$t/1.log" "$t/2.log" "$t/3.log" "$t/play.log")
 cat > "$t/run.py" <<'P'
 import base64, collections, glob, hashlib, hmac, json, os, queue, re, resource
 import socket, struct, subprocess, sys, threading, time, urllib.error, urllib.request
@@ -106,13 +109,13 @@ def frame(op, d, fin=True):
 	n = len(d)
 	return bytes([op | (128 if fin else 0)]) + (bytes([128 | n]) if n < 126 else b"\xfe" +
 		struct.pack(">H", n) if n < 65536 else b"\xff" + struct.pack(">Q", n)) + b"\0\0\0\0" + d
-def bare(ip, path="/v1/tab", origin=ORIGIN, small=False): # the socket and the answer's status
+def bare(ip, path="/v1/tab", origin=ORIGIN, small=False, port=0, page="x"): # the socket and the answer's status
 	s = socket.socket()
 	if small:
 		s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
 	s.settimeout(20)
-	s.connect(("127.0.0.1", sv.port))
-	s.sendall((f"GET {path} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+	s.connect(("127.0.0.1", port or sv.port))
+	s.sendall((f"GET {path} HTTP/1.1\r\nHost: {page}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
 		"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
 		f"X-Forwarded-For: {ip}\r\n" + (f"Origin: {origin}\r\n" if origin else "") + "\r\n").encode())
 	b = b""
@@ -407,6 +410,20 @@ assert i == 49 and 60 < m["retry"] <= 3601, (i, m)
 for w in own:
 	w.send({"op": "unhost"})
 	w.want("closed", why="unhosted")
+# The /64s of one /48 are somebody's together, too
+own = [hosting(f"2001:db8:6:{i % 8}::1", token()) for i in range(40)]
+host("2001:db8:6:99::1", token()).error("too_many_games")
+hosting("2001:db8:7:99::1", token()).close()
+for w in own:
+	w.close()
+until(lambda: stats()["games"] == 1, "those games gone")
+many = [bare(f"2001:db8:6:{i % 8}::1")[0] for i in range(100)]
+Ws("2001:db8:6:99::1").error("busy", True)
+w = Ws("2001:db8:7:99::1")
+w.none()
+for x in many:
+	x.close()
+until(lambda: stats()["connections"] < 90, "those gone")
 sv.later()
 sv.settings(games=2)
 two = hosting(new(), token())
@@ -445,6 +462,22 @@ assert h2.want("knock", box=g.box)["conn"] == k["conn"]
 h.error("replaced", True)
 h = h2
 finish(h, g, introduce(h, g, k)[0])
+# Lost between its accept and the guest's next signal: that would be lost
+g = join(new(), h.game)
+k = introduce(h, g)[0]
+h.close()
+until(lambda: stats()["games"] == 0, "the host gone")
+g.send({"op": "signal", "conn": k["conn"], "box": "abc"})
+g.error("timeout", True)
+h = hosting("192.0.2.1", tok)
+g = join(new(), h.game) # and back before the signal
+k = introduce(h, g)[0]
+h.close()
+until(lambda: stats()["games"] == 0, "the host gone")
+h = hosting("192.0.2.1", tok)
+g.send({"op": "signal", "conn": k["conn"], "box": "abc"})
+h.want("signal", conn=k["conn"], box="abc")
+finish(h, g, k)
 # Silent for good
 h.awake = False
 sv.fast(lambda: h.want("closed", why="silent"))
@@ -532,6 +565,13 @@ assert json.load(open(data + "/relay.json"))["day_bytes"] == 1061 * MB
 sv.later(86400) # a new day
 until(lambda: stats()["relay"]["day_bytes"] == 0, "the day's bytes over")
 assert stats()["relay"]["month_bytes"] in (0, 1061 * MB) and servers() == ""
+sv.settings(relay_game_mb_day=100, relay_address_mb_day=150, relay_network_mb_day=120, relay_mb_day=1000)
+a, b, c = (hosting(f"2001:db8:{i}::1", token(), relay=True) for i in ("8:1", "8:2", "9:1"))
+assert use((a.game, 90 * MB)) == [] and use((b.game, 40 * MB), (c.game, 40 * MB)) == [b.game]
+hosting("2001:db8:8:3::1", token(), relay=False).close()
+for w in a, b, c:
+	w.close()
+until(lambda: stats()["games"] == 1, "those games gone")
 sv.settings(relay="drain", relay_mb_day=1000)
 assert use((h.game, 1)) == [] and servers() == "relay_off"
 sv.settings(relay="off", relay_mb_day=1000)
@@ -539,10 +579,19 @@ assert use() == "all"
 sv.settings(relay_secret="short")
 assert servers() == "relay_off"
 sv.settings(relay_mb_day=1000)
-with open(data + "/settings.json", "w") as f:
-	f.write('{"origins": [')
-sv.fast(lambda: until(lambda: "the settings before it stay" in sv.text(), "broken settings told"))
+def written(text, told):
+	n = sv.text().count(told)
+	with open(data + "/settings.json", "w") as f:
+		f.write(text)
+	sv.fast(lambda: until(lambda: sv.text().count(told) > n, told))
+written('{"origins": [', "not a JSON object")
 assert servers() == ""
+written("", "is empty or gone: the settings before it stay")
+assert servers() == ""
+written(json.dumps({**base, "relay": False, "games": "0"}), "games is not a number: taken as 400")
+assert "not false: taken as off" in sv.text() and stats()["relay"]["state"] == "off"
+assert servers() == "relay_off"
+sv.settings(relay_mb_day=1000)
 s, page = get("/")
 assert s == 200 and "&lt;abuse@play.test&gt;" in page and "<abuse" not in page
 for p in "/v1/nothing", "/v1/agent/" + h.game, "/v1/tab", "/index.html", "/settings.json":
@@ -578,7 +627,10 @@ finish(h, g, introduce(h, g)[0])
 r = stats()["relay"]
 assert r["month_bytes"] == n["month_bytes"] and r["day_bytes"] == n["day_bytes"], (r, n)
 sv.stop()
+with open(data + "/relay.json", "w") as f:
+	f.write('{"day": 1')
 sv.start("-T", "127.0.0.2") # not where these come from
+assert open(data + "/relay.json.broken").read() == '{"day": 1' and "relay.json cannot be read" in sv.text()
 l = [Ws(new()) for i in range(33)]
 assert [w.status for w in l] == [101] * 32 + [503]
 for w in l:
@@ -587,6 +639,42 @@ until(lambda: stats()["connections"] == 0, "those gone")
 h = hosting(new(), tok)
 assert tag(new(), h) == tag(new(), h)
 sv.stop()
+
+step("8. a long message in small pieces, on a path without a limit")
+with socket.create_server(("127.0.0.1", 0)) as s:
+	port = s.getsockname()[1]
+play = subprocess.Popen([here + "/Build/bin/buildat_server", "-m", here + "/apps/play", "-A", "127.0.0.1",
+	"-P", str(port), "-D", t + "/play", "-l", "3"], stdout=open(t + "/play.log", "w"),
+	stderr=subprocess.STDOUT, cwd=here, env=dict(os.environ, BUILDAT_LUANTI_LIST="http://127.0.0.1:9"))
+until(lambda: "Luanti's list from http://127.0.0.1:9" in open(t + "/play.log", errors="replace").read(),
+	"apps/play up", 180)
+def cpu():
+	f = open(f"/proc/{play.pid}/stat").read().rsplit(")", 1)[1].split()
+	return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
+def cost(n): # of the last 2000 bytes but some of a message of n
+	s, status = bare("127.0.0.1", "/luanti?to=127.0.0.1:9", "http://127.0.0.1", port=port, page="127.0.0.1")
+	assert status == 101
+	s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+	s.sendall(b"\x82\xff" + struct.pack(">Q", n) + b"\0" * 4 + b"x" * (n - 3000))
+	last = -1
+	while last != (last := cpu()): # it has read those
+		time.sleep(0.3)
+	for i in range(2000):
+		s.sendall(b"x")
+		time.sleep(0.0005)
+	time.sleep(0.2)
+	s.setblocking(False)
+	try:
+		assert False, s.recv(200) # refused, or dropped
+	except BlockingIOError:
+		pass
+	s.close()
+	return cpu() - last
+short, long = cost(4000), cost(16 << 20)
+print(f"   2000 bytes one at a time: {short:.2f} s of CPU, at the end of 16 MiB {long:.2f} s")
+assert long < short + 0.5, "a long message is copied at each read"
+play.terminate()
+play.wait(20)
 step("done")
 P
 timeout 400 python3 "$t/run.py" "$here" "$t" || fail "the steps above"
