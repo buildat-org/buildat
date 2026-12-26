@@ -180,6 +180,7 @@ J
 phone ann "$t/back.json"
 n=$(cat "$t/s1.log" "$t/s2.log" | grep -ac "Ann is entity")
 [ "$n" = 1 ] || fail "Ann had $n entities, not the one ($t/s1.log, $t/s2.log)"
+grep -aq "Guest Ann's entity .* dropped" "$t/s1.log" "$t/s2.log" && fail "Ann's entity dropped as they left"
 # Cat back by the token their client kept, and in while the link ends
 echo "wait_log 300000 never" > "$t/stay.cmds"
 timeout 400 bin/buildat -w 640x400 -l 3 -o sound_mute=1 -C "$t/cc" -D "$t/uc" \

@@ -10,9 +10,11 @@
 #      flipped; no frames after;
 #   2. rules (local/checkers: spots_for and what a jump takes): the spots lit,
 #      moves against them and out of turn refused and the piece back, jumps;
-#      kitboss with a mouse at 1280x800, kitbob by touch at 412x915;
+#      kitboss with a mouse at 1280x800, kitbob by touch at 412x915; one
+#      refused is not dragged on, a refusal in a drag leaves no ghost;
 #   3. an agent watching: its move refused;
 #   4. the server started again in mid-game: the pieces, the turn as they were;
+#      a piece laid under 0.8.48 (its state `laid` alone) confirmed;
 #   5. a bot against the random moves of kitboss's timeouts, to the end;
 #   6. a pile of faces nobody sees: in no client's bytes and no agent's answer
 #      until one is drawn face up;
@@ -20,11 +22,14 @@
 #      the third an agent playing by its picture: a drag, two taps;
 #   7b. all at once by one tap each, with a bot of no look: hidden from the
 #      others till all are done, then marks, labels and names by the boards;
+#   7c. [KIT_TABLE_UNDONE] a move taken back by a tap while another is not done,
+#      with confirm too; refused once all are, or for a face drawn;
 #   8. in a room: two play from their chairs; each_seat's boards at their
 #      chairs, by clicks where in the world their cells are to be (on a phone
 #      their own alone);
 #   9. a hostile client's part, what it reports two at a time: nothing done
-#      that the board's own part could not have asked for;
+#      that the board's own part could not have asked for; a player's own clock
+#      (confirm_after) and the turn's limit up in one tick: one move;
 #  10. rules that fail, are off or have may_move alone; a setup's faults said.
 #  11. cards: dealt, a hand told to its player alone, by a tap each on a phone,
 #      13 of them, played by two quick ones; the rules of eights to the end
@@ -38,7 +43,7 @@
 set -u
 . "$(dirname "$0")/check_lib.sh"
 here=$(cd "$(dirname "$0")/.." && pwd)
-for c in weston xclip; do
+for c in weston xclip luajit; do
 	command -v $c > /dev/null || skip "no $c"
 done
 python3 -I -c "import PIL" 2>/dev/null || skip "no python3 PIL"
@@ -70,6 +75,22 @@ serve() # <port|auto>
 		fail "the server did not come up ($SL)"
 	CHECK_PIDS+=($SERVER_PID)
 }
+# What the board's Lua tells of a piece laid (no server): `from` as another player lays
+# it, taken while it lies there
+luajit - "$here/builtin/kit/client_lua/board.lua" <<'LUA' || fail "client_lua/board.lua's laid and unlaid"
+local L, told = dofile(arg[1]), {}
+local b = L.open({params = {setup = "3/3/a2", landing = "take"}, seats = {}, state = {},
+	kids = {{id = 2, name = "man", pos = {0, 0, 0}, piece = {key = "a"}}}, at = {0, 0, 0}, yaw = 0,
+	on_act = function(name, _, v, by) told[#told + 1] = name .. " " .. v.from .. " " .. v.to .. " " .. tostring(by) end})
+b:start()
+b:lay(1, "2,2", "p")
+b:before(b:row(1)) -- (as board.lua's wish asks, then lays)
+b:lay(1, "3,3", "q")
+b:take(1, "q")
+local l = table.concat(told, "; ")
+assert(l == "laid 1,1 2,2 p; unlaid 2,2 1,1 p; laid 1,1 3,3 q; unlaid 3,3 1,1 q; taken 3,3 3,3 nil", l)
+LUA
+echo "ok: a piece laid by another, or taken: unlaid says from where"
 serve auto
 wait_for_log "$SL" "setup code [A-Z0-9]+" 30
 code=$(grep -aoP 'setup code \K[A-Z0-9]+' "$SL" | head -1)
@@ -201,6 +222,8 @@ class Log:
         os.write(self.fd, ("\n".join(l) + "\n").encode())
     def shot(self, name):
         p = "%s/%s.png" % (out, name)
+        if os.path.exists(p): # (not the one before it)
+            os.remove(p)
         self.cmd("frames 4", "screenshot " + p, "sync 10000")
         until(lambda: os.path.exists(p) and os.path.getsize(p) > 0, p)
         return p
@@ -252,7 +275,7 @@ class Log:
                 "mouse_up left", "frames 3")
         self.cmd("sync 10000")
     def drag(self, a, b, flip=False, hold=None):
-        (x0, y0), (x1, y1) = self.px(a, flip), self.px(b, flip)
+        (x0, y0), (x1, y1) = [q if type(q) == list else self.px(q, flip) for q in (a, b)]
         down, move, up = ("finger_down 1 %d %d", "finger_move 1 %d %d", "finger_up 1") if self.touch else \
             ("mouse_pos %d %d", "mouse_pos %d %d", "mouse_up left")
         self.cmd(down % (x0, y0), "frames 2", *([] if self.touch else ["mouse_down left", "frames 2"]))
@@ -444,10 +467,11 @@ return {
 WORDS = """-- All at once: each one's piece to the middle of their own board; then marked
 return {
 	version = 1, component = true,
-	inputs = {began = "any", round = "number", moved = "any", all_done = "any"},
+	inputs = {began = "any", round = "number", moved = "any", moved_back = "any", bag = "none", all_done = "any"},
 	outputs = {first = "string"},
 	state = {gaps = {default = {}}},
 	spots_for = function(c, p, by)
+		if p.kind == "f" then return p.spot == "bag" and {"1,1 " .. c.board:seat(by)} or {} end
 		return p.seat == c.board:seat(by) and not p.x and {"2,2 " .. p.seat} or {}
 	end,
 	on_input = function(c, input, v, by)
@@ -460,6 +484,10 @@ return {
 		elseif input == "moved" then
 			c:log("moved " .. v.seat)
 			c:send(c.id, "done", nil, by)
+		elseif input == "moved_back" then
+			c:log("back " .. v.from .. " to " .. v.to)
+		elseif input == "bag" then
+			b:add("f", "bag", "A")
 		else
 			for i = 1, b.seats do
 				b:mark(b:piece("2,2 " .. i), "#e040e0")
@@ -469,6 +497,54 @@ return {
 		end
 	end,
 }"""
+LINES = """-- All at once: a tile laid shows its player alone what the move would do
+return {
+	version = 1, component = true, client_params = {},
+	inputs = {round = "number", laid = "any", unlaid = "any", moved = "any", moved_back = "any"},
+	spots_for = function(c, p, by)
+		local b, l = c.board, {}
+		for _, name in ipairs(p.seat == b:seat(by) and p.kind == "t" and (p.x and {} or b:spots()) or {}) do
+			local o = b:info(name)
+			l[#l + 1] = o.x and o.seat == p.seat and not b:at(name) and name or nil
+		end
+		return l
+	end,
+	on_input = function(c, input, v, by)
+		local b = c.board
+		if input == "round" then
+			for i = 1, b.seats do
+				if v == 1 then b:add("p", "1,2 " .. i) end
+				if not b:at("next " .. i) then b:add("t", "next " .. i) end
+			end
+			return
+		end
+		local p, n = b:laid(by), 0
+		if input == "laid" then
+			assert(p.id == b:laid(b:seat(by)).id and p.tentative and p.from == v.from and b:at(v.to).id == p.id)
+			c:sound("kit/pickup", {to = ""})
+			c:sound("kit/click", {to = by})
+			for _, line in ipairs(b:lines(1, v.seat)) do
+				local on = false
+				for _, name in ipairs(line) do on = on or name == v.to end
+				for _, name in ipairs(on and line or {}) do
+					b:mark(name, "#e040e0", by)
+					n = n + 1
+				end
+			end
+			b:mark(b:at("1,2 " .. v.seat), "#40e0e0", by)
+			b:label(v.seat, n .. " cells", by)
+		elseif input == "moved" then
+			c:send(c.id, "done", nil, by)
+		end
+		c:log(input .. " " .. v.from .. " to " .. v.to .. ", laid " .. tostring(p and p.spot) .. " cells " .. n)
+	end,
+}"""
+LINES_CLIENT = """return {on_state = function(e, key)
+	local l = key == "own_laid" and (e:shown(key) or {})
+	local n = 0
+	for _ in pairs(l and l.marks or {}) do n = n + 1 end
+	if l then e:log("mine " .. tostring(l.kind) .. " " .. tostring(l.from) .. " to " .. tostring(l.to) .. ", " .. n) end
+end}"""
 SPY = """return {
 	on_state = function(e, key)
 		local v = e:shown(key)
@@ -561,6 +637,16 @@ if part == "a":
     boss.mark()
     boss.tap("5,3")
     boss.wait("kit: refused: It is kitbob's turn")
+    # (one refused and dragged on: it stays down till the next press)
+    boss.mark()
+    x, y = boss.px("6,6")
+    boss.cmd("mouse_pos %d %d" % (x, y), "frames 2", "mouse_down left", "frames 2")
+    boss.wait("spy lit .*why=It is kitbob's turn")
+    boss.cmd(*[q for i in (20, 40, 60, 80) for q in ("mouse_pos %d %d" % (x - i, y), "frames 2")])
+    held = Image.open(boss.shot("refused_drag")).convert("RGB").getpixel((x, y))
+    boss.cmd("mouse_up left", "frames 3", "sync 10000")
+    print("    a refused piece's place:", held)
+    assert held[0] > 90 and held[1] < 70, "a refused piece in the hand"
     bob.drag("6,6", "5,5", flip=True, hold="phone_drag")
     has("kitbob's by touch", "b5,5", "-6,6")
     turn("kitboss")
@@ -568,13 +654,29 @@ if part == "a":
     boss.mark()
     boss.drag("5,3", "6,4")
     boss.wait("kit: refused: It cannot go there")
-    boss.tap("4,4", "6,6")
+    # (a refusal while one is in the hand: no ghost of it left)
+    (x, y), (u, v) = boss.px("4,4"), boss.px("6,6")
+    boss.cmd("mouse_pos %d %d" % (x, y), "frames 2", "mouse_down left", "frames 2", "mouse_pos %d %d" %
+        ((x + u) // 2, (y + v) // 2), "frames 4")
+    boss.shot("in_drag")
+    boss.mark()
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "5,3", "to": "6,4"}, "as": "kitboss"})
+    boss.wait("spy lit .*why=It cannot go there")
+    boss.cmd("mouse_pos %d %d" % (u, v), "frames 2")
+    boss.shot("refused_in_drag")
+    boss.cmd("mouse_up left", "frames 3", "sync 10000")
     has("a jump takes", "w6,6", "-5,5", "-4,4")
     turn("kitbob")
     bob.tap("7,7", "5,5", flip=True)
     has("jumped back", "b5,5", "-6,6", "-7,7")
     turn("kitboss")
-    boss.shot("game")
+    im = Image.open(boss.shot("game")).convert("RGB")
+    def cell(spot):
+        x, y = boss.px(spot)
+        q = [im.getpixel((x + i, y + j)) for i in range(-8, 9, 4) for j in range(-8, 9, 4)]
+        return [sum(p[i] for p in q) / len(q) for i in range(3)]
+    print("    empty cells:", cell("4,4"), cell("3,3"))
+    assert max(abs(a - b) for a, b in zip(cell("4,4"), cell("3,3"))) < 14, "a ghost left at 4,4"
     bob.shot("phone")
     boss.still("the game")
     bob.still("the game, a phone")
@@ -588,19 +690,24 @@ if part == "a":
     im = call("play_input", {"steps": [{"picture": True, "width": 640, "height": 480}]})[1][0]
     im.save(out + "/agent.png")
     ok("an agent watching: its move refused")
+    # (for part b: a piece laid, not confirmed)
+    set_p(table, {"confirm": True}, 1)
+    boss.drag("2,2", "3,3")
+    until(lambda: "w3,3|?2,2" in state(table, "kit/board")["pieces"], "a piece laid")
     save_ids()
 elif part == "b":
     # ---- 4. The server again in mid-game
     globals().update(json.load(open(out + "/ids.json")))
     boss = join("kitboss", "1280x800")
     bob = join("kitbob", "412x915", BUILDAT_TOUCH="1")
-    has("as before the restart", "b5,5", "-6,6", "-7,7", "w2,2")
+    has("as before the restart", "b5,5", "-6,6", "-7,7", "w3,3")
     has("kitbob's too", "b5,5", l=bob)
     assert "b5,5|mmoved" in state(table, "kit/board")["pieces"], "a piece's mark kept"
     boss.fit()
-    boss.drag("2,2", "3,3")
-    has("the game goes on", "w3,3", "-2,2")
+    boss.tap("3,3")
+    has("the game goes on, with what was laid under 0.8.48", "w3,3", "-2,2")
     turn("kitbob")
+    set_p(table, {"confirm": False}, 1)
     bob.fit()
     bob.tap("8,6", "7,5", flip=True)
     has("and kitbob's turn", "b7,5", "-8,6")
@@ -745,7 +852,7 @@ elif part == "d":
     set_p(table, {"confirm": False}, 1)
     seating = [c["type"] for c in json.loads(call("get_state", {"ids": [table]})[0])["entities"][0]["components"]]
     set_p(table, {"time_limit": 0.1}, seating.index("kit/table"))
-    put("onlymay", """return {version = 1, component = true, inputs = {turn = "string", timeout = "string", moved = "any"},
+    CLOCKS = """return {version = 1, component = true, inputs = {turn = "string", timeout = "string", moved = "any"},
         state = {out = {default = false}, n = {default = 0}, turns = {default = 0}, most = {default = 0}, theirs = {default = 0}},
         spots_for = function(c, p, by) return p.kind == "a" and p.x == 1 and {"1,2", "1,3"} or {} end,
         on_input = function(c, i, v)
@@ -755,7 +862,8 @@ elif part == "d":
             c.state.theirs = c.state.theirs + (c.state.out and 0 or 1)
             c.state.n = c.state.n + 1
             c.state.most = math.max(c.state.most, c.state.n)
-        end}""")
+        end}"""
+    put("onlymay", CLOCKS)
     add(table, "local/onlymay")
     begin_small()
     moves = [{"piece": "1,2", "to": "1,3"}, {"piece": "1,3", "to": "1,2"}] # (one of them is a move)
@@ -769,8 +877,25 @@ elif part == "d":
     assert st["most"] == 1, "two moves in a turn, at its limit"
     call("try_input", {"id": table, "input": "say", "value": {"to": "", "l": []}})
     call("stop")
+    # (the player's own clock up in that tick too: set by the rules' move for them as
+    # their turn begins, so long as the limit)
+    set_p(table, {"confirm": True, "confirm_after": 0.1}, 1)
+    put("onlymay", CLOCKS.replace("function(c, i, v)", "function(c, i, v)\n" + """            if i == "turn" then
+                for _, p in ipairs(c.board.pieces) do
+                    if p.kind == "a" and p.x == 1 then
+                        c:send(c.id, "move", {piece = p.id, to = p.y == 2 and "1,3" or "1,2"}, v)
+                    end
+                end
+            end"""))
+    begin_small()
+    st = until(lambda: (lambda s: (s["most"] > 1 or s["turns"] > 20) and s)(state(table, "local/onlymay")),
+        "20 turns by the own clock", 40)
+    print("    both clocks up at once:", st)
+    assert st["most"] == 1 and st["theirs"] >= 19, "two moves in a turn, both clocks up in one tick"
+    call("stop")
+    set_p(table, {"confirm": False, "confirm_after": 0}, 1)
     set_p(table, {"time_limit": 0}, seating.index("kit/table"))
-    ok("a move at the turn's limit: one move")
+    ok("a move at the turn's limit, by hand or by the player's own clock: one move")
     # ---- 10. Rules with may_move alone: never stuck; an input's wrong type
     # named; what a board is set up wrong in, said in its log
     put("onlymay", MAY)
@@ -1035,9 +1160,11 @@ elif part == "e":
     print("    seats:", srv.wait(r"kit/table %d: began (Bot 1, Bot 2)$" % table)[1])
     call("try_input", {"id": table, "input": "deal", "value": {"from": "bag", "to": "tray", "n": 3}})
     srv.wait("dealt 2: 2 2")
+    log = call("get_log", {"id": table})[0] # (now: a long game's lines push it out)
+    assert "bag ran out: 2 fewer to tray" in log, log
     srv.wait(r"kit/table \d+: ended over", 120)
     log = call("get_log", {"id": table})[0]
-    assert "stuck: " in log and "stuck: 0" not in log and "bag ran out: 2 fewer to tray" in log, log
+    assert "stuck: " in log and "stuck: 0" not in log, log
     ok("turns that begin with a roll: two bots to the end, stuck only after it")
     call("stop")
     GEO = """return {version = 1, component = true, on_start = function(c)
@@ -1055,8 +1182,10 @@ elif part == "e":
             "1,1 2,2 3,3/2,1 3,2/3,1/1,2 2,3/1,3; 1,1 1,2 1,3/2,1 2,2 2,3/3,1 3,2 3,3; "
             "1,1/2,1 1,2/3,1 2,2 1,3/3,2 2,3/3,3; world 19.00 40.00 19.00"), \
             ("hex", "near 3,2 1,2 3,3 2,1 2,3 3,1; lines 1,1 2,1 3,1/1,2 2,2 3,2/1,3 2,3 3,3; "
-            "1,1 1,2 2,3/2,1 2,2 3,3/3,1 3,2/1,3; 1,1/2,1 1,2 1,3/3,1 2,2 2,3/3,2 3,3; world 19.13 40.00 19.00"):
-        put("geo", GEO.replace("DIRS", grid == "hex" and "3" or "4"))
+            "1,1 1,2 2,3/2,1 2,2 3,3/3,1 3,2/1,3; 1,1/2,1 1,2 1,3/3,1 2,2 2,3/3,2 3,3; world 19.13 40.00 19.00"), \
+            ("hex_flat", "near 2,3 2,1 3,3 1,2 3,2 1,3; lines 1,1 1,2 1,3/2,1 2,2 2,3/3,1 3,2 3,3; "
+            "1,1 2,1 3,2/1,2 2,2 3,3/1,3 2,3/3,1; 1,1/1,2 2,1 3,1/1,3 2,2 3,2/2,3 3,3; world 19.00 40.00 19.13"):
+        put("geo", GEO.replace("DIRS", grid == "square" and "4" or "3"))
         b = placed("kit/part", {"size": [4, 0.3, 4]}, pos=[20, 40, 20], yaw=90)
         add(b, "kit/board", {"grid": grid, "columns": 3, "rows": 3})
         add(b, "local/geo")
@@ -1175,6 +1304,43 @@ else:
     bob.shot("each_phone")
     boss.still("each seat's board")
     ok("a board for each seat, laid out by the screen's shape")
+    # ([KIT_BOARD_HEX_FLAT] the same with flat tops; then one hexagon for all, set up
+    # by columns, moved on by mouse and touch)
+    set_p(table, {"grid": "hex_flat"}, 1)
+    boss.cmd("frames 40")
+    bob.cmd("frames 40")
+    boss.shot("flat_each")
+    bob.shot("flat_each_phone")
+    call("stop")
+    call("delete", {"id": table})
+    table = placed("kit/part", {"size": [7, 0.3, 7], "color": "#3a5a4a"}, pos=AT)
+    add(table, "kit/board", {"grid": "hex_flat", "setup": "rr./..../.r.../..../..r", "squares": "#efe6cc #cdb98a"})
+    man = placed("kit/part", {"size": [0.3, 0.16, 0.6], "color": "#b8402c"}, pos=[0, 45, 0], parent=table)
+    add(man, "kit/piece", {"key": "r", "does": "rotate"})
+    add(table, "local/spy")
+    set_p(ctl, {"frame": table})
+    for l in boss, bob:
+        l.mark()
+    call("start")
+    has("set up by columns, each from its far end", "r1,3", "r1,2", "r3,4", "r5,1")
+    def hexes(*names):
+        for x, y in names:
+            yield (x - 3) * 0.8660254, y - (3 - abs(x - 3) / 2)
+    for l, a, b in (boss, (1, 3), (2, 1)), (bob, (5, 1), (4, 4)):
+        l.wait("kit: framed entity %d" % table)
+        l.fit()
+        a, b = hexes(a, b)
+        l.tap(a)
+        l.shot("flat_lit" + "_phone" * l.touch)
+        l.tap(b)
+    has("moved by taps", "r2,1", "r4,4", "-1,3", "-5,1")
+    boss.drag(*hexes((2, 1), (3, 1)))
+    boss.tap(*hexes((3, 1), (3, 1)))
+    boss.wait(r"spy pieces .*3,1\|t60")
+    boss.shot("flat")
+    bob.shot("flat_phone")
+    boss.still("flat hexes")
+    ok("hexes with a flat top: set up by columns, taps, a drag, a turn of a sixth")
     # ---- 7b. Everyone at once, hidden: one tap a move, marks, labels, names
     call("stop")
     call("put_type", {"name": "bad", "source": "return {version = 1, component = true, params = {n = {default = 1}}}"},
@@ -1208,16 +1374,22 @@ else:
     call("try_input", {"id": text, "input": "value", "value": "player:99999"})
     boss.wait('shown: "First: somebody"')
     has("a piece for each", "mnext %d" % B, "mnext %d" % C)
-    def one_tap(l):
+    def one_tap(l, tap=True):
         """Where the spot lit for the piece picked by itself is, tapped"""
         def lit():
             im = Image.open(l.shot("words_lit" + "_phone" * l.touch)).convert("RGB")
             return [(x, y) for y in range(0, im.height, 2) for x in range(0, im.width, 2)
                 if max(abs(a - b) for a, b in zip(im.getpixel((x, y)), (0x48, 0xb0, 0x70))) < 16]
-        p = until(lit, "a lit spot")
+        # (the view at rest: twice at one place)
+        p, was = until(lit, "a lit spot"), None
+        while p != was:
+            p, was = until(lit, "a lit spot"), p
         p = p[len(p) // 2]
+        return at(l, p) if tap else p
+    def at(l, p):
         l.cmd(("tap %d %d" if l.touch else "mouse_pos %d %d") % p, "frames 4",
             *([] if l.touch else ["mouse_down left", "frames 2", "mouse_up left"]), "sync 10000")
+        return p
     boss.wait("spy lit .*")
     call("try_input", {"id": table, "input": "rotate", "value": "next %d" % B, "as": "kitboss"})
     boss.wait(r"spy view .*mnext %d\|t90" % B)
@@ -1244,6 +1416,228 @@ else:
     call("try_input", {"id": table, "input": "start"})
     until(lambda: not any(state(table, "kit/board")[k] for k in ("marks", "labels")), "no marks in a new game")
     ok("all at once, each move by one tap and hidden till all are done; marks, labels, a name, the frame")
+    # ---- 7c. One who is done changes their mind while others are not
+    call("stop")
+    face = placed("kit/part", {"size": [0.5, 0.1, 0.7], "color": "#f4f0e8"}, pos=[0, 45, 0], parent=table)
+    add(face, "kit/piece", {"key": "f", "faces": "A K"})
+    placed("kit/spot", {"seen": "nobody"}, pos=[0, TOP, 2.2], parent=table, name="bag")
+    def anew(**p):
+        global B, C
+        set_p(table, p, 1)
+        for l in srv, boss, bob:
+            l.mark()
+        call("start")
+        boss.wait("kit: framed entity %d" % table)
+        call("try_input", {"id": table, "input": "start"})
+        names = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+        B, C = names.index("kitboss") + 1, names.index("kitcat") + 1
+        has("a piece for each", "mnext %d" % B, "mnext %d" % C)
+        for l in srv, boss, bob:
+            l.mark()
+    def says(l, rx):
+        l.wait(rx)
+        l.mark()
+    def refused(why):
+        until(lambda: why in call("get_events")[0], "refused: " + why)
+    said, back = "local/words %d: moved " % table, "local/words %d: back 2,2 %%d to next %%d" % table
+    anew(take_back=True)
+    for l, i in (boss, B), (bob, C):
+        p = one_tap(l)
+        says(srv, said + str(i))
+        l.wait(r"spy view .*m2,2 %d" % i)
+        l.shot("undo" + "_phone" * l.touch)
+        l.mark()
+        at(l, p)
+        says(srv, back % (i, i))
+        l.wait(r"spy view .*mnext %d" % i)
+        (bob if l is boss else boss).none(r"spy .*m2,2 %d" % i)
+    one_tap(boss)
+    says(srv, said + str(B))
+    one_tap(bob)
+    srv.wait("began|round 2")
+    has("all are done", "m2,2 %d" % B, "m2,2 %d" % C)
+    call("try_input", {"id": table, "input": "take_back", "as": "kitboss"})
+    refused("It is too late to take it back")
+    call("try_input", {"id": table, "input": "bag"})
+    srv.mark()
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "bag", "to": "1,1 %d" % B}, "as": "kitboss"})
+    says(srv, said + str(B))
+    call("try_input", {"id": table, "input": "take_back", "as": "kitboss"})
+    refused("What has been seen cannot be taken back")
+    # (with confirm: it lies where it was put, to be confirmed anew)
+    call("stop")
+    anew(confirm=True)
+    p = one_tap(boss)
+    boss.wait(r"spy view .*m2,2 %d\|\?" % B)
+    boss.shot("undo_laid")
+    srv.none(said + str(B))
+    at(boss, p)
+    says(srv, said + str(B))
+    boss.shot("undo_confirmed")
+    at(boss, p)
+    says(srv, back % (B, B))
+    boss.shot("undo_back")
+    boss.still("one taken back")
+    srv.none(said + str(B))
+    at(boss, p)
+    says(srv, said + str(B))
+    p = one_tap(bob)
+    at(bob, p)
+    has("all are done", "m2,2 %d" % B, "m2,2 %d" % C)
+    ok("a tap on it takes a move back while others are not done, with confirm too; not later, nor a face seen")
+    # (confirm_after: by itself, so long after one's own last change; on_timeout)
+    call("stop")
+    anew(confirm=True, confirm_after=8) # (the server's clock runs 8 times as fast)
+    for i in range(8):
+        call("try_input", {"id": table, "input": "move", "value": {"piece": "next %d" % B, "to": "2,2 %d" % B},
+            "as": "kitboss"})
+        time.sleep(0.2)
+    srv.none(said + str(B))
+    says(srv, said + str(B))
+    call("stop")
+    set_p(table, {"time_limit": 8}, 4)
+    anew(confirm=True, confirm_after=0, on_timeout="laid")
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "next %d" % B, "to": "2,2 %d" % B},
+        "as": "kitboss"})
+    boss.wait(r"spy view .*m2,2 %d\|\?" % B)
+    srv.wait(said + str(B))
+    srv.wait(r"kit/table %d: round 2" % table)
+    has("none made for one with nothing laid", "m2,2 %d" % B, "-2,2 %d" % C, "mnext %d" % C)
+    # ([KIT_TABLE_AWAY] a seat skipped: what it laid goes back)
+    call("stop")
+    set_p(table, {"time_limit": 0}, 4)
+    anew(confirm=True)
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "next %d" % B, "to": "2,2 %d" % B},
+        "as": "kitboss"})
+    boss.wait(r"spy view .*m2,2 %d\|\?" % B)
+    boss.mark()
+    for by in set(re.findall(r"player:\d+", call("get_state", {"ids": [table]})[0])):
+        call("try_input", {"id": table, "input": "skipped", "value": by})
+    boss.wait(r"spy view .*mnext %d" % B)
+    ok("what a skipped seat laid goes back")
+    call("stop")
+    # ([KIT_BOARD_DRAG_ONLY] a drag from an empty cell moves the one piece; its ghost)
+    set_p(table, {"time_limit": 0}, 4)
+    anew(confirm=False, on_timeout="random")
+    for l, i in (boss, B), (bob, C):
+        x, y = one_tap(l, False)
+        w = 60 if l.touch else 110
+        l.drag([x - w, y], [x, y], hold="ghost" + "_phone" * l.touch)
+        says(srv, said + str(i))
+    boss.still("a drag's ghost gone")
+    ok("a drag that begins on an empty cell moves the only piece")
+    ok("confirmed by itself after one's own last change; at the limit what is laid, no random move")
+    # ---- 7d. The rules hear of a piece laid and not confirmed; what they show of it
+    # its player alone sees, till it is back or confirmed
+    call("stop")
+    call("delete", {"id": table})
+    put("lines", LINES, LINES_CLIENT)
+    table = placed("kit/part", {"size": [9, 0.3, 5], "color": "#3a5a4a"}, pos=AT)
+    add(table, "kit/board", {"grid": "hex_flat", "setup": "3/4/5/4/3", "each_seat": True, "hide_moves": True,
+        "cell": 0.8, "turn_ends": "done", "confirm": True, "take_back": True, "squares": "#506878"})
+    for key, col in ("t", "#e8d060"), ("p", "#c0c4c8"):
+        man = placed("kit/part", {"size": [0.5, 0.2, 0.5], "color": col}, pos=[0, 45, 0], parent=table)
+        add(man, "kit/piece", {"key": key})
+    placed("kit/spot", {"lay": "one", "seat": "each"}, pos=[-2.6, TOP, 0], parent=table, name="next")
+    add(table, "local/spy")
+    add(table, "local/lines")
+    add(table, "kit/table", {"max_seats": 2, "settle": 0.1})
+    set_p(ctl, {"frame": table})
+    for l in srv, boss, bob:
+        l.mark()
+    call("start")
+    boss.wait("kit: framed entity %d" % table)
+    call("try_input", {"id": table, "input": "start"})
+    names = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    B, C = names.index("kitboss") + 1, names.index("kitcat") + 1
+    has("a tile for each", "tnext %d" % B, "tnext %d" % C)
+    said = "local/lines %d: " % table
+    def near(q, c, d):
+        return max(abs(a - b) for a, b in zip(q, c)) < d
+    PREVIEW = (0xe0, 0x40, 0xe0), (0x40, 0xe0, 0xe0)
+    def seen(l, name):
+        """How much of the preview's two colours this client draws"""
+        im = Image.open(l.shot(name + "_phone" * l.touch)).convert("RGB")
+        n = [sum(1 for q in im.getdata() if near(q, c, 40)) for c in PREVIEW]
+        return n
+    def lay(as_, piece, to):
+        call("try_input", {"id": table, "input": "move", "value": {"piece": piece, "to": to}, "as": as_})
+    lay("kitboss", "next %d" % B, "3,3 %d" % B)
+    says(srv, said + r"laid next %d to 3,3 %d, laid 3,3 %d cells 5" % (B, B, B))
+    boss.wait("mine t next %d to 3,3 %d, 5" % (B, B))
+    boss.wait("kit: sound kit/click")
+    boss.none("kit: sound kit/pickup") # (to "": nobody's)
+    until(lambda: min(seen(boss, "laid")) > 30, "the preview drawn")
+    srv.none("moved|unlaid")
+    boss.mark()
+    lay("kitboss", "3,3 %d" % B, "2,1 %d" % B)
+    says(srv, said + r"laid next %d to 2,1 %d, laid 2,1 %d cells 4" % (B, B, B))
+    boss.wait("mine t next %d to 2,1 %d, 4" % (B, B))
+    lay("kitboss", "2,1 %d" % B, "next %d" % B)
+    says(srv, said + r"unlaid 2,1 %d to next %d, laid nil cells 0" % (B, B))
+    boss.wait("mine nil nil to nil")
+    until(lambda: max(seen(boss, "laid_back")) == 0, "the preview gone")
+    boss.still("a preview gone")
+    lay("kitboss", "next %d" % B, "3,3 %d" % B)
+    srv.wait(said + "laid")
+    call("try_input", {"id": table, "input": "confirm", "as": "kitboss"})
+    says(srv, said + r"moved next %d to 3,3 %d, laid nil cells 0" % (B, B))
+    until(lambda: max(seen(boss, "laid_confirmed")) == 0, "the preview gone with the confirm")
+    call("try_input", {"id": table, "input": "take_back", "as": "kitboss"})
+    says(srv, r"(?s)%smoved_back 3,3 %d to next %d.*%slaid next %d to 3,3 %d" % (said, B, B, said, B, B))
+    until(lambda: min(seen(boss, "laid")) > 30, "the preview once more")
+    # (nothing of it all reached the other)
+    assert max(seen(bob, "laid_other")) == 0, "the other sees a preview"
+    bob.none(r"kit: sound kit/|mine t|spy \w+ .*t(3,3|2,1) %d" % B)
+    # (by hand, seen flat from above: from the spot of one's own, then on from where it lies)
+    set_p(ctl, {"ortho": True, "angle": 90})
+    lay("kitboss", "3,3 %d" % B, "next %d" % B)
+    srv.wait(said + "unlaid")
+    def blob(l, c, d):
+        """The middle of the largest patch of a colour"""
+        im = Image.open(l.shot("blob")).convert("RGB")
+        px = [(x, y) for y in range(0, im.height, 2) for x in range(0, im.width, 2) if near(im.getpixel((x, y)), c, d)]
+        n = {}
+        for x, y in px:
+            n[x // 24, y // 24] = n.get((x // 24, y // 24), 0) + 1
+        k = max(n, key=n.get)
+        q = [(x, y) for x, y in px if abs(x - 24 * k[0] - 12) < 36 and abs(y - 24 * k[1] - 12) < 36]
+        return [sum(p[i] for p in q) // len(q) for i in (0, 1)]
+    for l, i in (boss, B), (bob, C):
+        l.cmd("frames 20")
+        srv.mark()
+        l.drag(blob(l, (0xe8, 0xd0, 0x60), 40), blob(l, (0x48, 0xb0, 0x70), 16), hold="lay_ghost" + "_phone" * l.touch)
+        a = srv.wait(said + r"laid next %d to (\S+) %d," % (i, i))[1]
+        l.cmd("frames 20")
+        at_ = blob(l, (0xe8, 0xd0, 0x60), 40)
+        srv.mark()
+        l.drag(at_, [at_[0], at_[1] + (90 if l.touch else 110)], hold="laid_ghost" + "_phone" * l.touch)
+        srv.wait(said + r"laid next %d to (?!%s )\S+ %d," % (i, a, i))
+        l.still("a piece laid")
+    ok("a piece laid, laid elsewhere, back, confirmed: the rules hear, its player alone sees and hears it")
+    # (the seat of one gone for good taken: what they laid is back)
+    call("stop")
+    set_p(table, {"max_seats": 3, "late": "bot"}, 4)
+    call("start")
+    agent_join()
+    srv.mark()
+    call("try_input", {"id": table, "input": "start"})
+    names = [x.strip() for x in srv.wait(r"kit/table %d: began (.*)" % table)[1].split(",")]
+    A = [i + 1 for i, x in enumerate(names) if x not in ("kitboss", "kitcat")][0]
+    def agent(input, v=None):
+        return play([{"try_input": {"id": table, "input": input, **({"value": v} if v else {})}}, {"wait": 0.3}])
+    agent("move", {"piece": "next %d" % A, "to": "3,3 %d" % A})
+    srv.wait(said + r"laid next %d to 3,3 %d," % (A, A))
+    call("play_leave")
+    agent_join()
+    srv.wait(r"kit/table %d: late .* seat %d" % (table, A))
+    srv.wait(said + r"unlaid 3,3 %d to next %d," % (A, A))
+    srv.mark()
+    agent("move", {"piece": "next %d" % A, "to": "2,1 %d" % A})
+    agent("confirm")
+    srv.wait(said + r"moved next %d to 2,1 %d," % (A, A))
+    call("play_leave")
+    ok("a newcomer in the seat of one gone: the piece laid there is back, the next one theirs")
     # ---- 8. In a room: two at the checkers from their chairs, a third walks by
     call("stop")
     set_p(ctl, {"frame": 0, "camera": "first_person", "body": True})
@@ -1343,13 +1737,38 @@ else:
     own(bob, 90, "y", 4, 1, 1.0575, 0.7)
     has("a tile on each one's smaller board", "y4,1 1", "y4,1 2")
     call("try_input", {"id": ring, "input": "move", "value": {"piece": "4,1 1", "to": "1,4 1"}})
-    x, y, z = [float(v) for v in re.findall(r'"moved",\[([^\]]+)\]\]\],"id":%d,' % ring,
-        call("get_events")[0])[-1].split(",")]
+    x, y, z = [float(v) for v in srv.wait(r"""entity %d's "move" emitted \[\["moved",\[([^\]]+)""" % ring)[1].split(",")]
     assert abs(x - RING[0] + 0.315) < 0.01 and abs(z - RING[2] + 0.7425) < 0.01, ("moved to", x, z)
     for name, pos, at in (("room", [-2.5, 3.2, -2], [2, 1, 2.5]), ("ring", [5, 4.2, -1.5], [5.6, 1.2, 1.8])):
         call("get_view", {"pos": pos, "look_at": at, "width": 960, "height": 600})[1][0].save(
             "%s/%s.png" % (out, name))
     ok("in a room: two play from their chairs; each seat's board at its own chair, turned to it")
+PY
+# The board's state as 0.8.48 kept it: who laid what in `laid` alone
+cat > "$t/old.py" <<'PY'
+import glob, json, sqlite3, sys
+n = 0
+def old(v):
+    global n
+    if isinstance(v, dict) and "own_laid" in v and v.get("laid"):
+        assert "|?" in v["pieces"], v
+        del v["own_laid"]
+        n += 1
+    for x in v.values() if isinstance(v, dict) else v if isinstance(v, list) else ():
+        old(x)
+for f in glob.glob(sys.argv[1] + "/apps/workbench/saves/world/save.sqlite"):
+    db = sqlite3.connect(f)
+    keys = [q[1] for q in db.execute("pragma table_info(store)")]
+    for r in db.execute("select rowid, * from store").fetchall():
+        if isinstance(r[-1], bytes) and b'"own_laid"' in r[-1] and r[-1][:1] == b"{":
+            v, was = json.loads(r[-1]), n
+            old(v)
+            if n > was:
+                db.execute("update store set %s = ? where rowid = ?" % keys[-1], (json.dumps(v,
+                    separators=(",", ":")).encode(), r[0]))
+    db.commit()
+print("    boards as 0.8.48 kept them: %d" % n)
+sys.exit(n != 1)
 PY
 export WESTON_X=$d
 FIRST=1
@@ -1359,6 +1778,7 @@ for part in ${PARTS:-a b d e c}; do
 		[ -n "$FIRST" ] && printf 'quit\n' >&3
 		kill -INT "$SERVER_PID"
 		wait "$SERVER_PID" 2> /dev/null
+		[ "$part" = b ] && { python3 -I "$t/old.py" "$t/user" || fail "no 0.8.48 state made"; }
 		cp "$SL" "$t/srv_before_$part.log"
 		start_server "$SL" "Listening at" 300 auto bin/buildat_server -m ../apps/workbench \
 			-D "$t/user" -l 4 --sim-rate 8 || fail "the server did not come up again ($SL)"

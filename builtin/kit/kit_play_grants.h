@@ -715,7 +715,11 @@
 					r.args.append(t.player.empty() ? json::null() :
 							json::Value(t.player));
 					r.timer_due = t.due_us;
+					// [KIT_BOARD_OWN_CLOCK] a player's own clock confirms as
+					// their report would: before the turn's limit in this tick
+					m_of_report = in.type == BOARD_TYPE && t.name == "own";
 					queue_run(r);
+					m_of_report = false;
 				}
 			}
 		}
