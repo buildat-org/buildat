@@ -10,7 +10,8 @@
 #      flipped; no frames after;
 #   2. rules (local/checkers: spots_for and what a jump takes): the spots lit,
 #      moves against them and out of turn refused and the piece back, jumps;
-#      kitboss with a mouse at 1280x800, kitbob by touch at 412x915;
+#      kitboss with a mouse at 1280x800, kitbob by touch at 412x915; one
+#      refused is not dragged on, a refusal in a drag leaves no ghost;
 #   3. an agent watching: its move refused;
 #   4. the server started again in mid-game: the pieces, the turn as they were;
 #   5. a bot against the random moves of kitboss's timeouts, to the end;
@@ -618,6 +619,16 @@ if part == "a":
     boss.mark()
     boss.tap("5,3")
     boss.wait("kit: refused: It is kitbob's turn")
+    # (one refused and dragged on: it stays down till the next press)
+    boss.mark()
+    x, y = boss.px("6,6")
+    boss.cmd("mouse_pos %d %d" % (x, y), "frames 2", "mouse_down left", "frames 2")
+    boss.wait("spy lit .*why=It is kitbob's turn")
+    boss.cmd(*[q for i in (20, 40, 60, 80) for q in ("mouse_pos %d %d" % (x - i, y), "frames 2")])
+    held = Image.open(boss.shot("refused_drag")).convert("RGB").getpixel((x, y))
+    boss.cmd("mouse_up left", "frames 3", "sync 10000")
+    print("    a refused piece's place:", held)
+    assert held[0] > 90 and held[1] < 70, "a refused piece in the hand"
     bob.drag("6,6", "5,5", flip=True, hold="phone_drag")
     has("kitbob's by touch", "b5,5", "-6,6")
     turn("kitboss")
@@ -625,13 +636,29 @@ if part == "a":
     boss.mark()
     boss.drag("5,3", "6,4")
     boss.wait("kit: refused: It cannot go there")
-    boss.tap("4,4", "6,6")
+    # (a refusal while one is in the hand: no ghost of it left)
+    (x, y), (u, v) = boss.px("4,4"), boss.px("6,6")
+    boss.cmd("mouse_pos %d %d" % (x, y), "frames 2", "mouse_down left", "frames 2", "mouse_pos %d %d" %
+        ((x + u) // 2, (y + v) // 2), "frames 4")
+    boss.shot("in_drag")
+    boss.mark()
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "5,3", "to": "6,4"}, "as": "kitboss"})
+    boss.wait("spy lit .*why=It cannot go there")
+    boss.cmd("mouse_pos %d %d" % (u, v), "frames 2")
+    boss.shot("refused_in_drag")
+    boss.cmd("mouse_up left", "frames 3", "sync 10000")
     has("a jump takes", "w6,6", "-5,5", "-4,4")
     turn("kitbob")
     bob.tap("7,7", "5,5", flip=True)
     has("jumped back", "b5,5", "-6,6", "-7,7")
     turn("kitboss")
-    boss.shot("game")
+    im = Image.open(boss.shot("game")).convert("RGB")
+    def cell(spot):
+        x, y = boss.px(spot)
+        q = [im.getpixel((x + i, y + j)) for i in range(-8, 9, 4) for j in range(-8, 9, 4)]
+        return [sum(p[i] for p in q) / len(q) for i in range(3)]
+    print("    empty cells:", cell("4,4"), cell("3,3"))
+    assert max(abs(a - b) for a, b in zip(cell("4,4"), cell("3,3"))) < 14, "a ghost left at 4,4"
     bob.shot("phone")
     boss.still("the game")
     bob.still("the game, a phone")

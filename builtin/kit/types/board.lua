@@ -202,9 +202,9 @@ local function answer(c, by, v)
 	c.state.lit[by] = v
 end
 
--- (of: the client's number of the wish it answers, back to it)
-local function refuse(c, by, why, of)
-	answer(c, by, {why = why, of = of})
+-- (of: the client's number of the wish it answers, back to it; id: what it picked)
+local function refuse(c, by, why, of, id)
+	answer(c, by, {why = why, of = of, id = id})
 	c:emit("refused", why, by)
 end
 
@@ -248,7 +248,7 @@ local function pick(c, by, what)
 	local b = c.board
 	local ok, why, p = mine(c, by, what)
 	if not ok then
-		return refuse(c, by, why)
+		return refuse(c, by, why, nil, what)
 	end
 	local r, again = b:row(what), nil
 	if r and r.was then
@@ -281,7 +281,7 @@ local function may_undo(c, by)
 end
 
 -- A player's wish to move again though they are done: asked of the kit/table
-local function take_back(c, by)
+local function take_back(c, by, id)
 	local s, ok, why = row_by(c.board, by), false, "It is too late to take it back"
 	if not c.params.take_back then
 		why = LOST
@@ -289,7 +289,7 @@ local function take_back(c, by)
 		ok, why = may_undo(c, by)
 	end
 	if not ok then
-		return refuse(c, by, why)
+		return refuse(c, by, why, nil, id)
 	end
 	c:send(c.id, "undone", nil, by)
 end
@@ -764,7 +764,7 @@ return {
 			-- (the one they moved last, and are done: to have it back)
 			local l, s = c.state.last[by], row_by(b, by)
 			if l and l.id == v.pick and s and s.again then
-				return take_back(c, by)
+				return take_back(c, by, v.pick)
 			end
 			pick(c, by, v.pick)
 		elseif v.failed then

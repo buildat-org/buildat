@@ -1122,8 +1122,15 @@ local function piece_under(e, hit)
 	return name and e.S[name] and e.b:piece(name) and name or nil
 end
 
+local function unghost(e)
+	if e.ghost then
+		e.ghost:Remove()
+		e.ghost = nil
+	end
+end
 local function truth(e)
 	e.wait, e.held = nil, nil
+	unghost(e)
 	pick_sure(e)
 	place(e)
 	draw_marks(e)
@@ -1139,6 +1146,7 @@ end
 -- [KIT_BOARD_DRAG_ONLY] Where one held was, while it is: its look again, dim, on its
 -- spot (none left under others there, nor of a supply)
 local function ghost(e, q)
+	unghost(e)
 	local col, n = colors(e), #(e.b.on[q.spot] or {})
 	if q.id and q.x and n == 1 and e.b:info(q.spot).lay ~= "fan" then
 		local g = e.top:CreateChild("ghost")
@@ -1198,6 +1206,9 @@ local part = {
 				return
 			elseif v.why then
 				K.refused(v.why)
+				if e.press and v.id ~= nil and v.id == e.press.id then -- (down till the next press)
+					e.press, e.hover = nil, nil
+				end
 				e.pick = nil
 				truth(e)
 			elseif v.of == e.asked and e.wait then
@@ -1307,6 +1318,9 @@ local part = {
 		if s and e.b and not s.id and e.pick and (e.pick == e.auto or e.pick == laid(e)) then
 			-- (from an empty cell, one alone to move: that one)
 			s.id, s.to = e.pick, nil
+			if e.pick ~= e.auto then -- (where it may go, asked)
+				kit.report({pick = e.pick})
+			end
 			s.spot = e.P[s.id] and e.P[s.id].spot or s.id
 		end
 		if not s or not s.id or not e.b then
@@ -1346,10 +1360,7 @@ local part = {
 	on_release = function(e, hit)
 		local s = e.press
 		e.press, e.hover = nil, nil
-		if e.ghost then
-			e.ghost:Remove()
-			e.ghost = nil
-		end
+		unghost(e)
 		if not s or not e.b then
 			return
 		elseif hit.cancelled then
