@@ -208,6 +208,12 @@ def names():
 	g = guest(tab.guest)
 	g.login("Host", "x")
 	assert g.result()[0].startswith("This game is played in a browser"), "a guest's login"
+	n = tab.count("A guest by the invite link from \\S+ refused")
+	for i in range(20):
+		g.invited("Host", link["secret"])
+		err = g.result()[0]
+		assert err.startswith("The name Host is taken" if i < 5 else "Too many failed attempts"), (i, err)
+	assert tab.count("A guest by the invite link from \\S+ refused") == n + 5, "more than 5 lines"
 
 @step
 def reconnect():

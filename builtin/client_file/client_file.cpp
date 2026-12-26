@@ -122,6 +122,10 @@ struct Module: public interface::Module, public client_file::Interface
 		size_t bytes_raw = 0;
 	};
 	sm_<network::PeerInfo::Id, Wanted> m_wanted;
+	// The requests of each peer for files there are not: the first few are
+	// logged, as a peer can send any number
+	sm_<network::PeerInfo::Id, int> m_bad_requests;
+	static const int BAD_REQUESTS_LOGGED = 5;
 	static const size_t BULK_MARK = 1024 * 1024;
 	// A file sent alone, packed: the peers fetching it at once share one
 	// copy. By name and hash.
@@ -370,9 +374,10 @@ struct Module: public interface::Module, public client_file::Interface
 				packet.sender);
 		Wanted &w = m_wanted[packet.sender];
 		size_t unknown = 0;
+		int &bad = m_bad_requests[packet.sender];
 		for(interface::FileHash &f : requested){
 			if(m_files.count(f.name) == 0){
-				if(unknown++ == 0)
+				if(unknown++ == 0 && ++bad <= BAD_REQUESTS_LOGGED)
 					log_w(MODULE, "Requested file does not exist: \"%s\"",
 							cs(f.name.substr(0, 100)));
 				continue;
@@ -382,9 +387,10 @@ struct Module: public interface::Module, public client_file::Interface
 				w.asked++;
 			}
 		}
-		if(unknown > 1)
-			log_w(MODULE, "And %zu more requested by peer %zu do not exist",
-					unknown - 1, packet.sender);
+		if(unknown > 0 && bad <= BAD_REQUESTS_LOGGED)
+			log_w(MODULE, "%zu requested by peer %zu do not exist%s",
+					unknown, packet.sender, bad == BAD_REQUESTS_LOGGED ?
+					"; its next ones are not logged" : "");
 		pump(packet.sender);
 	}
 
@@ -396,6 +402,7 @@ struct Module: public interface::Module, public client_file::Interface
 	void on_client_disconnected(const network::OldClient &old)
 	{
 		m_wanted.erase(old.info.id);
+		m_bad_requests.erase(old.info.id);
 	}
 
 	// The peer's next bunches into the bulk lane, while it has room

@@ -109,7 +109,8 @@ void login_error(PeerId peer, const ss_ &why)
 
 // accounts:invited {"secret", "name", "token"}: a join by the link, or by
 // the token of one before. A dead link or token is no failed login: nothing
-// is counted against the address, which many share, only this connection
+// is counted against the address, which many share. Any refusal counts
+// against this connection, which can send any number
 void on_invited(const network::Packet &packet)
 {
 	auto pit = m_peers.find(packet.sender);
@@ -129,6 +130,7 @@ void on_invited(const network::Packet &packet)
 	if(!peer.here_invited.empty() || !peer.here_name.empty())
 		return;
 	auto refuse = [&](const ss_ &why){
+		peer.failures++;
 		log_i(MODULE, "A guest by the invite link from %s refused: %s",
 				cs(peer.address), cs(why));
 		login_error(packet.sender, why);
@@ -139,11 +141,9 @@ void on_invited(const network::Packet &packet)
 			m_store->get("guest/"+name, hash) && !token.empty() &&
 			same_secret(hash, interface::sha256::hex(
 			interface::sha256::calculate(token)));
-	if(!back && !same_secret(link, jstr(v, "secret"))){
-		peer.failures++;
+	if(!back && !same_secret(link, jstr(v, "secret")))
 		return refuse("This invite link is not valid any more: ask for a "
 				"new one");
-	}
 	if(!valid_name(name))
 		return refuse("A name must be 1 to 20 letters a-z, digits, _ or -");
 	const ss_ why = banned(name, peer.address);
@@ -191,6 +191,7 @@ void join_invited(PeerId id, Peer &peer, const ss_ &name, bool back)
 	for(auto &p : m_peers)
 		in += p.second.invited;
 	if(in >= MAX_INVITED_IN || server_full()){
+		peer.failures++;
 		log_i(MODULE, "The guest %s refused: the game is full", cs(name));
 		return login_error(id, "The game is full");
 	}

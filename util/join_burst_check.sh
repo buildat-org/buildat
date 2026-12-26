@@ -5,8 +5,10 @@
 # covers: builtin/network/network.cpp builtin/network/api.h builtin/accounts/accounts.cpp builtin/accounts/invite_link.h builtin/client_file/client_file.cpp builtin/chat/chat.cpp builtin/kit/kit_play_ranged.h builtin/replicate/replicate.cpp util/raw_client.py
 # [TAB_HOST] Workbench on this machine, joined by bare connections
 # (raw_client.py):
-# a guest whose join and close come in one go or within 20 ms, 60 times: none
-# stays, in the chat or as a player of Kit's.
+#   1. A guest whose join and close come in one go or within 20 ms, 60
+#      times: none stays, in the chat or as a player of Kit's.
+#   2. A connection refused by the invite link twenty times, and one that
+#      asks for files there are not two hundred times: a few lines in the log.
 #   util/join_burst_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -35,7 +37,7 @@ def join(name, token=""):
 	c = Raw(port)
 	c.invited(name, link, token)
 	return [c] + c.result()
-# Ann has a name; then she joins by its token, all in one write
+# 1. Ann has a name; then she joins by its token, all in one write
 c, err, token, _ = join("Ann")
 assert not err, err
 c.wait("main:account")
@@ -64,6 +66,23 @@ assert [p["name"] for p in seen] == ["Host"], f"in the chat: {seen}"
 assert count(JOINED) == count(LEFT), f"Ann joined {count(JOINED)} times and left {count(LEFT)}"
 print(f"ok: a guest gone as they joined does not stay (60 times, {count(JOINED) - 1} got in and left)")
 
+# 2
+c = Raw(port, join=None)
+for i in range(20):
+	c.invited("Bob", link)
+	err = c.result()[0]
+	assert err.startswith("The name Bob is taken" if i < 5 else "Too many failed attempts"), (i, err)
+n = count("A guest by the invite link from \\S+ refused")
+assert n == 5, f"{n} lines of refusals"
+name = b"no/such/file"
+one = struct.pack("<Q", len(name)) + name + b"\1" + struct.pack("<Q", 20) + b"x" * 20
+for i in range(200):
+	c.send("core:request_files", b"\1" + struct.pack("<Q", 1) + b"\1\0" + bytes([len(one)]) + one)
+c.send("network:sync", b"1")
+c.wait("network:sync")
+n = count("no/such/file")
+assert n == 5, f"{n} lines of files there are not"
+print("ok: twenty refusals and two hundred requests for no file logged five times each")
 P
 	fail "$(tail -1 "$t/err") ($t/err, $t/s.log)"
-echo "PASS: a guest gone while joining does not stay"
+echo "PASS: a guest gone while joining does not stay, and a refused one does not fill the log"
