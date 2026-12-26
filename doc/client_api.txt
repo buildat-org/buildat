@@ -157,6 +157,8 @@ buildat.decompress(data, format) -> data, bytes_consumed
   which says where the next stream begins when streams are concatenated
 
 buildat.send_packet(name, data)
+- A name is at most 128 bytes, and one connection sends at most 1024
+  different ones: an error past either. What varies goes in the data.
 buildat.sub_packet(name, function(data) [, frame_s])
 - [CLIENT_IDLE_FRAMES] Each packet with a handler brings a frame (under
   buildat.idle(true)); with frame_s, at most one in frame_s seconds for

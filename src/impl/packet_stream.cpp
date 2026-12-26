@@ -137,11 +137,22 @@ void PacketStream::input(InputBuffer &socket_buffer,
 					(data[3] & 0xff)<<8 |
 					(data[4] & 0xff)<<16 |
 					(size_t)(data[5] & 0xff)<<24;
+			if(name1_size > MAX_PACKET_NAME)
+				throw UnknownPacketReceived("A packet type's name of "+
+						itos(name1_size)+" bytes, over the "+
+						itos(MAX_PACKET_NAME)+" this stream takes");
 			if(data.size() < 6 + name1_size)
 				continue;
 			ss_ name1(&data.c_str()[6], name1_size);
 			log_d(MODULE, "<< core:define_packet_type %zu %s", type1, cs(name1));
 			m_incoming_types.set(type1, name1);
+			// A number given again leaves its old name in m_types, a name
+			// given again its old number in m_names; 0-2 are in both
+			if(std::max(m_incoming_types.m_types.size(),
+					m_incoming_types.m_names.size()) > MAX_PACKET_TYPES + 3)
+				throw UnknownPacketReceived("Over the "+
+						itos(MAX_PACKET_TYPES)+
+						" packet types this stream takes");
 			continue;
 		}
 
@@ -443,6 +454,61 @@ static void self_check()
 			throw Exception(ss_()+"packet_stream self_check: a type past 127 "
 					"did not survive the round trip ("+
 					itos((int64_t)got2.size())+" of 40 back)");
+	}
+
+	// As many types as a stream takes, and one more; the longest name, and one
+	// longer; a number given over and over, and a name; the writer the same
+	{
+		auto taken = [](size_t n, std::function<ss_(size_t)> name,
+				std::function<size_t(size_t)> type){
+			ss_ s;
+			for(size_t i = 0; i < n; i++){
+				const ss_ nm = name(i);
+				const size_t t = type(i), len = 6 + nm.size();
+				const char head[] = {0, 0, 0, (char)len, 0, 0, 0,
+					(char)t, (char)(t >> 8), (char)nm.size(), 0, 0, 0};
+				s += ss_(head, sizeof head) + nm;
+			}
+			PacketStream r7;
+			InputBuffer b7;
+			b7.append(s);
+			try {
+				r7.input(b7, [&](const ss_&, const ss_&){});
+			} catch(UnknownPacketReceived &e){
+				return false;
+			}
+			return true;
+		};
+		auto name = [](size_t i){ return "test:"+itos(i); };
+		auto type = [](size_t i){ return 100 + i; };
+		if(!taken(MAX_PACKET_TYPES, name, type) ||
+				!taken(MAX_PACKET_TYPES * 2, [&](size_t i){
+					return name(0); }, [](size_t){ return 100; }) ||
+				!taken(1, [](size_t){ return ss_(MAX_PACKET_NAME, 'n'); }, type))
+			throw Exception("packet_stream self_check: types within the "
+					"limits were refused");
+		if(taken(MAX_PACKET_TYPES + 1, name, type) ||
+				taken(MAX_PACKET_TYPES + 1, name, [](size_t){ return 100; }) ||
+				taken(MAX_PACKET_TYPES + 1, [&](size_t){ return name(0); },
+				type) ||
+				taken(1, [](size_t){ return ss_(MAX_PACKET_NAME + 1, 'n'); },
+				type))
+			throw Exception("packet_stream self_check: types over the limits "
+					"were taken");
+		PacketStream w7;
+		size_t written = 0;
+		auto none = [](const ss_&, bool){};
+		try {
+			w7.output(ss_(MAX_PACKET_NAME + 1, 'n'), "", none);
+			written = MAX_PACKET_TYPES;
+		} catch(Exception &e){}
+		try {
+			for(; written <= MAX_PACKET_TYPES; written++)
+				w7.output(name(written), "", none);
+		} catch(Exception &e){}
+		if(written != MAX_PACKET_TYPES)
+			throw Exception("packet_stream self_check: the writer's limits "
+					"are not the reader's");
 	}
 
 	// Bulk: a payload over a fragment goes as fragments and comes back whole

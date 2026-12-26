@@ -1,7 +1,7 @@
 #!/bin/bash
 # tier: full
 # cost: ~2 min (2026-10-10)
-# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/voxelworld/voxelworld.cpp src/server/main.cpp
+# covers: builtin/accounts/accounts.cpp builtin/accounts/agents.h builtin/accounts/ntfy.h builtin/voxelworld/voxelworld.cpp src/server/main.cpp src/impl/packet_stream.cpp util/raw_client.py
 # [SERVER_CAPS]:
 #   1. vanilla on the minimal game, 4 sections generated out, a client:
 #      the save over 1 MB at shutdown, the range asked for over 40.
@@ -9,6 +9,8 @@
 #      client is sent 40 voxels; generation stops, said once.
 #   3. An Aitta with --max-players 1: a second account is refused, the
 #      server is full.
+#   4. A bare connection that defines more than 1024 packet types, or one
+#      with a name over 128 bytes, is dropped; one at both limits is not.
 #
 #   util/server_caps_check.sh
 set -u
@@ -109,4 +111,34 @@ grep -aq "player1 joined" "$t/a.log" || fail "the first player did not join ($t/
 grep -aq "Login of player2 refused: the server is full" "$t/a.log" ||
 	fail "the second player let in ($t/a.log)"
 echo "ok: the second player refused"
+
+# 4. Bare connections to it that define packet types
+python3 -I - "$here/util" "$P" 2> "$t/raw.err" <<'P' ||
+import struct, sys
+sys.path.insert(0, sys.argv[1])
+from raw_client import Raw
+port = int(sys.argv[2])
+def define(c, n, name):
+	c.packet(0, struct.pack("<HI", n, len(name)) + name)
+def dropped(c):
+	try:
+		c.quiet()
+	except (AssertionError, OSError):
+		return True
+# (the types a Raw has defined itself, and quiet()'s, are within the 1024)
+c = Raw(port, join=None)
+c.quiet()
+n = 100 + len(c.ids)
+for i in range(n, 100 + 1024):
+	define(c, i, b"x:%i" % i if i > n else b"x" * 128)
+assert not dropped(c), "dropped at the limits"
+define(c, 100 + 1024, b"x:over")
+assert dropped(c), "kept past 1024 types"
+c = Raw(port, join=None)
+define(c, 100 + len(c.ids), b"x" * 129)
+assert dropped(c), "kept with a name of 129 bytes"
+P
+	fail "the packet types: $(tail -1 "$t/raw.err") ($t/raw.err, $t/a.log)"
+[ "$(grep -ac "dropping it" "$t/a.log")" = 2 ] || fail "the drops not logged ($t/a.log)"
+echo "ok: a peer over 1024 packet types or a 128-byte name dropped, one at them kept"
 echo "PASS: every step above held"
