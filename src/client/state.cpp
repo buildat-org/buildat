@@ -499,6 +499,15 @@ struct CState: public State
 			// main thread keeps off until the result is stored.
 			send_packet("core:hello",
 					interface::hello_data(interface::Hello::own()));
+			// What this end sends by itself, named before a game's Lua
+			// runs: one that used the names up (MAX_PACKET_TYPES) would
+			// make these sends throw, with nobody to catch it. Defined to
+			// the server with the next packet.
+			for(const char *name : {"network:keepalive", "network:backlog",
+					"network:sync", "core:request_files",
+					"core:all_files_transferred", "accounts:owner_token",
+					"launch:untrusted", "accounts:agent_token"})
+				m_packet_stream.m_outgoing_types.get(name);
 		} else {
 			log_i(MODULE, "client::State: Connect failed (%s:%s)",
 					cs(address), cs(port));

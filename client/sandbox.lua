@@ -322,7 +322,7 @@ end
 --
 
 -- The environments a script's chunk runs in, each -> whose it is: an
--- extension's name, "=served" or "=none" ([SAFE_CALLER_FRAME],
+-- extension's name, "=served", "=login" or "=none" ([SAFE_CALLER_FRAME],
 -- [EXT_CALLER_FRAME]: buildat.eval runs code only in one of the buildat
 -- it was called through). Trusted only. Not an event runner's, made per
 -- subscription (__buildat_sandboxed_runner), which kept this table
@@ -510,10 +510,16 @@ __buildat_served_chunks["=server"] = true
 -- What a server sends runs with the served buildat and require (below) as
 -- its own: core:run_script (app.cpp) and every file it runs by name
 local served_globals = {}
-function __buildat_run_served_code(code, chunkname)
+-- **The login page** (builtin/accounts), which alone gets at the logins kept
+-- in the server's storage (api.lua's LOGIN_KEYS): told by the file's name,
+-- which is the server's word, as those logins are the server's. Any other
+-- code of the server's may run the file and call what it returns, but its
+-- environment is its own.
+local LOGIN_FILE = "accounts/accounts.lua"
+local login_globals = {}
+local function run_served(code, chunkname, globals, owner)
 	local status, err, retval = run_code_in_sandbox(
-			code, __buildat_sandbox_environment, chunkname, served_globals,
-			"=served")
+			code, __buildat_sandbox_environment, chunkname, globals, owner)
 	if status == false then
 		log:error("Failed to run script:\n"..tostring(err))
 		local ok, why = pcall(__buildat_report_error, err)
@@ -523,6 +529,9 @@ function __buildat_run_served_code(code, chunkname)
 	end
 	__buildat_deliver_held_packets()
 	return status, err, retval
+end
+function __buildat_run_served_code(code, chunkname)
+	return run_served(code, chunkname, served_globals, "=served")
 end
 
 function buildat.run_script_file(name)
@@ -534,6 +543,9 @@ function buildat.run_script_file(name)
 	log:info("buildat.run_script_file("..name.."): code length: "..#code)
 	-- A chunk a server served, which the gates in api.lua read as well
 	__buildat_served_chunks[name] = true
+	if name == LOGIN_FILE then
+		return run_served(code, name, login_globals, "=login")
+	end
 	return __buildat_run_served_code(code, name)
 end
 buildat.safe.run_script_file = buildat.run_script_file
@@ -565,6 +577,14 @@ do
 		t[k] = v
 	end
 	served_globals.buildat = view(t)
+	local l = {}
+	for k, v in pairs(t) do
+		l[k] = v
+	end
+	for k, v in pairs(__buildat_login_overrides) do
+		l[k] = v
+	end
+	login_globals.buildat = view(l)
 end
 -- The exploit search walks it as a root of its own (sandbox_scan,
 -- [SANDBOX_HUNT_1019]). Trusted only.
@@ -602,6 +622,7 @@ do
 		end
 		return network_for_servers
 	end
+	login_globals.require = served_globals.require
 end
 -- **An extension's own buildat and require** ([EXT_CALLER_FRAME]), its
 -- name bound in, as the served ones are a server's: the verbs on its

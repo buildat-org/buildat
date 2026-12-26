@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~4 min, more with a cold module cache (2026-12-25)
-# covers: builtin/accounts/invite_link.h builtin/accounts/client_lua/accounts.lua apps/workbench/main/** src/client/web/index.html builtin/chat/chat.cpp builtin/voice/voice.cpp
+# covers: builtin/accounts/invite_link.h builtin/accounts/client_lua/accounts.lua apps/workbench/main/** src/client/web/index.html builtin/chat/chat.cpp builtin/voice/voice.cpp util/raw_client.py
 # [KIT_INVITE_LINK] "Invite friends..." in Workbench:
 #   1. The launcher's own user (a launcher=1 server on 127.0.0.1): the
 #      pause menu's Invite friends..., this computer only, Open to LAN,
@@ -14,7 +14,7 @@
 #   3. A native client given the link: "ann" is taken, "Cat" is in.
 #   4. The server again, a dedicated one of the same data and port: Ann is
 #      back at once with the same entity, and Cat, who stays.
-#   5. By bare connections (raw.py below): 10 new names an hour an address,
+#   5. By bare connections (raw.py below, raw_client.py): 10 new names an hour an address,
 #      a proxy's client by the address it forwards; a guest's own
 #      accounts:admin, accounts:invite_link and world_menu packets do
 #      nothing; New link (mod's) forgets those not in, with their mutes; the
@@ -191,16 +191,10 @@ echo "ok: Ann back after a restart with the same entity, and Cat"
 
 # 5
 cat > "$t/raw.py" <<'P'
-import base64, glob, json, os, re, socket, sqlite3, struct, sys, time
+import glob, json, re, sqlite3, sys
+sys.path.insert(0, sys.argv[5])
+from raw_client import Raw, strs, until
 port, link, srv, log = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-def until(f, what, secs=20):
-	end = time.time() + secs
-	while True:
-		v = f()
-		if v:
-			return v
-		assert time.time() < end, "never: " + what
-		time.sleep(0.05)
 def text():
 	return open(log, errors="replace").read()
 def keys(): # of the server's own stores
@@ -210,103 +204,8 @@ def keys(): # of the server's own stores
 		out |= {s + ":" + k for s, k in db.execute("select store, key from store")}
 		db.close()
 	return out
-def strs(*l): # cereal's portable binary
-	return b"".join(struct.pack("<Q", len(x)) + x.encode() for x in l)
-class Raw: # a client's connection; xff: over a WebSocket, as a proxy's client there
-	def __init__(self, xff=None):
-		self.s = socket.create_connection(("127.0.0.1", port), 10)
-		self.ws, self.raw, self.buf, self.ids, self.names = xff, b"", b"", {}, {0: ""}
-		self.got = []
-		if xff:
-			self.s.sendall(("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n"
-				"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
-				"Sec-WebSocket-Protocol: binary\r\nX-Forwarded-For: " + xff + "\r\n"
-				"Sec-WebSocket-Key: " + base64.b64encode(os.urandom(16)).decode() +
-				"\r\n\r\n").encode())
-			while b"\r\n\r\n" not in self.raw:
-				self.raw += self.s.recv(65536)
-			head, self.raw = self.raw.split(b"\r\n\r\n", 1)
-			assert b" 101 " in head, head
-		v = b"0.8.0"
-		b = struct.pack("<IIQ", 1, 1, len(v)) + v + struct.pack("<IQ", 2, 0)
-		self.packet(2, b"\1\1\0" + bytes([len(b)]) + b)
-		# As a client with every file: Workbench's join page, then the game
-		self.send("core:all_files_transferred")
-		while b"main/join.lua" not in self.wait("core:run_script"):
-			pass
-	def packet(self, t, data):
-		p = struct.pack("<HBI", t, 0, len(data)) + data
-		if self.ws:
-			n = len(p)
-			p = b"\x82" + (bytes([128 | n]) if n < 126 else b"\xfe" +
-				struct.pack(">H", n)) + b"\0\0\0\0" + p
-		self.s.sendall(p)
-	def send(self, name, data=b""):
-		if name not in self.ids:
-			self.ids[name] = 100 + len(self.ids)
-			self.packet(0, struct.pack("<HI", self.ids[name], len(name)) + name.encode())
-		self.packet(self.ids[name], data if isinstance(data, bytes) else
-			(data if isinstance(data, str) else json.dumps(data)).encode())
-	def read(self):
-		d = self.s.recv(65536)
-		assert d, "disconnected"
-		if not self.ws:
-			self.buf += d
-		else:
-			self.raw += d
-			while len(self.raw) >= 2:
-				n, at = self.raw[1], 2
-				if n >= 126:
-					at = 4 if n == 126 else 10
-					if len(self.raw) < at:
-						break
-					n = int.from_bytes(self.raw[2:at], "big")
-				if len(self.raw) < at + n:
-					break
-				if self.raw[0] & 15 in (0, 2):
-					self.buf += self.raw[at:at + n]
-				self.raw = self.raw[at + n:]
-		while len(self.buf) >= 7:
-			t, _, n = struct.unpack("<HBI", self.buf[:7])
-			if len(self.buf) < 7 + n:
-				break
-			d, self.buf = self.buf[7:7 + n], self.buf[7 + n:]
-			if t == 0:
-				self.names[d[0] | d[1] << 8] = d[6:].decode()
-			else:
-				self.got.append((self.names.get(t, t), d))
-	def wait(self, name):
-		while True:
-			for i, (n, d) in enumerate(self.got):
-				if n == name:
-					del self.got[:i + 1]
-					return d
-			self.read()
-	def quiet(self): # what the accounts have answered until now
-		self.send("accounts:get_hello")
-		seen = []
-		while True:
-			for n, d in self.got:
-				if n == "accounts:hello":
-					self.got = []
-					return seen
-				seen.append(n)
-			self.got = []
-			self.read()
-	def result(self): # (error, token, name)
-		d, out = self.wait("accounts:login_result")[1:], []
-		for i in range(3):
-			n = struct.unpack("<Q", d[:8])[0]
-			out.append(d[8:8 + n].decode())
-			d = d[8 + n:]
-		return out
-	def invited(self, name, secret, token=""):
-		self.send("accounts:invited", {"secret": secret, "name": name, "token": token})
-	def login(self, name, password):
-		self.send("accounts:login", b"\1\2" + strs(name, password, "", "") + b"\0" +
-			strs("", "") + b"\0\0")
 def join(name, secret, token="", xff=None):
-	c = Raw(xff)
+	c = Raw(port, xff)
 	c.invited(name, secret, token)
 	return [c] + c.result()
 def entity(name): # the last one made for it
@@ -329,7 +228,7 @@ assert not err and not t, (err, t)
 print("ok: the 11th new name in an hour from an address refused, another address's taken")
 
 # mod mutes n0. n1, in the game, sends what only others may
-mod = Raw()
+mod = Raw(port)
 mod.login("mod", "checkpass12")
 assert mod.result()[0] == ""
 mod.wait("chat:state") # (in the chat)
@@ -365,7 +264,7 @@ until(lambda: not [k for k in keys() if k.endswith("/n0") and ":stats/n/" not in
 for k in range(6):
 	_, err, _, _ = join("n0", link, tok[0])
 	assert err.startswith("This invite link is not valid any more"), err
-c = Raw()
+c = Raw(port)
 for k in range(20):
 	c.invited("n0", link)
 	err = c.result()[0]
@@ -374,7 +273,7 @@ assert text().count("refused: Too many failed attempts") == 0, "each packet logg
 d, err, tok["Dan"], _ = join("Dan", new)
 assert not err, err
 # mod's login too, and accounts:invited while it waits for its choice
-c = Raw()
+c = Raw(port)
 c.login("mod", "checkpass12")
 assert c.result()[0] == "HERE:mod"
 c.invited("Fay", new)
@@ -389,7 +288,7 @@ print("ok: New link: those not in forgotten, a mute with them; the old one refus
 # Dan back twice at once: one of them is in, and nobody hears of an ended link
 until(lambda: "Dan is entity" in text(), "Dan's entity")
 first = entity("Dan")
-a, b = Raw(), Raw()
+a, b = Raw(port), Raw(port)
 a.quiet(), b.quiet()
 a.invited("Dan", new, tok["Dan"])
 b.invited("Dan", new, tok["Dan"])
@@ -410,7 +309,7 @@ for n in "Dan", "Fay", "n1":
 until(lambda: [x["name"] for x in ask("get")["guests"]] == ["Cat"], "Cat alone left")
 print("ok: Remove: the same name by the link again is a new guest")
 P
-python3 -I "$t/raw.py" "$port" "$secret" "$t/srv" "$t/s2.log" 2> "$t/raw.err" ||
+python3 -I "$t/raw.py" "$port" "$secret" "$t/srv" "$t/s2.log" "$here/util" 2> "$t/raw.err" ||
 	fail "raw.py: $(tail -1 "$t/raw.err") ($t/raw.err, $t/s2.log)"
 new=$(stored)
 [ -n "$new" ] && [ "$new" != "$secret" ] || fail "no new secret in the store"

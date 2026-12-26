@@ -161,6 +161,8 @@ buildat.decompress(data, format) -> data, bytes_consumed
   which says where the next stream begins when streams are concatenated
 
 buildat.send_packet(name, data)
+- A name is at most 128 bytes, and one connection sends at most 1024
+  different ones: an error past either. What varies goes in the data.
 buildat.sub_packet(name, function(data) [, frame_s])
 - [CLIENT_IDLE_FRAMES] Each packet with a handler brings a frame (under
   buildat.idle(true)); with frame_s, at most one in frame_s seconds for
@@ -1057,6 +1059,10 @@ buildat.safe.storage_write(name, data) -> true, or false and why
   <user>/apps/<app>/client for a server this client started (its port
   changes every launch, its app does not), <user>/servers/<address> for any
   other, so a server cannot read what another one or a local app stored.
+  Five names there are the login page's (builtin/accounts,
+  accounts/accounts.lua), in any case of letters: to the server's other code
+  token, guest_token and totp_wait read as nil, name and guest_name read as
+  they are, and a write to any of them is refused.
 - A chunk a server sent runs with a buildat of its own ([SECURITY_RUN_1];
   sandbox.lua's __buildat_run_served_code, api.lua's
   __buildat_served_overrides) rather than being told by the calling frame,
