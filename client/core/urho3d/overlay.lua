@@ -362,6 +362,12 @@ Safe.SubscribeToEvent("Update", function(_, event_data)
 		trust_shown = not trust_in_game
 	end
 	local show = trust_shown
+	-- The half second's looks below, once more after what woke a client
+	-- that draws only then ([CLIENT_IDLE_FRAMES])
+	local look_at = __buildat_woken() + 600000
+	if (show or not trust_in_game) and look_at > __buildat_get_time_us() then
+		__buildat_redraw(look_at)
+	end
 	-- [STARPORT_RECOMMENDS]: new Aittas are offered on the launcher's
 	-- screen only, never over a game; a newer version too ([VERSION_CHECK])
 	if not trust_in_game then

@@ -140,9 +140,13 @@ buildat.woken() -> number
   quarter (its jitter does not).
 - [KIT_STILL_FRAMES] woken(): when (get_time_us()'s clock) the last thing
   from outside came: input, an app packet with a handler (one with frame_s:
-  only one that brought its frame at once) or a replicated change. For an
+  only one that brought its frame at once), a replicated change, a fetch's
+  answer, or a screen pushed on or popped off the UI stack. For an
   app that draws on for a moment after each, as what it moves settles over
   a few frames (Kit: 0.3 s). nil in a client before 0.8.47.
+- The launcher does so on its own screens (Home, Servers, the settings
+  and the dialogs), and the Starport's, Aitta's and Hearth's pages do;
+  leaving any of them for a game ends it (util/page_still_frames_check.sh).
 - On the web while the user is away (idle_rate() above) an app asking for
   each next frame gets web_idle_fps of them; input at once.
 

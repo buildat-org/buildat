@@ -2111,6 +2111,7 @@ function M.safe.show_notice(text, copy, color)
 		magic.SubscribeToEvent(b, "HoverBegin", function() n.held = true end)
 		magic.SubscribeToEvent(b, "HoverEnd", function() n.held = false end)
 	end
+	buildat.redraw() -- (its Update asks for the frame it goes at)
 	if #notices == 1 then
 		local sub
 		sub = magic.SubscribeToEvent("Update", function()
@@ -2689,6 +2690,7 @@ function M.safe.show_notification(text, duration_s)
 		end_time_us = buildat.get_time_us() + duration_s * 1000000,
 	}
 	notification_under_top()
+	buildat.redraw() -- (its Update asks for the frame it goes at)
 
 	-- One subscription for the lifetime of the process. Unsubscribing from
 	-- inside a handler breaks extension/urho3d's global event multiplexer.
@@ -3164,6 +3166,7 @@ function M.safe.join_screen(what, got, total)
 			if not s or s.taken then
 				return
 			end
+			buildat.redraw() -- (over a page that idles already)
 			local t = buildat.get_time_us()
 			if t < (s.join_next or 0) then
 				return

@@ -254,6 +254,9 @@ end
 -- is running". A launcher leaving a game pops the whole stack. After a
 -- connect, and under a serverless app ([SERVERLESS_PLAY])
 function M.game_running()
+	-- The launcher's own idle frames (init.lua) end before the game's code
+	-- runs, which may ask for its own ([CLIENT_IDLE_FRAMES])
+	api.idle(false)
 	uistack.main:push({desc = GAME_RUNNING, tap_outside = false})
 	magic.ui:SetFocusElement(nil)
 end
@@ -642,8 +645,9 @@ function M.show_servers()
 		local heard, next_us = nil, 0
 		root:SubscribeToStackEvent("Update", function()
 			local now = api.get_time_us()
-			if now < next_us then return end
+			if now < next_us then return api.redraw(next_us) end
 			next_us = now + 1000000
+			api.redraw(next_us) -- (where the launcher idles)
 			local rows = {}
 			for _, e in ipairs(api.lan_servers()) do
 				local address = e.host .. ":" .. e.port
