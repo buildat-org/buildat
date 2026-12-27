@@ -3549,22 +3549,38 @@ struct Module: public interface::Module, public Interface
 		return update_policy_ok(p) ? p : "";
 	}
 
+	// When it comes with no Update now, as serve_latest_release.sh takes the
+	// policy: ", or by itself when nobody is on, in 30 min at the latest"
+	ss_ update_by_itself()
+	{
+		const ss_ p = update_policy();
+		const int64_t wait_s = p.compare(0, 6, "quiet_") == 0 ?
+				atoll(p.c_str() + 6) * 60 : atoll(m_serve_updates.c_str());
+		return ss_(", or by itself when nobody is on")+
+				(p == "quiet_or_manual" ? ss_() : ", in "+
+				itos((int)std::max((int64_t)1, wait_s / 60))+
+				" min at the latest");
+	}
+
 	// An admin: the Updates page's state, and with `notice` while one waits
-	// "<it> is ready: Update now in the Server window" -- but At once, which
-	// warns everyone on at once
+	// "<it> is ready: Update now in the Server window, or by itself ..." --
+	// but At once, which warns everyone on at once
 	void tell_update(PeerId peer, bool notice)
 	{
 		json::Value u = json::object();
 		u.set("ready", m_update_ready);
 		u.set("asked", json::Value(m_update_asked));
 		u.set("policy", update_policy());
+		if(update_policy() != "at_once")
+			u.set("by_itself", update_by_itself());
 		u.set("default_wait", (int64_t)atoll(m_serve_updates.c_str()));
 		json::Value v = json::object();
 		v.set("update", u);
 		send(peer, "accounts:health", v.stringify());
 		if(notice && !m_update_ready.empty() && update_policy() != "at_once")
 			send(peer, "network:notice", m_update_ready+
-					" is ready: Update now in the Server window");
+					" is ready: Update now in the Server window"+
+					update_by_itself());
 	}
 
 	void tell_update_admins(bool notice)

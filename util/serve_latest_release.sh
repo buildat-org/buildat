@@ -87,8 +87,8 @@
 # same app directory, read on every pass (5 s). While a release, or an
 # Aitta app's new version, waits, update_ready says what ("Buildat 0.7.105"),
 # and the server tells its admins on "<it> is ready: Update now in the Server
-# window" (its Updates page, which the server shows only when this script
-# runs it: BUILDAT_SERVE_UPDATES). Update now there writes update_now, and
+# window, or by itself when nobody is on, ..." (its Updates page, which the
+# server shows only when this script runs it: BUILDAT_SERVE_UPDATES). Update now there writes update_now, and
 # the restart follows as above, a minute after the warning. The page's
 # Updates setting, update_policy: quiet_5, quiet_30, quiet_120 ("when nobody
 # is on, at most N min"), at_once (the warning at once) or quiet_or_manual

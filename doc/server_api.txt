@@ -840,8 +840,9 @@ a release or the app's new version ready, Update now, and the Updates
 setting -- when nobody is on, at most 5, 30 or 120 min; at once; when
 nobody is on or by Update now -- through files in <user>/apps/<app>/ the
 script reads; the admins on are told "<it> is ready: Update now in the
-Server window"; the script's header has the files); for a
-moderator Accounts and Statistics. **Statistics** ([SERVER_STATS]): accounts
+Server window, or by itself when nobody is on, in <N> min at the latest"
+(as the setting is; the page says so too); the script's header has the
+files); for a moderator Accounts and Statistics. **Statistics** ([SERVER_STATS]): accounts
 samples the players joined, the peak tick gap and the memory each minute
 into a row an hour (stats/h/, kept eight days; joins, distinct names and
 accounts made counted in it too), folded into a row a day when the day ends

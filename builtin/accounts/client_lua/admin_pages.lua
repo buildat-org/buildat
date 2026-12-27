@@ -1000,8 +1000,9 @@ end
 -- **Updates** ([SERVE_UPDATE_ADMIN]): an admin's page on a server that
 -- util/serve_latest_release.sh runs: what waits to be restarted onto, Update
 -- now, and when the restart comes by itself. The server sends {"update":
--- {ready, asked, policy, default_wait}} in "accounts:health", to admins only
--- and only under the script.
+-- {ready, asked, policy, by_itself, default_wait}} in "accounts:health", to
+-- admins only and only under the script. by_itself: the end of its notice,
+-- ", or by itself when nobody is on...", none with At once.
 --
 local UPDATE_CHOICES = {
 	{"When nobody is on, at most 5 min", "quiet_5"},
@@ -1015,7 +1016,8 @@ updates_page = function(back)
 	local u = type(health.update) == "table" and health.update or {}
 	local ready = tostring(u.ready or "")
 	if ready ~= "" then
-		page_text(w, ready .. " is ready.", WARN)
+		page_text(w, ready .. " is ready" .. (not u.asked and u.by_itself and
+				": Update now" .. tostring(u.by_itself) or "") .. ".", WARN)
 		if u.asked then
 			page_text(w, "Update now was pressed: everyone on is told, and " ..
 					"the server restarts a minute later.")
