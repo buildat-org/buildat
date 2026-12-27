@@ -196,7 +196,7 @@ echo "ok: placed: $N entities"
 
 mc=$(mark "$CL")
 ed '{"op": "mode", "on": false}'
-await "$CL" "$mc" 15 "kit: ui $RULES button at .* shown"
+await "$CL" "$mc" 15 "kit: ui $RULES button at .* shown:"
 await "$CL" "$mc" 15 "kit: ui links told: .*\"$COUNT\""
 
 # Where an element is, as last logged: "x y w h"
@@ -256,7 +256,7 @@ setp_play() # as setp, in the editor for as long
 {
 	ed '{"op": "mode", "on": true}'; setp "$@"
 	m=$(mark "$CL"); ed '{"op": "mode", "on": false}'
-	await "$CL" "$m" 10 "kit: ui $RULES button at .* shown"
+	await "$CL" "$m" 10 "kit: ui $RULES button at .* shown:"
 	cmd "frames 5" "sync 5000"
 }
 
@@ -384,7 +384,7 @@ cmd quit; exec 3>&-; wait $BOSS 2>/dev/null
 
 # A mouse, wide
 client mouse 1600x900 ""
-await "$CL" 0 60 "kit: ui $RULES button at .* shown"
+await "$CL" 0 60 "kit: ui $RULES button at .* shown:"
 cmd "max_fps 60" "frames 10" "sync 5000"
 await "$CL" 0 10 "kit: ui $TOP keeps clear: nothing over it"
 wide=$(at $TOP)
