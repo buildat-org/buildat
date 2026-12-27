@@ -112,6 +112,13 @@ initialize answer (get_guide gives all of it). The tools and the rules
 are described at [KIT_AGENTS] in builtin/kit/module.h. The admin turns
 agents off on the Accounts page (util/kit_agents_check.sh), and makes a
 Builder token for any account there with its Tokens...
+In a game started from the launcher on Windows, whose server only a pipe
+reaches, the client listens for the tool at 127.0.0.1 and passes it on:
+at the game's port, the same from one start to the next, or the next free
+one if another program has it, which the page then says. It does so once
+the page has been opened, and from the start when there are agents'
+tokens, and through a switch of the game; no other machine reaches it
+([MCP_LOCAL_WINDOWS]).
 export_template returns the game's export as text (edits.bin and
 textures in base64). list_games, copy_game, rename_game, open_game and
 new_game are Manage's actions, so only an admin's agent can use them,

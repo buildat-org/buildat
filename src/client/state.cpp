@@ -146,6 +146,12 @@ struct CState: public State
 	// The LAN port this client keeps for the local server it started
 	// ([LAN_PLAY]), while connected to it
 	std::unique_ptr<client::LanRelay> m_lan_relay;
+	// And the one on 127.0.0.1 ([MCP_LOCAL_WINDOWS]), its port and the
+	// server's address. Not reset()'s: an agent's calls wait through a
+	// switch of the game, which this client leaves and rejoins
+	std::unique_ptr<client::LanRelay> m_loopback_relay;
+	ss_ m_loopback_port;
+	ss_ m_loopback_address;
 	// m_wss is a pipe, not TLS over m_socket
 	bool m_pipe = false;
 	interface::InputBuffer m_socket_buffer;
@@ -280,6 +286,8 @@ struct CState: public State
 	// ([BOX_PLAYTEST_2] 12)
 	void connect_start(const ss_ &address)
 	{
+		if(address != m_loopback_address)
+			drop_loopback();
 		// **A failed connect leaves nothing connected**, so it is not a
 		// state to stay in: the result sits at -1 after the caller has
 		// read it, and every later attempt was refused as "one is
@@ -530,6 +538,18 @@ struct CState: public State
 
 	// accounts:owner_token sent on this connection
 	bool m_owner_sent = false;
+
+	ss_ get_loopback_port()
+	{
+		return m_loopback_port;
+	}
+
+	void drop_loopback()
+	{
+		m_loopback_relay.reset();
+		m_loopback_port.clear();
+		m_loopback_address.clear();
+	}
 
 	ss_ take_invite()
 	{
@@ -1196,7 +1216,9 @@ void CState::setup_packet_handlers()
 	// **Its LAN port is this client's** ([LAN_PLAY]): the local server,
 	// boxed and reached by its pipe, opened to the LAN; "<address> <port>".
 	// Only from that server, and only this machine's LAN address and the
-	// pipe's own port.
+	// pipe's own port. Or 127.0.0.1, for an agent's tool on this machine
+	// ([MCP_LOCAL_WINDOWS], accounts.cpp's open_loopback()): the pipe's port,
+	// or the next one that is free if another program has taken it.
 	m_packet_handlers["core:lan_relay"] =
 			[this](const ss_ &packet_name, const ss_ &data)
 	{
@@ -1208,7 +1230,8 @@ void CState::setup_packet_handlers()
 		const ss_ lan = data.substr(0, sp);
 		const ss_ port = data.substr(sp + 1);
 		const ss_ tail = "buildat-"+port;
-		if(lan != interface::local_lan_address() || port.empty() ||
+		const bool loopback = lan == "127.0.0.1";
+		if((!loopback && lan != interface::local_lan_address()) || port.empty() ||
 				address.size() < tail.size() ||
 				address.compare(address.size() - tail.size(), ss_::npos,
 						tail) != 0){
@@ -1216,6 +1239,23 @@ void CState::setup_packet_handlers()
 			return;
 		}
 		ss_ error;
+		for(int i = 0; loopback && !m_loopback_relay && i < 10; i++){
+			m_loopback_port = itos(atoi(port.c_str()) + i);
+			m_loopback_relay.reset(client::start_lan_relay(lan,
+					m_loopback_port, address.substr(5), &error));
+			if(m_loopback_relay)
+				log_i(MODULE, "Listening at %s:%s for the local server",
+						cs(lan), cs(m_loopback_port));
+			else
+				log_w(MODULE, "Loopback relay: %s", cs(error));
+		}
+		if(loopback){
+			if(m_loopback_relay)
+				m_loopback_address = address;
+			else
+				m_loopback_port.clear();
+			return;
+		}
 		m_lan_relay.reset(client::start_lan_relay(lan, port,
 				address.substr(5), &error));
 		if(m_lan_relay)

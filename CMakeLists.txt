@@ -1050,6 +1050,9 @@ if(BUILD_SERVER)
 		install(DIRECTORY "${CMAKE_SOURCE_DIR}/apps/vanilla" DESTINATION "${DST_SHARE}/apps")
 	else()
 		install(DIRECTORY "${CMAKE_SOURCE_DIR}/apps" DESTINATION "${DST_SHARE}")
+		# What runs beside apps/tab_service's relay (doc/tab_service.txt)
+		install(FILES "${CMAKE_SOURCE_DIR}/util/relay_helper.py"
+			DESTINATION "${DST_SHARE}/util")
 	endif()
 	# The web client the server serves ([WEB_CLIENT]), when util/build_web.sh
 	# has made one: its default web_client_path is <share_path>/web

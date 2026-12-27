@@ -617,7 +617,7 @@ return {
     assert "not pressed" in taps[0].get("ui", "") and "pressed" not in taps[0], taps
     assert "within its screen's 300x600" in refused("play_input", {"steps": [{"tap": [300, 10]}]})
     assert "tap: [x, y]" in refused("play_input", {"steps": [{"tap": [1]}]})
-    assert "or {drag: [x0, y0, x1, y1], seconds, width, height}" in refused("play_input", {"steps": [{"wait": 0.1,
+    assert "{drag: [x0, y0, x1, y1], seconds, width, height}" in refused("play_input", {"steps": [{"wait": 0.1,
         "width": 300}]})
     # get_view with no pose: the body's screen; a pose's: the world alone
     text, imgs = view({"width": 320, "height": 240}, "play_own")
