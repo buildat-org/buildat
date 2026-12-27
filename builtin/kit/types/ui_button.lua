@@ -7,7 +7,9 @@
 -- `action` "pause_menu": it opens the app's pause menu (Esc's, the touch
 -- bar's Menu), "Menu" with no `label`: a full screen's way to it on a
 -- touchscreen, where Kit's own Menu over the screen is then not drawn
--- (the touch bar is hidden under a full screen). [KIT_MUTE_BUTTON]
+-- (the touch bar is hidden under a full screen); [KIT_TOUCH_MENU_OWN] in play
+-- too the touch bar's Menu is not there while a finger can press this one
+-- (shown, not faded out, nothing over it). [KIT_MUTE_BUTTON]
 -- `action` "mute": it mutes and unmutes the player's client (its own
 -- setting, kept as the settings window's), "Sound on" or "Sound off" with
 -- no `label`, a label's with " (off)" while muted; the prefab
@@ -87,7 +89,8 @@ return {
 	about = {
 		group = "UI",
 		what = "A button on the players' screens. action: a kit/action's name" ..
-				" (its button), \"pause_menu\" (opens the pause menu) or" ..
+				" (its button), \"pause_menu\" (opens the pause menu; on a" ..
+				" touch screen Kit's own Menu is gone while it shows) or" ..
 				" \"mute\" (mutes and unmutes the player's own client; with" ..
 				" label \"\" it reads Sound on or Sound off).",
 		inputs = {

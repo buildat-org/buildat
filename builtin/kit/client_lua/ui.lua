@@ -1322,6 +1322,22 @@ function M.full_screen_menu()
 	return full_up ~= nil and full_menu
 end
 
+-- [KIT_TOUCH_MENU_OWN] On a touchscreen in play: whether the game shows such
+-- a button of its own (Kit's Menu not needed on the bar then)
+function M.own_menu_button()
+	return full_menu
+end
+
+-- Whether a finger can press button r now: big enough, seen (op: its opacity,
+-- its panels' in it) and the top element at its middle (no window, no other
+-- element, no bar over it)
+function M.ui_in_reach(r, op)
+	local sc, p = magic.ui.scale, r.el.screenPosition
+	local _, t = M.over_ui((p.x + r.w / 2) * sc, (p.y + r.h / 2) * sc)
+	return op >= 0.2 and r.w >= 16 and r.h >= 16 and t ~= nil and
+			t:GetVar("kit_ui") == tostring(r.id)
+end
+
 -- [KIT_LOBBY] The layer a UI element is on: a screen's id, or "hud" (nil: no
 -- such element drawn)
 function M.layer_of(id)
@@ -2415,10 +2431,7 @@ local function update()
 			if differs(r, "vis", r.vis) then
 				r.el.visible = r.vis
 			end
-			if r.vis and up and r.layer == up and r.kind == "button" and
-					u.action == "pause_menu" then
-				menu_on = true
-			end
+
 			-- ([KIT_UI_INPUT_GATE] enabled: a click on it is the UI's, not the
 			-- world's, kit.over_ui)
 			if differs(r, "enabled", clickable(r)) then
@@ -2441,6 +2454,11 @@ local function update()
 			end
 			if differs(r, "opacity", op) then
 				r.el.opacity = op
+			end
+			r.seen_op = op * (pr and pr.seen_op or 1)
+			if TOUCH and play and r.vis and r.kind == "button" and
+					u.action == "pause_menu" and r.layer == (up or "hud") then
+				menu_on = menu_on or M.ui_in_reach(r, r.seen_op)
 			end
 			-- (a Text's opacity is its own, not its parent's times it; a
 			-- panel's emphasis it takes)
@@ -2626,7 +2644,10 @@ local function update()
 	-- down one's: its clicks are the game's, the panel's own under kit.over_ui, and
 	-- Deepcore's build bar up made every click on a unit nothing)
 	want.visible = wants and not (M.pointer_free and M.pointer_free())
-	full_menu = menu_on
+	-- (as it was while the pause menu is over it)
+	if not (E.menu and E.menu.held()) then
+		full_menu = menu_on
+	end
 end
 
 -- ---- The selected one's handles (edit mode)

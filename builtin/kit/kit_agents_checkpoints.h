@@ -1846,7 +1846,9 @@
 				"- A mute button: place the prefab kit/mute_button (a "
 				"kit/ui_button of action \"mute\", top right; set_parent it "
 				"into a lobby screen). It mutes and unmutes the player's own "
-				"client, its text Sound on or Sound off.\n"
+				"client, its text Sound on or Sound off. Action \"pause_menu\" "
+				"opens the menu: while a player on a touch screen can press it "
+				"(shown, nothing over it), Kit's own Menu button is gone.\n"
 				// [KIT_PIECES]
 				"- Boards and pieces (checkers, a hex board, tiles) need no "
 				"code: kit/board on the table's entity (grid square, hex or hex_flat, setup \"1b1b1b1b/"

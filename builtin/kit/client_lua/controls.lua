@@ -2414,7 +2414,11 @@ local function make_bar(wr)
 	end
 	local edit = wr ~= nil
 	local root = magic.ui.root
+	-- [KIT_TOUCH_MENU_OWN] The game shows a button to the pause menu: the
+	-- app's Menu not on the bar
+	local own_menu = not edit and M.own_menu_button and M.own_menu_button()
 	local kind = touch_kind() .. (M.seated() and ":seat" or "") .. ":" ..
+			(own_menu and "own_menu:" or "") ..
 			M.keys_version() .. (tb and ":tb" or "") .. tb_kind ..
 			(edit and ":edit" .. math.floor(wr[4]) or
 			string.format(":%dx%d", root.width, root.height))
@@ -2459,7 +2463,9 @@ local function make_bar(wr)
 		list[#list + 1] = {"Exit", nil, exit_seat, rank = 1, half = true}
 	end
 	for _, b in ipairs(not edit and O.buttons or {}) do
-		list[#list + 1] = {b[1], nil, b[2], rank = 1, half = true}
+		if not (own_menu and b[1] == "Menu") then
+			list[#list + 1] = {b[1], nil, b[2], rank = 1, half = true}
+		end
 	end
 	-- [KIT_INPUT_ACTIONS] the world's actions, held while pressed: a row
 	-- of their own above (the bar not reaching into the app's help line)
@@ -2504,12 +2510,14 @@ local function make_bar(wr)
 		-- (the world's actions over it where they fit, else beside it in
 		-- as many columns as they take, the first rightmost)
 		local avail = root.height * 0.92 - 16
-		local over = C.bar.height + 6 + 12 + #acts * (s + 4) - 4 <= avail
+		-- (in the bar's place with nothing on it: [KIT_TOUCH_MENU_OWN])
+		local tall = #col > 0 and C.bar.height + 6 or 0
+		local over = tall + 12 + #acts * (s + 4) - 4 <= avail
 		local per = math.max(1, math.floor((avail - 8) / (s + 4)))
 		C.abar = magic.ui.root:CreateChild("UIElement")
 		C.abar:SetAlignment(magic.HA_RIGHT, magic.VA_BOTTOM)
-		C.abar:SetPosition(over and -8 or -8 - C.bar.width - 6,
-				over and -(8 + C.bar.height + 6) or -8)
+		C.abar:SetPosition((over or tall == 0) and -8 or -8 - C.bar.width - 6,
+				over and -(8 + tall) or -8)
 		C.abar.visible = #acts > 0
 		local w, h = 0, 0
 		for i = 1, #acts, per do
@@ -4063,8 +4071,8 @@ magic.SubscribeToEvent("Update", function(_, data)
 		make_bar(wr)
 		-- ([KIT_LOBBY] none over a full screen)
 		local full = M.full_screen and M.full_screen()
-		C.bar.visible = (not E.editing and not full) or
-				(wr ~= nil and C.bar:GetNumChildren() > 0)
+		C.bar.visible = ((not E.editing and not full) or wr ~= nil) and
+				C.bar:GetNumChildren() > 0
 		C.abar.visible = not E.editing and not full and #M.world_actions() > 0
 		C.lbar.visible = not E.editing and not full and C.lbar:GetNumChildren() > 0
 		-- [KIT_SCENE_PACKAGES] Over a full screen (the touch bar hidden) the
