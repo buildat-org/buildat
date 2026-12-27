@@ -23,7 +23,9 @@ set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 check_build web
 [ $# -ge 3 ] || { sed -n '2,7p' "$0" | sed 's/^# *//' >&2; exit 2; }
-browser=$1 game=$2 steps=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
+browser=$1 game=$2 steps=$3
+# ("-": from the standard input, with WEB_DRIVE_URL)
+[ "$steps" = - ] || steps=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
 out=${4:-$(mktemp -d "${TMPDIR:-/tmp}/web_drive.XXXXXX")}
 mkdir -p "$out" && out=$(cd "$out" && pwd)
 # A port nothing is listening on, from base up to base + 300
@@ -94,6 +96,10 @@ case "$browser" in
 		mkdir -p "$out/profile"
 		# Muted, as the native checks' sound_mute=1
 		echo 'user_pref("media.volume_scale", "0.0");' > "$out/profile/user.js"
+		# [TAB_HOST] A WebRTC connection's addresses as they are: the name
+		# in their place would be asked of the network
+		echo 'user_pref("media.peerconnection.ice.obfuscate_host_addresses", false);' \
+			>> "$out/profile/user.js"
 		# TOUCH=1: a phone's pointer -- (pointer: coarse), which the page
 		# reads as a touchscreen, and touch events for the "tap" step
 		[ "${TOUCH:-}" = 1 ] && printf '%s\n' \
