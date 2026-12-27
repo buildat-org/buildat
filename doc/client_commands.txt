@@ -257,7 +257,8 @@ click <type> "<label>" [x y]
     is exact, or a prefix with a trailing *; it cannot
     hold a ". The element is effectively visible, and the element under its
     centre is it or a child of it, so nothing (a dialog, a dropdown's list)
-    is over it. Of several, the one nearest x y, in mouse_pos pixels.
+    is over it. Under a load's cover (ui_utils.load_cover) it waits for the
+    cover to go. Of several, the one nearest x y, in mouse_pos pixels.
     No match fails the sequence, and the error lists every element of the type
     with its rectangle and why it was left (another label, hidden, covered
     by what). It replaces clicks at fixed pixels, which missed silently when

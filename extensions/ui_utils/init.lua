@@ -3359,6 +3359,7 @@ function M.safe.load_cover(whole, name)
 	-- (over all of the game's, which safe_classes.lua keeps to 999, and
 	-- under the client's own, from 1000; what is under it takes no clicks)
 	s.screen.priority, s.screen.enabled = 999, true
+	s.screen.name = "load_cover" -- (a scripted click waits under it)
 	load_part(whole and 0.8 or 0.6)
 	if name and name ~= "" then
 		s.game = true

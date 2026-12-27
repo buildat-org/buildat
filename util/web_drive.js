@@ -868,7 +868,9 @@ async function find(b, type, label, hx, hy) {
 		// [KIT_NARROW_RESCALE]): asked again until the deadline
 		const mine = typeof r === "string" &&
 				r.split("\n").find(s => s.includes(`"${label}" at`));
-		if (!mine || !mine.includes("covered by") || Date.now() > until)
+		const covered = mine && mine.includes("covered by") ||
+				typeof r === "string" && r.includes('"load_cover"');
+		if (!covered || Date.now() > until)
 			break;
 		await new Promise(r => setTimeout(r, 200));
 		await b.ops.value(`Module.buildatFound = null, Module.buildatFind = ` +

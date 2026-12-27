@@ -383,6 +383,13 @@
 		return true;
 	}
 
+	// Whether what a click by label looks for is under a load's cover
+	// (ui_utils' load_cover(), which goes by itself): the click waits for it
+	static bool under_load_cover(const ss_ &err)
+	{
+		return err.find("\"load_cover\"") != ss_::npos;
+	}
+
 	// [DRIVE_WAITS] What the client still has to do of its own, for idle:
 	// "" when nothing. The mesh pool (the web's on this thread too), the
 	// connection's (client::State::get_pending()), fetches not taken, and
@@ -521,6 +528,8 @@
 						logical_mode() ? (int)(m_logical_ox + x * m_logical_scale) : x,
 						logical_mode() ? (int)(m_logical_oy + y * m_logical_scale) : y,
 						&err);
+				if(!ok && under_load_cover(err))
+					return false;
 			}
 			break;
 		case Type::MouseMove:
@@ -567,6 +576,8 @@
 						&err) &&
 						client::command_seq::inject_mouse_button(
 						input, SDL_BUTTON_LEFT, true, true, &err);
+				if(!ok && under_load_cover(err))
+					return false;
 			}
 			break;
 		case Type::MouseWheel:
@@ -586,6 +597,8 @@
 				if(!tap && !c.s.empty())
 					ok = client::command_seq::parse("click "+c.s, &k, &err) &&
 							command_seq_find_click(k[0], &x, &y, &err);
+				if(!ok && under_load_cover(err))
+					return false;
 				ok = ok && client::command_seq::inject_finger(input,
 						tap ? "tap" : c.param, tap ? 1 : (int)c.n,
 						logical_mode() ? (int)(m_logical_ox + x * m_logical_scale) : x,
