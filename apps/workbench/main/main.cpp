@@ -546,7 +546,8 @@ struct Module: public interface::Module
 			return start_project(p.name, false, p.created, from);
 		reload_for(by+" switches the project to "+p.name, "play\n"+p.name+
 				"\n"+(p.created ? "1" : "0")+"\n"+from,
-				"The server is switching to the game "+p.name);
+				"The server is switching to the game "+p.name,
+				"The host is opening another game");
 		return true;
 	}
 
@@ -1126,8 +1127,11 @@ struct Module: public interface::Module
 
 	// skeldat's reload_for: Kit's rows saved at its core:unload, this
 	// instance's scenes at its destruction (~Module), the next instance
-	// told what to start (on_continue)
-	void reload_for(const ss_ &line, const ss_ &data, const ss_ &goodbye)
+	// told what to start (on_continue). to_guests: the goodbye of those who
+	// came by the invite link, where the other names a game they are not let
+	// into ([TAB_HOST])
+	void reload_for(const ss_ &line, const ss_ &data, const ss_ &goodbye,
+			const ss_ &to_guests = "")
 	{
 		log_i(MODULE, "workbench: %s", cs(line));
 		kit::access(m_server, [&](kit::Interface *k){
@@ -1135,12 +1139,19 @@ struct Module: public interface::Module
 			k->switching();
 		});
 		m_server->tmp_store_data("workbench:switch", data);
-		network::access(m_server, [&](network::Interface *i){
-			for(network::PeerInfo::Id p : i->list_peers()){
-				i->send(p, "network:goodbye", "1"+goodbye);
-				i->disconnect(p);
-			}
-		});
+		auto bye = [&](accounts::Interface *a){
+			network::access(m_server, [&](network::Interface *i){
+				for(network::PeerInfo::Id p : i->list_peers()){
+					i->send(p, "network:goodbye", "1"+(!to_guests.empty() &&
+							a && a->is_guest(p) ? to_guests : goodbye));
+					i->disconnect(p);
+				}
+			});
+		};
+		if(m_server->has_module("accounts"))
+			accounts::access(m_server, bye);
+		else
+			bye(nullptr);
 		m_server->reload_module("kit");
 		m_server->reload_module(MODULE);
 	}
@@ -1419,7 +1430,8 @@ struct Module: public interface::Module
 			return true;
 		}
 		reload_for("the game "+name+" did not load", "failed\n"+name+"\n"+
-				(fresh ? "1" : "0")+"\n"+why, "The game "+name+" did not load");
+				(fresh ? "1" : "0")+"\n"+why, "The game "+name+" did not load",
+				"The host's game did not load");
 		return false;
 	}
 

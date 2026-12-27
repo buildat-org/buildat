@@ -72,6 +72,7 @@ import json
 print("event kit_type " + json.dumps({"op": "put", "name": "nosy",
 	"source": "return {version = 1}", "client": '''return {on_add = function(e)
 	e:log("the invite is <" .. buildat.server_invite() .. ">")
+	e:log("tab_host is " .. tostring(buildat.tab_host))
 end}'''}))
 P
 server "$t/s1.log" auto -u launcher=1 -A 127.0.0.1
@@ -98,6 +99,8 @@ wait_log 10000 accounts: the invite page: no link
 frames 3
 click Button "Make an invite link"
 wait_log 5000 accounts: the invite page: a link at http://
+click Button "Show QR code"
+wait_log 5000 accounts: the invite page: a link at http://
 frames 3
 screenshot $t/o_window.png
 click Button "Copy"
@@ -123,6 +126,7 @@ cat > "$t/ann.json" <<'J'
  ["tap", "LineEdit", "guest name"], ["frames", 3], ["type", "Ann"], ["frames", 3],
  ["tap", "Button", "Join"], ["waitlog", "Joined as Ann", 20],
  ["waitlog_any", "player physics enabled", 120], ["waitlog_any", "client part: the invite is <>", 20],
+ ["waitlog_any", "client part: tab_host is nil", 20],
  ["wait", 1000], ["shot", "${OUT}/in.png"],
  ["event", "kit_edit {\"op\": \"mode\", \"on\": true}"], ["sync", 3000],
  ["event", "kit_edit {\"op\": \"place\", \"type\": \"kit/sign\", \"pos\": [0, 1, 0]}"], ["sync", 3000],
@@ -339,7 +343,11 @@ cat > "$t/mod.json" <<'J'
  ["tap", "Button", "Later"], ["frames", 3], ["key", "Escape"], ["waitlog", "pause: the menu shown", 10], ["frames", 3],
  ["tap", "Button", "Invite friends..."],
  ["waitlog", "the invite page: a link at http://.*, 2 guests", 10], ["frames", 5],
- ["shot", "${OUT}/window.png"],
+ ["shot", "${OUT}/list.png"],
+ ["tap", "Button", "Show QR code"],
+ ["waitlog", "the invite page: a link at http://.*, 2 guests", 10], ["frames", 5],
+ ["shot", "${OUT}/window.png"], ["tap", "Button", "Hide QR code"],
+ ["waitlog", "the invite page: a link at http://.*, 2 guests", 10], ["frames", 5],
  ["tap", "Button", "remove Ann"], ["waitlog", "the invite page: a link at http://.*, 1 guests", 10],
  ["frames", 3], ["tap", "Button", "New link"],
  ["waitlog", "the invite page: a link at http://.*, 1 guests", 10], ["frames", 3],

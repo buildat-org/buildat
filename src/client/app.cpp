@@ -2053,7 +2053,8 @@ struct CApp: public App, public magic::Application
 	ss_ store_uri()
 	{
 		const ss_ address = m_state ? m_state->get_address() : "";
-		if(address.empty() || address.compare(0, 5, "pipe:") == 0)
+		if(address.empty() || address.compare(0, 5, "pipe:") == 0 ||
+				address.compare(0, 4, "tab:") == 0)
 			return "";
 		adopt_pidfile();
 		if(!g_local_server_app.empty() &&
@@ -2814,6 +2815,7 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(press_back)
 		DEF_BUILDAT_FUNC(set_back_depth)
 		DEF_BUILDAT_FUNC(leave_web_page)
+		DEF_BUILDAT_FUNC(tab_host)
 		DEF_BUILDAT_FUNC(web_go_local)
 		DEF_BUILDAT_FUNC(serverless_start)
 		DEF_BUILDAT_FUNC(leave_to_menu)

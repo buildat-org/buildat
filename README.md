@@ -94,6 +94,8 @@ Further reading:
   face, the client's requests, its limits, its variables and its check
 * [doc/tab_service.txt](doc/tab_service.txt) -- running apps/tab_service,
   which introduces the friends of a game in a browser's tab to its host
+* [doc/tab_host.txt](doc/tab_host.txt) -- a game in a browser's tab, played
+  with friends by a link: for the host, those who join, and who runs a page
 * [doc/magic.txt](doc/magic.txt) -- Magic, Buildat's fork of Urho3D 1.7.1:
   what it carries that Urho3D does not
 * [doc/developer_notes.txt](doc/developer_notes.txt) -- small things worth

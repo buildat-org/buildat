@@ -2436,6 +2436,10 @@ function M.safe.id_token_here(cb, rename_reason, again)
 	if not address then
 		return cb(nil, "not connected")
 	end
+	-- [TAB_HOST] A game in somebody's browser takes a name and no ID
+	if __buildat_server_address():match("^tab:") then
+		return cb(nil, "this game takes no Starport ID")
+	end
 	-- A token given marks the server ([ID_AUTO_JOIN])
 	local given = cb
 	cb = function(token, why)

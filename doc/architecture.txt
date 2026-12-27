@@ -432,6 +432,10 @@ The supported ones, kept from version to version as an option is:
   all three to a closed port). The first is also a server's default
   Starport ([STARPORT_DEFAULT_URL]). A server's own defaults are those of
   its web page's client (index.html's default_hosts).
+- BUILDAT_CONNECT_DEFAULT, BUILDAT_CONNECT_PRIVACY: the introduction
+  service of games in a tab, over https://connect.buildat.org, and its
+  privacy text's link, on a server's web page (tab_host.txt; check_lib.sh
+  sets the first to a closed port).
 - BUILDAT_LUANTI_*: builtin/luanti's own (luanti_module.txt).
 
 Buildat sets BUILDAT_OWNER_TOKEN, BUILDAT_RUN, BUILDAT_OPEN,

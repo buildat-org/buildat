@@ -137,6 +137,11 @@
 //                           #status text (the loading stripe's while up) and each stretch over ms where
 //                           neither it nor the screen changed, and fails
 //                           after the match if there was one (Chrome only)
+//   ["behind"], ["front"]  another tab opened over the page, which is hidden
+//                           then; the page in front again (Chrome only)
+// "--steps -": one step a line on the standard input, each answered by a line
+// "step ok" or "step failed: <why>", and the run goes on after a failed one:
+// for a check that drives several browsers in turn (util/tab_host_check.sh).
 // ${NAME} in a string is a --var's value. The page's console goes to the
 // log, a line each. Exits 1 when a step fails, with the page shot to
 // ${OUT}/failed.png.
@@ -192,7 +197,8 @@ process.on("beforeExit", () =>
 		console.error("web_drive.js: the browser stopped answering"));
 const fill = v => typeof v === "string" ?
 		v.replace(/\$\{(\w+)\}/g, (_, k) => k in args.vars ? args.vars[k] : "") : v;
-const steps = JSON.parse(fs.readFileSync(args.steps, "utf8")).map(s => s.map(fill));
+const steps = args.steps === "-" ? null :
+		JSON.parse(fs.readFileSync(args.steps, "utf8")).map(s => s.map(fill));
 const logPath = args.log || "/dev/stdout";
 const lines = [];
 // Where the next waitlog starts looking: past the line the last one matched
@@ -414,6 +420,7 @@ async function chrome() {
 	const touch = process.env.TOUCH === "1";
 	// The screen's sides and orientation, kept over a "viewport"
 	let sw = +vp[1], sh = +vp[2], so = null;
+	let over = null; // the tab "behind" opened
 	const metrics = (w, h, o) => {
 		so = o || so;
 		return c.send("Emulation.setDeviceMetricsOverride", {
@@ -634,6 +641,17 @@ async function chrome() {
 					"portraitPrimary", angle: land ? 90 : 0});
 		},
 		cpu: rate => c.send("Emulation.setCPUThrottlingRate", {rate}),
+		behind: async () => {
+			over = (await c.send("Target.createTarget",
+					{url: "about:blank"})).targetId;
+		},
+		// The focus a person's click on the tab gives is not given by itself
+		front: async () => {
+			await c.send("Page.bringToFront");
+			await c.send("Target.closeTarget", {targetId: over});
+			await c.send("Runtime.evaluate", {expression:
+					"window.dispatchEvent(new Event('focus'))"});
+		},
 		init: js => c.send("Page.addScriptToEvaluateOnNewDocument", {source: js}),
 		// The screen and #status, or the loading stripe's line while it is
 		// up ([JOIN_STRIPES]), for watch
@@ -832,7 +850,16 @@ async function find(b, type, label, hx, hy) {
 	let failed = null;
 	const touch_at = {};
 	const out = args.vars.OUT;
-	for (const [op, ...args] of steps) {
+	async function* given() {
+		if (steps)
+			return yield* steps;
+		for await (const l of require("readline").createInterface({input: process.stdin})) {
+			failed = null;
+			yield JSON.parse(l).map(fill);
+			console.log(failed ? "step failed: " + failed.replace(/\n/g, " | ") : "step ok");
+		}
+	}
+	for await (const [op, ...args] of given()) {
 		const [a, c] = args;
 		console.log("step:", op, a !== undefined ? a : "", c !== undefined ? c : "");
 		try {
@@ -984,7 +1011,8 @@ async function find(b, type, label, hx, hy) {
 			// position reads as "no line matched" otherwise
 			if (out)
 				await b.ops.shot(out + "/failed.png").catch(() => {});
-			break;
+			if (steps)
+				break;
 		}
 	}
 	await b.end().catch(() => {});

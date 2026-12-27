@@ -1,0 +1,104 @@
+A game in a browser's tab, played with friends
+==============================================
+A page with Workbench in it (?local=workbench) runs the whole game in the
+tab. The one who made it can let friends in: their browsers connect to that
+tab. No server holds the game, and it ends when the tab is closed.
+
+Letting friends join
+--------------------
+1. Open the game. Press Escape (or Menu), then Invite friends...
+2. Press "Let friends join...", read what is asked, and press "Let friends
+   join". It is off until then, in every game and every tab.
+3. When it says "Ready", give the link to your friends: Copy, Show QR code,
+   or Share... where the browser has it.
+
+The same page lists the friends who are in. There is
+- Remove, beside each name. They can come back by the link until you make a
+  new one.
+- New link, which ends the one before it. Those in the game stay; one who
+  leaves or reloads the page needs the new link too, and another name, or you
+  press Remove beside the old one first.
+- Stop: everybody but you is out, which is asked first while somebody is in.
+  The link works again when you press "Let friends join" again; those who were
+  in press Reconnect.
+
+While they play:
+- Keep the tab open and in front. When it is hidden for long, the browser may
+  put it to sleep, and the game stands still for everybody. A phone that is
+  locked or shows another app does that in seconds.
+- Should the tab have lost its own game when you come back to it, it loads
+  itself again.
+- A reload of the tab brings the game back, the link too, and the friends
+  join again by themselves within a minute.
+- Another game opened in the tab is not let to them by itself: the page asks
+  whether they may come into this one too. Until you press "Let friends
+  join" they wait, and come in by themselves once you have. They wait for ten
+  minutes; after that they press "Try again". It asks too in a tab that the
+  browser brought back; a copy of the tab does not host.
+- 7 friends or so are a full game: 8 connections at most, and 4 from one
+  network (from one home, say).
+- One tab of a browser hosts at a time.
+- Hosting on an iPhone or an iPad has not been tried.
+
+Friends join with a name alone, as the guests of any invite link do: they
+play and cannot edit.
+
+Joining
+-------
+Open the link and give a name. Nothing is contacted before Join is pressed.
+What it may say then:
+
+  The host's game is not open      wait: it joins as the game is back; after
+  right now                        ten minutes, press "Try again"
+  This link does not work any      ask for a new one, or ask the host to open
+  more, or the host's tab is       the tab
+  asleep
+  The game is full                 try again when somebody has left
+  You and the host could not be    a network between you lets no direct
+  connected                        connection through, and there is no relay:
+                                   try another network, or the same Wi-Fi
+  Reload the page to update        the page is older than the service
+
+The page remembers who you are in that game: after a reload you are the same
+guest. The name is kept apart from the one your own games in this browser
+have. A lost connection is joined again by itself, five times at most.
+
+Only a browser can join these games: given to the installed client (Join by
+address), the link is answered with that.
+
+What others see
+---------------
+Friends connect to the host's browser directly, so the host and each friend
+can see the other's IP address. Friends do not see each other's. "Use the
+relay only", which both sides have, sends the game through a relay instead:
+the other side does not see your address, and you may still see theirs unless
+they choose it too. It needs a service that has a relay: while there is none,
+nobody can join a host who ticked it, and the page says so. The relay is run
+by who runs the service. What goes through it is encrypted between the two
+browsers, and it cannot read it.
+
+An introduction service passes the browsers' first messages to each other
+(doc/tab_service.txt). It sees the addresses and the time. The messages are
+sealed with a key from the link that it never gets: it does not see the game,
+the names or the link.
+
+For who runs a page
+-------------------
+The page is apps/play's or any server's that serves local apps (-W; the
+app's own files are web/local/workbench, by util/build_web_server.sh
+workbench). WebRTC and the sealing need it at an https:// address, or at
+localhost.
+
+  BUILDAT_CONNECT_DEFAULT   the introduction service, an origin:
+                            https://connect.example.org. The default is
+                            https://connect.buildat.org, also for a value
+                            that is no origin, which the log then says.
+  BUILDAT_CONNECT_PRIVACY   a link to a privacy text, which the panels show
+                            beside who runs the service. The default is none.
+
+Both are in the environment of the server the page comes from. The service
+has to name the page's origin in its "origins".
+
+Only Workbench's games can be let to friends. The pages of community apps
+(?local=<package>) do not have it: their scripts run for whoever opens the
+link, and the page would vouch for them.

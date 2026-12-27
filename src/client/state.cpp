@@ -580,7 +580,7 @@ struct CState: public State
 			if(address.compare(0, 10, "localhost:") != 0 &&
 					address.compare(0, 10, "127.0.0.1:") != 0 &&
 					address.compare(0, 6, "[::1]:") != 0 &&
-					address.compare(0, 5, "pipe:") != 0){
+					address.compare(0, 5, "pipe:") != 0){ // (a "tab:" is not)
 				name = "server_"+address;
 				for(char &c : name)
 					if(!(isalnum((unsigned char)c) || c == '-' || c == '.'))
@@ -608,6 +608,15 @@ struct CState: public State
 			m_pipe = true;
 			m_wss.reset(client::create_pipe_stream());
 			return connect_host_port(address.substr(5), "", error);
+		}
+#endif
+#ifdef __EMSCRIPTEN__
+		// [TAB_HOST] "tab:<the game's id>": a server in another browser's
+		// page, by the stream the page has opened to it (tab_host.js)
+		if(address.compare(0, 4, "tab:") == 0){
+			m_pipe = true;
+			m_wss.reset(client::create_pipe_stream());
+			return connect_host_port(address.substr(4), "", error);
 		}
 #endif
 		// "https://host": a server behind a proxy with TLS. The web

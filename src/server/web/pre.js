@@ -257,7 +257,8 @@ if(ENVIRONMENT_IS_WORKER && !ENVIRONMENT_IS_PTHREAD &&
 //   {guest: n, d}              a message for it, of 16 KiB at most
 //   {guest: n, closed: 1}      dropped, after what came before
 //   {host: json}               while it hosts: what lets guests in,
-//                              {"token", "game", "secret"}, or null
+//                              {"token", "game", "secret", "name": the
+//                              game's own, "" before it is open}, or null
 // None in the engine's server for packages: their games take no guests.
 if(!ENVIRONMENT_IS_PTHREAD && Module.buildatPost){
 	var hosted = false;

@@ -129,6 +129,14 @@ M.show_dead_server = ui_utils.show_dead_server
 -- `fallbacks`: the addresses to try next when this one fails, a pool's
 -- other servers ([STARPORT] 2b)
 local function connect_or_show_error(address, fallbacks)
+	-- [TAB_HOST] A game in a browser's tab: another browser reaches it, a
+	-- client of this kind does not
+	-- simplified: said and not opened, as nothing here may open a link; a
+	-- trusted opener for the launcher alone is the upgrade
+	if address:find("#tab=", 1, true) then
+		show_error("That game runs in a browser: open its link in one.")
+		return
+	end
 	-- Shown and logged without an invite link's secret ([KIT_INVITE_LINK])
 	local shown = address:gsub("#.*$", "")
 	local ok, why = api.connect_start(address)

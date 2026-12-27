@@ -5,7 +5,8 @@ friends reach it by WebRTC, and the two browsers need somebody to pass
 their first messages. apps/tab_service does that and nothing else. The
 messages are sealed with a key made from the invite link, which the
 service never gets: it does not see the game, the players' names or what
-they say, and it carries no game traffic.
+they say, and it carries no game traffic. The page's side is in
+doc/tab_host.txt.
 
 Running it
 ----------

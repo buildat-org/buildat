@@ -760,6 +760,16 @@ __buildat_login_overrides = {
 	storage_write = function(name, data)
 		return storage_write_in(name, data, "server")
 	end,
+	-- [TAB_HOST] tab_host(what) -> {on, ready, text, base, share} or nil: on
+	-- the web, a game that runs in this page and that friends may be let
+	-- into. what: "state"; "ask", the page's own panel, whose button alone
+	-- turns it on; "stop", which that panel asks about while friends are in;
+	-- "share", the browser's share sheet with the link. base is what
+	-- "#tab=<GAME>.<SECRET>" goes after
+	tab_host = function(what)
+		local s = __buildat_tab_host(tostring(what))
+		return s and buildat.safe.parse_json(s) or nil
+	end,
 }
 
 -- **An extension's cache** ([EXTENSIONS_SANDBOXED]): files under
