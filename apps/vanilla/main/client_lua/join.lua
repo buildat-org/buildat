@@ -14,6 +14,12 @@ local _, err, accounts = buildat.run_script_file("accounts/accounts.lua")
 if type(accounts) ~= "table" then
 	error("vanilla: could not load accounts.lua: " .. tostring(err))
 end
+-- [WEB_LOAD_TIDY] The join's loading screen on until the world's script takes
+-- it (builtin/luanti's), or a page here asks something
+local ui_utils = require("buildat/extension/ui_utils")
+if ui_utils.load_cover then -- (an older client's none)
+	ui_utils.load_cover()
+end
 
 local wait = nil
 local function close_wait()

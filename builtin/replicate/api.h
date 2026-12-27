@@ -103,6 +103,10 @@ namespace replicate
 
 		virtual void sync_node_immediate(
 				main_context::SceneReference scene_ref, uint node_id) = 0;
+
+		// [WEB_LOAD_TIDY] Whether all of its scene, as it was at some moment
+		// since the peer was put on it, has been handed to the network for it
+		virtual bool peer_has_scene(PeerId peer) = 0;
 	};
 
 	inline bool access(interface::Server *server,

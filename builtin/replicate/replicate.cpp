@@ -45,6 +45,7 @@ struct PeerState
 	PeerId peer_id = 0;
 	main_context::SceneReference scene_ref = nullptr;
 	magic::SceneReplicationState scene_state;
+	bool whole = false; // peer_has_scene()'s
 };
 
 struct Module: public interface::Module, public replicate::Interface
@@ -326,6 +327,8 @@ struct Module: public interface::Module, public replicate::Interface
 							interface::os::time_us() - t0 > SYNC_BUDGET_US)
 						break;
 				}
+				if(nodes_to_process.Empty())
+					ps.whole = true;
 			}
 		});
 
@@ -784,6 +787,13 @@ struct Module: public interface::Module, public replicate::Interface
 		PeerState &ps = m_peers[peer];
 		ps.peer_id = peer;
 		ps.scene_ref = scene_ref;
+		ps.whole = false;
+	}
+
+	bool peer_has_scene(PeerId peer)
+	{
+		auto it = m_peers.find(peer);
+		return it != m_peers.end() && it->second.scene_ref && it->second.whole;
 	}
 
 	sv_<PeerId> find_peers_on_scene(

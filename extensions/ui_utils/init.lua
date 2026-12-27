@@ -2638,7 +2638,10 @@ local notification_update_subscribed = false
 -- Under the Server button at the top right (builtin/accounts'), which it
 -- covered ([KIT_EDIT_NOTICE_SERVER]), and Kit's bar, whose end it covered. Each
 -- frame: the notice that tells of edit rights comes before the bar it goes under
+local load = nil -- the loading screen up, load_open()
 local function notification_under_top()
+	-- [WEB_LOAD_TIDY] not over a game's cover
+	notification.window.visible = not (load and load.cover)
 	local root = magic.ui.root
 	local foot = 0
 	for i = 0, root:GetNumChildren() - 1 do
@@ -2826,10 +2829,10 @@ end
 -- first announce of files (__buildat_join_screen) and says what the wait
 -- is at; a game's code takes the one that is up with load_screen() and
 -- goes on with its own lines and picture, so there is no frame between
--- the two. One nobody took closes when the game's scripts have run.
+-- the two. One nobody took closes when the game's scripts have run, but
+-- one kept over the game's own load (load_cover()) when that is over.
 -- **The page's stripes** (src/client/web/index.html) are at the same
 -- places and sizes: what fit() does here, its stripes() does there.
-local load = nil
 local BRAND_PAGE = {0x1b / 255, 0x1b / 255, 0x22 / 255}
 -- The glyphs, 16x16 pixel art: nothing a game must have, and no font
 -- has them. index.html draws the same rows.
@@ -2905,6 +2908,17 @@ local function load_fit(s)
 	s.box.visible = s.text.text ~= ""
 	s.box:SetFixedSize(w, h1)
 	s.box:SetPosition(0, top)
+	-- [WEB_LOAD_TIDY] The join's way so far, filling stripe one: on to the
+	-- phase's place, then on slowly, never back
+	s.bar.visible = s.at_part ~= nil and not s.taken
+	if s.bar.visible then
+		local now = buildat.get_time_us() / 1e6
+		local goal = s.at_part + 0.08 * (1 - math.exp((s.part_t - now) / 2))
+		local k = 1 - math.exp((s.bar_t - now) * 8)
+		s.bar_t = now
+		s.bar_at = math.max(s.bar_at, s.bar_at + (goal - s.bar_at) * k)
+		s.bar:SetFixedSize(math.floor(w * s.bar_at), h1)
+	end
 	s.last:SetFixedSize(w, h2)
 	s.last:SetPosition(0, top + h1 + lh)
 	-- [SKELDAT_MAKING_MAP] The backdrop fitted whole and centred, seen in
@@ -2954,6 +2968,10 @@ local function load_open()
 	s.box = s.screen:CreateChild("BorderImage")
 	s.box.color = magic.Color(unpack(BRAND_PAGE))
 	s.box.priority = 1
+	s.bar = s.box:CreateChild("BorderImage")
+	s.bar.color = magic.Color(0x40 / 255, 0x2e / 255, 0x18 / 255)
+	s.bar.priority = -1
+	s.bar.visible = false
 	s.text = s.box:CreateChild("Text")
 	s.text:SetAlignment(HA_CENTER, VA_CENTER)
 	s.text:SetColor(magic.Color(unpack(colors.main)))
@@ -3055,8 +3073,8 @@ local function load_open()
 	end
 	-- stage(text): stripe two as a line of its own, with the page glyph
 	-- ([START_STRIPES_ETA]: the launcher's start, the server's stage)
-	function api.stage(text)
-		local tex = glyph("page")
+	function api.stage(text, icon)
+		local tex = glyph(icon or "page")
 		if tex then
 			tex.filterMode = magic.FILTER_NEAREST
 			s.icon.texture = tex
@@ -3146,17 +3164,121 @@ function M.safe.load_screen()
 		log:info("load screen: taken over by the game")
 	end
 	load.taken = true
+	-- (the game's own picture now: its chat and pause menu are over it)
+	load.cover = nil
+	load.screen.priority, load.screen.enabled = -100, false
 	return load.api
 end
 
--- The client's join ([JOIN_STRIPES]): what = "files" with got of total,
+-- [WEB_LOAD_TIDY] The join's way: part (0...1) of it is done, of the
+-- client's half where the page had the first (its bar stops at a half)
+local ON_PAGE = buildat.get_env("BUILDAT_PAGE_HTTPS") ~= nil
+local function load_part(part)
+	local s, now = load, buildat.get_time_us() / 1e6
+	part = ON_PAGE and 0.5 + part / 2 or part
+	if not s.at_part then
+		s.bar_at, s.bar_t = ON_PAGE and 0.5 or 0, now
+	end
+	if part ~= s.at_part then
+		s.at_part, s.part_t = part, now
+	end
+end
+
+-- (a view's # is 0, client/sandbox.lua)
+local function screens_up()
+	local n = 0
+	for _ in ipairs(uistack.main.stack) do n = n + 1 end
+	return n
+end
+-- Why the cover is to go now, nil: not yet. The user is asked something: a
+-- field has the focus, a page by the keyboard is up (keyboard_page(): the
+-- login, the server's window) or a screen came on the UI stack since
+local COVER_US = 5000000
+local function cover_over(c)
+	local f = magic.ui.focusElement
+	if f and f:GetTypeName() == "LineEdit" or top_page() or
+			screens_up() > c.stack then
+		return "the user is asked"
+	elseif c.whole then
+		local ok, is = pcall(c.whole)
+		if not ok then
+			log:warning("load cover: " .. tostring(is))
+		end
+		if is or not ok then
+			return ok and "whole" or "whole() failed"
+		end
+	end
+	if buildat.get_time_us() > c.till then
+		return "not whole in 5 s"
+	end
+end
+
+-- The join's own lines, until a game takes the screen
+local function join_ticks()
+	-- One the launcher's start released ([START_STRIPES_ETA]) is the
+	-- join's from here
+	if load.join_tick then
+		return
+	end
+	load.join_tick = magic.SubscribeToEvent("Update", function()
+		local s = load
+		if not s or s.taken then
+			return
+		end
+		local why = s.cover and cover_over(s.cover)
+		if why then
+			log:info("load cover: gone, " .. why)
+			s.api.close()
+			return
+		end
+		local t = buildat.get_time_us()
+		if t < (s.join_next or 0) then
+			buildat.redraw(s.join_next) -- (over a page that idles already)
+			return
+		end
+		s.join_next = t + 500000
+		buildat.redraw(s.join_next)
+		-- No MB beside the files: the line fits a phone's 400 pixels
+		local line = s.api.wait_line(s.join_what or "Joining",
+				s.join_phase, s.join_phase == "files")
+		if s.cover then
+			line = line:gsub(" %-%- .*%.%.%.", "...")
+		end
+		-- (calm: the numbers and what came only in a wait that is one)
+		local long = t / 1e6 - s.phase_t >= 1
+		if not long then
+			line = (s.join_what or "Joining") .. "..."
+		end
+		s.api.line(line)
+		local kind, name = nil, nil
+		if not s.game and (long or s.last.visible) then
+			kind, name = s.api.arrival()
+		end
+		log:info("join: " .. line .. (kind and " | last " .. kind ..
+				" " .. name or ""))
+		-- An app with nothing to run on a client: no "done" comes
+		local got, quiet = (buildat.received or function() end)()
+		if s.join_what == "Joining" and got and (quiet or 0) >= 10 then
+			s.api.close()
+		end
+	end)
+	local s = load
+	local close = s.api.close
+	s.api.close = function()
+		magic.UnsubscribeFromEvent("Update", s.join_tick)
+		close()
+	end
+end
+
+-- The client's join ([JOIN_STRIPES]): what = "connect" at the first frame of
+-- a client started for a server ([WEB_LOAD_TIDY]), "files" with got of total,
 -- "starting" when the scripts are about to run, "done" after they ran
 -- (closing a screen the game did not take), "left" on leaving.
 -- simplified: said again only every 100 files; the seconds and stripe two
 -- by the screen's own half second
 function M.safe.join_screen(what, got, total)
 	if what == "left" or what == "done" then
-		if load and (what == "left" or not load.taken) then
+		if load and (what == "left" or not load.taken and not load.cover) then
 			load.api.close()
 		end
 		return
@@ -3165,43 +3287,56 @@ function M.safe.join_screen(what, got, total)
 		load = load_open()
 		log:info("load screen: made for the join")
 	end
-	-- One the launcher's start released ([START_STRIPES_ETA]) is the
-	-- join's from here
-	if not load.join_tick then
-		load.join_tick = magic.SubscribeToEvent("Update", function()
-			local s = load
-			if not s or s.taken then
-				return
-			end
-			local t = buildat.get_time_us()
-			if t < (s.join_next or 0) then
-				buildat.redraw(s.join_next) -- (over a page that idles already)
-				return
-			end
-			s.join_next = t + 500000
-			buildat.redraw(s.join_next)
-			-- No MB beside the files: the line fits a phone's 400 pixels
-			local line = s.api.wait_line(s.join_what or "Joining",
-					s.join_phase, s.join_phase == "files")
-			s.api.line(line)
-			local kind, name = s.api.arrival()
-			log:info("join: " .. line .. (kind and " | last " .. kind ..
-					" " .. name or ""))
-		end)
-		local s = load
-		local close = s.api.close
-		s.api.close = function()
-			magic.UnsubscribeFromEvent("Update", s.join_tick)
-			close()
-		end
-	end
-	if what == "files" then
+	join_ticks()
+	if what == "connect" then
+		load.join_what, load.join_phase = "Joining", nil
+		load_part(0)
+	elseif what == "files" then
 		load.join_what = string.format("Files %d of %d", got, total)
 		load.join_phase = "files"
+		load_part(0.1 + 0.4 * got / math.max(1, total))
 	elseif what == "starting" then
 		load.join_what, load.join_phase = "Starting the game", nil
+		load_part(0.5)
 	end
 	load.join_next = 0
+end
+
+-- load_cover([whole[, name]]) ([WEB_LOAD_TIDY]): the join's loading screen
+-- (a new one if none is up) kept past the game's scripts and over all of the
+-- UI, so that a load is one thing and then the whole game: until whole() is
+-- true, asked each frame, or the user is asked something (a field with the
+-- focus, a page of keyboard_page(), a screen on the UI stack), 5 s after the
+-- last call at most. name, when known, is the game's on stripe two. Nothing
+-- on a screen the game took (load_screen()) nor over a page already up. The
+-- world is drawn under it, its shaders ready then.
+function M.safe.load_cover(whole, name)
+	if whole and type(whole) ~= "function" or name and type(name) ~= "string" then
+		error("load_cover: whole is a function and name a string", 2)
+	end
+	if load and load.taken then
+		return
+	end
+	if not load then
+		if top_page() then -- (the user is asked already)
+			return
+		end
+		load = load_open()
+		log:info("load screen: made for the game's cover")
+		load.join_what = "Starting the game"
+	end
+	join_ticks()
+	local s = load
+	s.cover = {whole = whole, stack = s.cover and s.cover.stack or
+		screens_up(), till = buildat.get_time_us() + COVER_US}
+	-- (over it all, and what is under it takes no clicks)
+	s.screen.priority, s.screen.enabled = 1000000, true
+	load_part(whole and 0.8 or 0.6)
+	if name and name ~= "" then
+		s.game = true
+		s.api.stage(name, "cube")
+	end
+	load_fit(s)
 end
 
 -- **A form of typed settings** ([APP_REMIX]; Kit's component inspector

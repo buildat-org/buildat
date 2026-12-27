@@ -132,6 +132,9 @@
 //   ["init", js]            js run in each page loaded after it, before the
 //                           page's own scripts (a capture's hooks; Chrome
 //                           only)
+//   ["film", dir]           each frame the page shows from here on, into dir
+//                           as <ms since the epoch>.jpg, in CSS pixels;
+//                           ["film", ""] ends it (Chrome only)
 //   ["watch", regex, s, ms] until a console line from here on matches, the
 //                           page as drawn taken every 500 ms: says each
 //                           #status text (the loading stripe's while up) and each stretch over ms where
@@ -421,6 +424,7 @@ async function chrome() {
 	// The screen's sides and orientation, kept over a "viewport"
 	let sw = +vp[1], sh = +vp[2], so = null;
 	let over = null; // the tab "behind" opened
+	let film = null; // where "film" puts the frames
 	const metrics = (w, h, o) => {
 		so = o || so;
 		return c.send("Emulation.setDeviceMetricsOverride", {
@@ -641,6 +645,26 @@ async function chrome() {
 					"portraitPrimary", angle: land ? 90 : 0});
 		},
 		cpu: rate => c.send("Emulation.setCPUThrottlingRate", {rate}),
+		film: async dir => {
+			if (!dir)
+				return c.send("Page.stopScreencast");
+			fs.mkdirSync(dir, {recursive: true});
+			if (!film) {
+				const x = c;
+				x.on(d => {
+					if (d.method !== "Page.screencastFrame")
+						return;
+					fs.writeFileSync(`${film}/${Math.round(
+							d.params.metadata.timestamp * 1000)}.jpg`,
+							Buffer.from(d.params.data, "base64"));
+					x.send("Page.screencastFrameAck",
+							{sessionId: d.params.sessionId}).catch(() => {});
+				});
+			}
+			film = dir;
+			await c.send("Page.startScreencast", {format: "jpeg", quality: 80,
+					maxWidth: sw, maxHeight: sh, everyNthFrame: 1});
+		},
 		behind: async () => {
 			over = (await c.send("Target.createTarget",
 					{url: "about:blank"})).targetId;

@@ -2844,6 +2844,7 @@ local function update()
 					or em and 0.1 or 0
 			if key ~= r.log and not (now - (r.log_at or 0) < every) then
 				r.log, r.log_at = key, now
+				M.ui_changes = (M.ui_changes or 0) + 1 -- (M.whole()'s)
 				local off = sp.x < bx or sp.y < by or sp.x + w > bx + sw or
 						sp.y + h > by + sh
 				log:info(line .. ((off and r.el.visible) and " OFF SCREEN" or ""))

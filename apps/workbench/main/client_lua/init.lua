@@ -310,9 +310,17 @@ menu = pause_menu.new{capture = capture, accounts = accounts,
 -- [WB_EDITOR_VIEW_MEMORY] How this user left the editor in this project,
 -- kept on this machine (Kit's editor's memory), never in the project
 local project = ""
+-- [WEB_LOAD_TIDY] The loading screen on till Kit's load is over
+local function load_cover(name)
+	if ui_utils.load_cover and not kit.whole() then -- (an older client's none)
+		ui_utils.load_cover(kit.whole, name)
+	end
+end
+load_cover()
 buildat.sub_packet("main:project", function(name)
 	project = name
 	kit.remember("workbench_" .. name)
+	load_cover(name)
 end)
 kit.add_menu_items(menu)
 -- [WB_LAN] The Server window at My account (as skeldat's): Open to LAN

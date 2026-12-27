@@ -43,6 +43,11 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh;
 	display: flex; align-items: center; justify-content: center; white-space: pre;
 	overflow: hidden; }
 #load1 { color: #ff9e1f; }
+/* [WEB_LOAD_TIDY] The load's way so far, to a half here (the client's bar
+   goes on from it); a transform goes on while the page's thread is busy */
+#load #bar { top: 0; bottom: 0; background: #402e18; transform: scaleX(0);
+	transform-origin: 0 0; }
+#load1 span { position: relative; }
 #load2 { color: #26d9ff; }
 #load canvas { image-rendering: pixelated; }
 #status { position: fixed; left: 0; right: 0; top: 40%; text-align: center;
@@ -88,7 +93,7 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh;
 <input id="username" autocomplete="username" tabindex="-1">
 <input id="password" type="password" autocomplete="off" tabindex="-1">
 </form>
-<div id="load"><div id="load1"></div><div id="load2"><canvas width="16"
+<div id="load"><div id="load1"><div id="bar"></div><span></span></div><div id="load2"><canvas width="16"
 	height="16"></canvas><span></span></div></div>
 <div id="status"></div>
 <form id="name" autocomplete="off"><div id="name_ask">Your name in this browser's
@@ -207,15 +212,42 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			return coming(client + '.data', +m[1], +m[2]);
 		if(t === '' || /^Running/.test(t))
 			t = 'Starting the engine';
+		t = t.replace(/\.+$/, '');
 		if(t !== shown)
 			shown_at = Date.now();
-		shown = t.replace(/\.+$/, '');
+		shown = t;
+		if(t === 'Reading the saved files')
+			way(0.36);
+		if(t === 'Starting the engine')
+			way(0.5, 2);
 		tick();
+	}
+	// [WEB_LOAD_TIDY] way(part, seconds): the bar on to part, never back.
+	// A transition only for the last: one taken over before the page's
+	// thread saw it begin starts from nothing again
+	var way_at = 0, sizes = {}, bar = document.getElementById('bar');
+	function way(part, secs){
+		if(part <= way_at)
+			return;
+		way_at = part;
+		bar.style.transition = secs ? 'transform ' + secs + 's linear' : 'none';
+		bar.style.transform = 'scaleX(' + part + ')';
 	}
 	// coming(name, have, size): stripe two; size 0 when not known
 	function coming(name, have, size){
-		load_name.textContent = name + '  ' + (have / 1e6).toFixed(1) +
-			(size ? ' of ' + (size / 1e6).toFixed(1) : '') + ' MB';
+		sizes[name] = [have, size];
+		var h = 0, all = 0;
+		for(var n in sizes){
+			h += sizes[n][0];
+			all += Math.max(sizes[n][0], sizes[n][1]);
+		}
+		// (none till both files' sizes came)
+		if(Object.keys(sizes).length > 1)
+			way(0.35 * h / Math.max(1, all));
+		// (calm: what is coming only in a load that is a wait)
+		if(performance.now() > 1000)
+			load_name.textContent = name + '  ' + (have / 1e6).toFixed(1) +
+				(size ? ' of ' + (size / 1e6).toFixed(1) : '') + ' MB';
 		if(shown !== 'Loading the client'){
 			shown = 'Loading the client';
 			shown_at = Date.now();
@@ -226,8 +258,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		// Hidden, it is not restyled each 500 ms for the page's life
 		if(load.style.display === 'none')
 			return;
-		load1.textContent = shown + '... ' +
-			Math.floor((Date.now() - shown_at) / 1000) + ' s';
+		var s = Math.floor((Date.now() - shown_at) / 1000);
+		load1.lastChild.textContent = shown + '...' + (s ? ' ' + s + ' s' : '');
 		stripes();
 	}
 	setInterval(tick, 500);

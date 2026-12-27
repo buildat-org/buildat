@@ -5206,6 +5206,36 @@ do
 	end
 end
 
+-- [WEB_LOAD_TIDY] M.whole(): the first load is over: all the server sends a
+-- join has come ("kit:whole"), play or edit mode is known, nothing is queued
+-- (the meshes), and the HUD and what the camera frames were the same for two
+-- frames. For an app's cover over the load (ui_utils.load_cover), which it
+-- outlives by nothing: true for good after 10 s whatever is missing.
+do
+	local t0, came, done, same, was = buildat.get_time_us(), false, false, 0, nil
+	buildat.sub_packet("kit:whole", function()
+		came = true
+	end)
+	function M.whole()
+		return done
+	end
+	magic.SubscribeToEvent("PostRenderUpdate", function()
+		if done then
+			return
+		end
+		M.wake(nil, "loading")
+		local now = tostring(M.ui_changes) .. " " .. tostring(M.frame_said())
+		same, was = now == was and same + 1 or 0, now
+		local late = buildat.get_time_us() - t0 > 10e6
+		if late or came and same >= 2 and M.mode_settled() and
+				buildat.idle_pending() == "" then
+			done = true
+			log:info(string.format("kit: the load is over, %.2f s%s",
+					(buildat.get_time_us() - t0) / 1e6, late and " (late)" or ""))
+		end
+	end)
+end
+
 -- [KIT_API_1] (item 3) What require("buildat/module/kit") gives: the 19
 -- names of Kit API 1 for client parts and a movement's draw, and
 -- `internal`, this whole module, outside the promise. The apps that host

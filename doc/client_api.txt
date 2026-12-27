@@ -2124,9 +2124,19 @@ load_screen() -> screen
   last_arrival() (or in_flight() when nothing whole came for half a
   second) and says it; screen.picture(data) -> w, h, or nil and why: a PNG
   or JPEG over the dark, covering it; screen.close().
+load_cover([whole[, name]])
+- [WEB_LOAD_TIDY] The join's loading screen kept over the game, its UI and
+  its clicks included, until whole() is true (asked each frame): for a
+  game whose first frames are partial. It goes at once, whatever whole()
+  says, when a text field has the focus, a page of keyboard_page() is up or
+  a screen comes on uistack.main (the user is asked something), and 5 s
+  after the last load_cover() at most. name, the game's, is shown under the
+  line. Without whole: the game that goes on from here calls it again.
+  Nothing when the game took the screen (load_screen()) or a page is up
+  already. The log says "load cover: gone, " and why.
 join_screen(what, got, total)
-- The client's own: what = "files" (got of total), "starting", "done" or
-  "left".
+- The client's own: what = "connect", "files" (got of total), "starting",
+  "done" or "left".
 settings_form(parent, fields, values, on_change, widgets[, files])
 - A form of typed settings ([APP_REMIX]; Kit's inspector later): fields
   as an app's meta.json "settings" declares them, values name -> value.
@@ -3606,7 +3616,7 @@ extension.jam: editor, play, song
 extension.launch_console: show
 extension.pause_menu: new
 extension.serverlist: fetch, refresh, servers
-extension.ui_utils: add_paged, bind_button_menu, check_setting, clicks_wanted, close_button, close_dropdowns, close_glyph, close_notification, copy, db_text, dim_behind, dropdown, dropdown_open, dropdown_set, dropdown_up, format_bytes, join_screen, keyboard_columns, keyboard_page, list_view, load_screen, menu_button, mouse_look, mouse_look_escape, mouse_look_move, mouse_look_paused, page_dir, page_step, rgb, scan_pixels, scan_ui, selectable, server_list, set_in_game, settings_form, show_confirm_dialog, show_dead_server, show_message_dialog, show_notice, show_notification, vertical_menu, wants_clicks
+extension.ui_utils: add_paged, bind_button_menu, check_setting, clicks_wanted, close_button, close_dropdowns, close_glyph, close_notification, copy, db_text, dim_behind, dropdown, dropdown_open, dropdown_set, dropdown_up, format_bytes, join_screen, keyboard_columns, keyboard_page, list_view, load_cover, load_screen, menu_button, mouse_look, mouse_look_escape, mouse_look_move, mouse_look_paused, page_dir, page_step, rgb, scan_pixels, scan_ui, selectable, server_list, set_in_game, settings_form, show_confirm_dialog, show_dead_server, show_message_dialog, show_notice, show_notification, vertical_menu, wants_clicks
 extension.weave: design, from_name, image, mutate, name, pack, params, preset, presets, random, self_check, texture, unpack
 ---- end of the generated listing ----
 
