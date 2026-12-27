@@ -15,6 +15,7 @@ local L = K.board_lib
 local V3 = magic.Vector3
 local MOVE, WAIT, SMALL = 0.35, 1.5, 0.5 -- s a move takes, s a wish is shown, the others' size
 local GOOD, PICK, LAST = "#48b070", "#f4d060", "#d8c468"
+local TOUCH = buildat.get_env("BUILDAT_TOUCH") == "1"
 -- How a die is turned with each of its six faces up
 local SIDES = {{0, 0, 0}, {90, 0, 0}, {0, 0, 90}, {0, 0, -90}, {-90, 0, 0}, {180, 0, 0}}
 
@@ -286,6 +287,7 @@ local function lay_out(e)
 	if own then
 		hands(e, q, box)
 	end
+	e.box = q
 	e:frame_box({q[1], e.h - 0.05, q[2], q[3], e.h + (b.order[1] and 0.7 or 0.3) * b.cell, q[4]})
 	-- (bursts where the server has a spot go to where it is here)
 	K.board_warps[e.id] = own and (e.turn ~= 0 or p.each_seat) and function(at)
@@ -799,6 +801,195 @@ local function undoable(e)
 	end
 end
 
+-- The piece this player laid (confirm), waiting: its id; nil: none
+local function laid(e)
+	local l = e:shown("own_laid")
+	l = type(l) == "table" and l.piece or nil
+	return l and e.P[l] and e.P[l].was and l or nil
+end
+
+-- [KIT_BOARD_CLOCK_SHOWN] What is left of this player's own time to confirm what
+-- they laid (confirm_after), 1 to 0; nil: it does not run
+-- simplified: after a restart of the server the game's time is another than the
+-- one it was told in: not shown then, till their next tap
+local function own_left(e)
+	local v, now = e:shown("own_due"), K.shared_time()
+	local left = now and type(v) == "table" and v.at and laid(e) and live(e) and v.at - now
+	return left and left > 0 and left < v.s + 0.5 and math.min(1, left / v.s) or nil, v
+end
+
+-- ---- Where the pointer is
+
+-- Where the pointer's ray meets the height y over the board
+local function at_height(e, hit, y)
+	local inv = e.node.worldTransform:Inverse()
+	local o = inv * V3(hit.origin[1], hit.origin[2], hit.origin[3])
+	local d = inv * V3(hit.origin[1] + hit.dir[1], hit.origin[2] + hit.dir[2],
+			hit.origin[3] + hit.dir[3]) - o
+	local t = math.abs(d.y) > 1e-4 and (e.h + y - o.y) / d.y or 0
+	return o.x + d.x * t, o.z + d.z * t
+end
+
+-- The spot under a place, within reach of it; nil: none
+local function spot_under(e, x, z)
+	local best, bd = nil, 1e9
+	for _, name in ipairs(e.b:spots()) do
+		local sx, sz, a, s = spot_at(e, name)
+		local o = e.b:info(name)
+		local reach = (o.x and 0.62 or o.lay == "heap" and 1.3 or 0.75) * e.b.cell * s
+		local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2) / reach
+		if o.lay == "fan" then
+			local dx, dz = L.turned(x - sx, z - sz, -a)
+			local w, h = mat(e, o)
+			d = math.max(math.abs(dx) / (w * s), math.abs(dz) / (h * s)) * 2
+		end
+		if d < 1 and d < bd then
+			best, bd = name, d
+		end
+	end
+	return best
+end
+
+-- The piece under the pointer: its id, or a supply's spot's name
+local function piece_under(e, hit)
+	local best, bd = nil, 1
+	for id, q in pairs(e.P) do
+		if q.lay == "fan" and q.a and not (e.wait and e.wait.id == id) then
+			-- (where it lies or is on its way to; the one over the others there; one
+			-- picked, moved up, where it was too)
+			local x, z = at_height(e, hit, q.y + 0.3 * (q.hi - q.lo) * q.s)
+			local dx, dz = L.turned(x - (q.x or q.at[1]), z - q.z, -q.a)
+			local up = e.pick == id and 0.3 * q.hd * q.s or 0
+			if math.abs(dx) < q.hw * q.s and dz < q.hd * q.s and dz > -q.hd * q.s - up and -q.i < bd then
+				best, bd = id, -q.i
+			end
+		elseif q.at and not e.moving[q] then -- (one on its way: by its spot)
+			local x, z = at_height(e, hit, q.at[2] + (q.top and 0.3 or 0) * (q.hi - q.lo) * q.at[5])
+			local d = math.sqrt((x - q.at[1]) ^ 2 + (z - q.at[3]) ^ 2) /
+					math.max(math.max(q.hw, q.hd) * q.at[5], 0.3 * e.b.cell * (q.s or 1))
+			-- (a pile's: its top one)
+			if d < bd and q.top then
+				best, bd = id, d
+			end
+		end
+	end
+	if best then
+		return best
+	end
+	local x, z = at_height(e, hit, 0)
+	local name = spot_under(e, x, z)
+	return name and e.S[name] and e.b:piece(name) and name or nil
+end
+
+-- [KIT_BOARD_CONFIRM_BESIDE] Where a tap beside the board confirms what this
+-- player laid: {x0, z0, x1, z1} round e.box, to the screen's edges and past them
+-- as the board is the view (a cell's width where players walk or sit round it);
+-- nil: none does now
+local function beside(e)
+	if e.params.confirm_beside and e.params.confirm and laid(e) and live(e) then
+		local q = e.box
+		local r = e.bodyless and 4 * math.max(q[3] - q[1], q[4] - q[2]) or e.b.cell
+		return {q[1] - r, q[2] - r, q[3] + r, q[4] + r}
+	end
+end
+
+-- Whether a tap is there: on no cell, place or piece
+local function is_beside(e, hit)
+	local o = beside(e)
+	local x, z = at_height(e, hit, 0)
+	return o ~= nil and x > o[1] and x < o[3] and z > o[2] and z < o[4] and
+			not piece_under(e, hit) and not spot_under(e, x, z)
+end
+
+-- (its ground tinted, between the board's colour and the tick's)
+local function draw_beside(e)
+	local o, q, l = beside(e), e.box, {}
+	if o then
+		local w, d = o[3] - o[1], q[4] - q[2]
+		local x, z = (o[1] + o[3]) / 2, (q[2] + q[4]) / 2
+		l = {rect(x, (o[2] + q[2]) / 2, w, q[2] - o[2], 0.003), rect(x, (q[4] + o[4]) / 2, w, o[4] - q[4], 0.003),
+			rect((o[1] + q[1]) / 2, z, q[1] - o[1], d, 0.003), rect((q[3] + o[3]) / 2, z, o[3] - q[3], d, 0.003)}
+	end
+	if not o and not e.tint then
+		return
+	end
+	e.tint = e.tint or e.top:CreateChild("beside")
+	kit.shapes(e.tint, l)
+	if o then
+		local m, c = e.tint_mat or magic.Material:new(), mix(colors(e)[1] or "#806040", GOOD, 0.6)
+		e.tint_mat, m.cullMode = m, magic.CULL_NONE
+		m:SetTechnique(0, magic.cache:GetResource("Technique", "Techniques/NoTextureUnlitAlpha.xml"))
+		m:SetShaderParameter("MatDiffColor", magic.Color(tonumber(c:sub(2, 3), 16) / 255,
+				tonumber(c:sub(4, 5), 16) / 255, tonumber(c:sub(6, 7), 16) / 255, 0.4))
+		e.tint:GetComponent("CustomGeometry"):SetMaterial(0, m)
+	end
+end
+
+local function draw_ticks(e)
+	-- (laid tentatively: a tick at it, over all; the player's last move that a tap
+	-- takes back: an arrow round to the left)
+	local t, tall = {}, 0
+	local c, seat, mine, left = e.b.cell, my_seat(e), undoable(e), own_left(e)
+	local own = left and laid(e)
+	for id, p in pairs(e.P) do
+		local o = (p.was or id == mine) and e.b:info(p.spot)
+		tall = o and math.max(tall, (p.hi - p.lo) * 1.05) or tall
+		if o and (o.seat == 0 or o.seat == seat) then
+			local x, z, _, s = spot_at(e, p.spot)
+			local k = 0.21 * c * s
+			x, z = x + 0.3 * c * s, z + 0.3 * c * s
+			t[#t + 1] = {at = {x, z}, r = (id == own and 1.5 or 1.18) * k, sides = 24, y = 0,
+				color = id == own and "#30343c" or "#ffffff"}
+			if id == own then -- (from the top, as a clock's hand goes: what is left)
+				local l = {}
+				ring(l, 0, 0, 1.12 * k, 1.42 * k, 0.004, "#ffffff", 90, 90 + 360 * left)
+				for _, m in ipairs(l) do
+					turn_pts(m, x, z, e.view, 1)
+					t[#t + 1] = m
+				end
+			end
+			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = p.was and "#2f9e5c" or "#4a5568"}
+			if not p.was then
+				-- (upright to who looks: e.view)
+				local l = {}
+				ring(l, 0, 0, 0.42 * k, 0.62 * k, 0.008, "#ffffff", -120, 150)
+				l[#l + 1] = {pts = {{-0.86 * k, 0.18 * k}, {-0.02 * k, 0.12 * k}, {-0.58 * k, 0.74 * k}},
+					y = 0.008, color = "#ffffff"}
+				for _, m in ipairs(l) do
+					turn_pts(m, x, z, e.view, 1)
+					t[#t + 1] = m
+				end
+			end
+			for _, w in ipairs(p.was and {{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}} or {}) do
+				local dx, dz = w[3] - w[1], w[4] - w[2]
+				local n = 0.12 / math.sqrt(dx * dx + dz * dz)
+				local nx, nz = -dz * n, dx * n
+				t[#t + 1] = {pts = {{x + (w[1] + nx) * k, z + (w[2] + nz) * k},
+					{x + (w[3] + nx) * k, z + (w[4] + nz) * k}, {x + (w[3] - nx) * k, z + (w[4] - nz) * k},
+					{x + (w[1] - nx) * k, z + (w[2] - nz) * k}}, y = 0.008, color = "#ffffff"}
+			end
+		end
+	end
+	e.ticks.position = V3(0, tall + 0.05, 0)
+	kit.shapes(e.ticks, t)
+end
+
+-- The ring of the tick as it empties: a few times a second while it runs.
+-- Seconds till it is to be drawn next; nil: it stands
+local function tick_clock(e)
+	local left, v = own_left(e)
+	local n = left and math.ceil(left * 60)
+	if n ~= e.left then
+		e.left = n
+		draw_ticks(e)
+	end
+	-- (paused: looked at now and then)
+	local now = K.shared_time()
+	local still = now == e.left_at
+	e.left_at = now
+	return left and (still and 1 or math.max(0.1, math.min(0.25, v.s / 60))) or nil
+end
+
 local function draw_marks(e)
 	local b, l = e.b, {}
 	local c = b.cell
@@ -854,7 +1045,8 @@ local function draw_marks(e)
 		local r = (b:info(name) or {}).x and 0.40 or 0.54
 		round_mark(name, r, r + 0.07, 0.014, PICK)
 	end
-	for name in pairs(lit(e) or {}) do
+	-- (dots: the one under a drag still marked, by e.hover)
+	for name in pairs(e.params.dots ~= false and lit(e) or {}) do
 		local x, z, _, s = spot_at(e, name)
 		if x then
 			if not b:info(name).x or b.on[name] and #b.on[name] > 0 then
@@ -867,42 +1059,9 @@ local function draw_marks(e)
 	if e.hover then
 		round_mark(e.hover, 0.44, 0.5, 0.016, PICK)
 	end
-	-- (laid tentatively: a tick at it, over all; the player's last move that a tap
-	-- takes back: an arrow round to the left)
-	local t = {}
-	local seat, mine = my_seat(e), undoable(e)
-	for id, p in pairs(e.P) do
-		local o = (p.was or id == mine) and b:info(p.spot)
-		if o and (o.seat == 0 or o.seat == seat) then
-			local x, z, _, s = spot_at(e, p.spot)
-			local k = 0.21 * c * s
-			x, z = x + 0.3 * c * s, z + 0.3 * c * s
-			t[#t + 1] = {at = {x, z}, r = 1.18 * k, sides = 24, y = 0, color = "#ffffff"}
-			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = p.was and "#2f9e5c" or "#4a5568"}
-			if not p.was then
-				-- (upright to who looks: e.view)
-				local l = {}
-				ring(l, 0, 0, 0.42 * k, 0.62 * k, 0.008, "#ffffff", -120, 150)
-				l[#l + 1] = {pts = {{-0.86 * k, 0.18 * k}, {-0.02 * k, 0.12 * k}, {-0.58 * k, 0.74 * k}},
-					y = 0.008, color = "#ffffff"}
-				for _, m in ipairs(l) do
-					turn_pts(m, x, z, e.view, 1)
-					t[#t + 1] = m
-				end
-			end
-			for _, w in ipairs(p.was and {{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}} or {}) do
-				local dx, dz = w[3] - w[1], w[4] - w[2]
-				local n = 0.12 / math.sqrt(dx * dx + dz * dz)
-				local nx, nz = -dz * n, dx * n
-				t[#t + 1] = {pts = {{x + (w[1] + nx) * k, z + (w[2] + nz) * k},
-					{x + (w[3] + nx) * k, z + (w[4] + nz) * k}, {x + (w[3] - nx) * k, z + (w[4] - nz) * k},
-					{x + (w[1] - nx) * k, z + (w[2] - nz) * k}}, y = 0.008, color = "#ffffff"}
-			end
-		end
-	end
 	kit.shapes(e.marks, l, {lit = true})
-	e.ticks.position = V3(0, e.tall + 0.05, 0)
-	kit.shapes(e.ticks, t)
+	draw_ticks(e)
+	draw_beside(e)
 end
 
 -- ---- As the state has it
@@ -1052,75 +1211,10 @@ local function refresh(e, all)
 	end
 	pick_sure(e)
 	place(e, now)
-	e.tall = 0
-	for _, q in pairs(e.P) do
-		e.tall = math.max(e.tall, q.was and (q.hi - q.lo) * 1.05 or 0)
-	end
 	draw_marks(e)
 end
 
 -- ---- The pointer
-
--- Where the pointer's ray meets the height y over the board
-local function at_height(e, hit, y)
-	local inv = e.node.worldTransform:Inverse()
-	local o = inv * V3(hit.origin[1], hit.origin[2], hit.origin[3])
-	local d = inv * V3(hit.origin[1] + hit.dir[1], hit.origin[2] + hit.dir[2],
-			hit.origin[3] + hit.dir[3]) - o
-	local t = math.abs(d.y) > 1e-4 and (e.h + y - o.y) / d.y or 0
-	return o.x + d.x * t, o.z + d.z * t
-end
-
--- The spot under a place, within reach of it; nil: none
-local function spot_under(e, x, z)
-	local best, bd = nil, 1e9
-	for _, name in ipairs(e.b:spots()) do
-		local sx, sz, a, s = spot_at(e, name)
-		local o = e.b:info(name)
-		local reach = (o.x and 0.62 or o.lay == "heap" and 1.3 or 0.75) * e.b.cell * s
-		local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2) / reach
-		if o.lay == "fan" then
-			local dx, dz = L.turned(x - sx, z - sz, -a)
-			local w, h = mat(e, o)
-			d = math.max(math.abs(dx) / (w * s), math.abs(dz) / (h * s)) * 2
-		end
-		if d < 1 and d < bd then
-			best, bd = name, d
-		end
-	end
-	return best
-end
-
--- The piece under the pointer: its id, or a supply's spot's name
-local function piece_under(e, hit)
-	local best, bd = nil, 1
-	for id, q in pairs(e.P) do
-		if q.lay == "fan" and q.a and not (e.wait and e.wait.id == id) then
-			-- (where it lies or is on its way to; the one over the others there; one
-			-- picked, moved up, where it was too)
-			local x, z = at_height(e, hit, q.y + 0.3 * (q.hi - q.lo) * q.s)
-			local dx, dz = L.turned(x - (q.x or q.at[1]), z - q.z, -q.a)
-			local up = e.pick == id and 0.3 * q.hd * q.s or 0
-			if math.abs(dx) < q.hw * q.s and dz < q.hd * q.s and dz > -q.hd * q.s - up and -q.i < bd then
-				best, bd = id, -q.i
-			end
-		elseif q.at and not e.moving[q] then -- (one on its way: by its spot)
-			local x, z = at_height(e, hit, q.at[2] + (q.top and 0.3 or 0) * (q.hi - q.lo) * q.at[5])
-			local d = math.sqrt((x - q.at[1]) ^ 2 + (z - q.at[3]) ^ 2) /
-					math.max(math.max(q.hw, q.hd) * q.at[5], 0.3 * e.b.cell * (q.s or 1))
-			-- (a pile's: its top one)
-			if d < bd and q.top then
-				best, bd = id, d
-			end
-		end
-	end
-	if best then
-		return best
-	end
-	local x, z = at_height(e, hit, 0)
-	local name = spot_under(e, x, z)
-	return name and e.S[name] and e.b:piece(name) and name or nil
-end
 
 local function unghost(e)
 	if e.ghost then
@@ -1134,13 +1228,6 @@ local function truth(e)
 	pick_sure(e)
 	place(e)
 	draw_marks(e)
-end
-
--- The piece this player laid (confirm), waiting: its id; nil: none
-local function laid(e)
-	local l = e:shown("own_laid")
-	l = type(l) == "table" and l.piece or nil
-	return l and e.P[l] and e.P[l].was and l or nil
 end
 
 -- [KIT_BOARD_DRAG_ONLY] Where one held was, while it is: its look again, dim, on its
@@ -1182,7 +1269,7 @@ local part = {
 	on_add = function(e)
 		e.top = e.node:CreateChild("board")
 		e.marks, e.ticks = e.top:CreateChild("marks"), e.top:CreateChild("ticks")
-		e.P, e.S, e.moving, e.faces, e.fans, e.h, e.tall = {}, {}, {}, {}, {}, 0, 0
+		e.P, e.S, e.moving, e.faces, e.fans, e.h = {}, {}, {}, {}, {}, 0
 		e.notes = {}
 		e.ratio = magic.ui.root.width / math.max(1, magic.ui.root.height)
 		e.live = K.board_live()
@@ -1222,7 +1309,7 @@ local part = {
 			draw_marks(e)
 		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" or
 				key == "marks" or key == "labels" or key == "view" or key == "last" or
-				key == "own_laid" then
+				key == "own_laid" or key == "own_due" then
 			-- (all done: the pieces come apart from it, the last view till then)
 			if key == "view" then
 				local v = e:shown("view")
@@ -1266,7 +1353,8 @@ local part = {
 		if step(e, dt) or not e.kids.settled or e.gone then
 			return true
 		end
-		return e.wait and e.wait.t or false
+		local t = tick_clock(e)
+		return e.wait and math.min(e.wait.t, t or 9) or t or false
 	end,
 	on_press = function(e, hit)
 		if not e.b or not live(e) then
@@ -1280,7 +1368,9 @@ local part = {
 				e.pick = nil
 				truth(e)
 			end
-			return false
+			-- (a finger's at its lift: on_click, so that a pan or a pinch stays one)
+			e.press = not TOUCH and is_beside(e, hit) and {beside = true} or nil
+			return e.press ~= nil
 		end
 		local b = e.b
 		if not id and b:info(spot).lay ~= "fan" then -- (its piece still on its way there)
@@ -1357,6 +1447,13 @@ local part = {
 			draw_marks(e)
 		end
 	end,
+	on_click = function(e, hit)
+		if not e.b or not TOUCH or not is_beside(e, hit) then
+			return false
+		end
+		kit.report({confirm = true})
+		return true
+	end,
 	on_release = function(e, hit)
 		local s = e.press
 		e.press, e.hover = nil, nil
@@ -1366,6 +1463,11 @@ local part = {
 		elseif hit.cancelled then
 			e.pick = nil
 			return truth(e)
+		elseif s.beside then
+			if not hit.moved then
+				kit.report({confirm = true})
+			end
+			return
 		end
 		if e.held then
 			local x, z = at_height(e, hit, 0)

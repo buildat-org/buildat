@@ -681,6 +681,10 @@ def kit_check():
         elif nv is None:
             faults.append("%s: removed (a deprecation in %s at level <= %d "
                     "covers a removal)" % (k, KIT_DOC, level))
+        elif re.match(r"type \S+ input ", k) and (v, nv) == ("none", "any"):
+            # wider: both take a link of any value (module_data.h's
+            # signals_meet()); the type goes on ignoring what it does not know
+            notes.append(k)
         elif re.match(r"type \S+ (input|output) ", k):
             faults.append("%s: its value type was %s, is %s" % (k, v, nv))
         elif k.startswith("format ") and int(nv) < int(v) or \

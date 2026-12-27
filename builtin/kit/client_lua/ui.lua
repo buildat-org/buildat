@@ -1978,7 +1978,8 @@ local function update()
 				pw, ph = pw - 2 * pad, ph - 2 * pad - top
 			end
 			r.pw, r.ph, r.top = pw, ph, top
-			local text = shown_text(u.text, value)
+			-- ([KIT_TABLE_READY] a list's of {title, rows}: its title)
+			local text = shown_text(u.text, type(value) == "table" and value.title or value)
 			r.counting = type(value) == "table" and tonumber(value.since) ~= nil
 			-- ([KIT_STILL_FRAMES] its next tenth)
 			if r.counting and r.vis then
@@ -2086,7 +2087,7 @@ local function update()
 				elseif u.kind == "list" then
 					-- [KIT_SCENE_PACKAGES] the title, then a button a scene
 					fit_text(r, text, px, nil, nil, pw, pad)
-					local rows = type(value) == "table" and value or {}
+					local rows = type(value) == "table" and (value.rows or value) or {}
 					local lw, rh = list_rows(r, id, rows, px, V)
 					local th = text ~= "" and r.t.height + pad or 0
 					local gap = math.floor(0.6 * V)

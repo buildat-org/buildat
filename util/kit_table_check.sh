@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~2.5 min (2026-12-25)
+# cost: ~3 min (2026-12-27)
 # covers: builtin/kit/types/table.lua builtin/kit/kit_packages.h builtin/kit/kit_build_prefabs.h builtin/kit/kit_play.cpp builtin/kit/box/box.c builtin/kit/types/controls.lua
 # [KIT_TABLE] kit/table on Workbench, players on a headless weston's
 # Xwayland of the check's own: kitboss (the admin, editing) and kitbob, then
@@ -55,6 +55,9 @@
 #      cleared (the game's own words may be there); her own round waited for as his are played,
 #      then a pick of all: his move taken back and made in the wait; New game
 #      by him ends it, of him alone.
+#   9. [KIT_TABLE_READY] ready: start by one who is not refused, the ready alone
+#      seated, asked again after each game; kitcat ready and gone: not ready; who
+#      chairs: refused. (Its buttons: kit_board_check.sh's part f.)
 #   util/kit_table_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -77,7 +80,7 @@ return {
 	inputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", ended = "string",
 		left = "string", back = "string", acts_again = "string", move = "none",
-		skipped = "string", said = "string"},
+		skipped = "string", said = "string", ready_list = "any"},
 	params = {rules = {type = "bool", default = false}},
 	state = {seats = {default = {}}},
 	on_input = function(c, input, value, by)
@@ -101,6 +104,8 @@ return {
 			value = table.concat(l, ",")
 		elseif input == "turn" or input == "left" or input == "back" or input == "acts_again" then
 			value = c:name(value)
+		elseif input == "ready_list" then
+			value = #value
 		end
 		c:log("tgame " .. input .. " " .. tostring(value) .. " by " .. c:name(by))
 	end,
@@ -597,5 +602,48 @@ try new_game kitboss
 await "$SL" "$m" 5 "tgame ended stopped by app"
 await "$SL" "$m" 5 "${L}began kitboss$"
 echo "ok: free mode: kitcat waited for in her own round and in a pick, kitboss's move taken back in the wait; New game ended it"
+# 9. Who is ready
+try stop kitboss
+set_p mode '"all"'
+set_p rounds 0
+m=$(mark "$SL")
+try ready kitboss
+await "$SL" "$m" 5 "${L}ready: the setting ready is off"
+set_p ready true
+join cat "$t/cat6.log" BUILDAT_JOIN_NAME=kitcat BUILDAT_JOIN_CREATE=
+await "$t/cat6.log" 0 120 "tgame seats idle .*kitcat:"
+m=$(mark "$SL")
+try start kitcat
+await "$SL" "$m" 5 "${L}start: not by kitcat who is not ready"
+try ready kitcat
+await "$SL" "$m" 5 "tgame ready_list 1 by app"
+try ready kitboss
+await "$SL" "$m" 5 "tgame ready_list 2 by app"
+try unready kitboss
+await "$SL" "$m" 5 "${L}unready kitboss 1"
+try start kitcat
+await "$SL" "$m" 5 "${L}began kitcat$"
+await "$SL" "$m" 5 "tgame ready_list 0 by app"
+try ready kitboss
+await "$SL" "$m" 5 "${L}ready: a game is on"
+m=$(mark "$SL")
+try stop kitboss
+try start kitcat
+await "$SL" "$m" 5 "${L}start: not by kitcat who is not ready"
+try ready kitcat
+try ready kitboss
+await "$SL" "$m" 5 "tgame ready_list 2 by app"
+m=$(mark "$SL")
+echo quit > "$t/cat.cmd"
+await "$SL" "$m" 20 "tgame ready_list 1 by app"
+try start kitboss
+await "$SL" "$m" 5 "${L}began kitboss$"
+m=$(mark "$SL")
+try stop kitboss
+set_p who '"chairs"'
+try ready kitboss
+await "$SL" "$m" 5 "${L}ready: with who chairs those who sit play"
+set_p who '"everyone"'
+echo "ok: the ready list: start seats the ready alone, by one of them; asked again after a game; who goes away is not ready"
 for n in boss; do echo quit > "$t/$n.cmd"; done
 echo "PASS: kit/table: seats by seat_type in join (kept across Stop and Play), name and random order, turns in order with next, a timeout, a latecomer watching, away and back, a bot gone, everyone away, a replaced game, stop over and rounds over, own pace and act (free), the frames on kit/controls, its outputs to the game's types only ($t)"

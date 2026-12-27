@@ -1923,9 +1923,9 @@ namespace kit {
 				show.set("use_when", d.get("use_when"));
 			// [KIT_UI_COMPONENTS] Its UI, "param:<name>" as a look's
 			// ([KIT_BOARD_START] none while its `when`'s parameter is false)
-			if(show.get("ui").is_undefined() && d.get("ui").is_object() &&
-					!in.params.get(jstr(d.get("ui"), "when").c_str()).is_false()){
-				json::Value u = look_of(in, d.get("ui"));
+			if(show.get("ui").is_undefined() && ui_of(in).is_object() &&
+					!in.params.get(jstr(ui_of(in), "when").c_str()).is_false()){
+				json::Value u = look_of(in, ui_of(in));
 				u.set("comp", (int64_t)(&in - &e.comps[0]));
 				// [KIT_PANEL_PARENT] (no parents in a player's state)
 				if(const uint64_t pn = panel_of(e))
@@ -2476,6 +2476,16 @@ namespace kit {
 				}
 			}
 		return n;
+	}
+
+	// Its type's `ui`, or [KIT_TABLE_READY] that one's `instead` while the
+	// parameter its `when` names is true
+	const json::Value& Module::ui_of(const Instance &in)
+	{
+		const json::Value &d = m_types[in.type].decl.get("ui");
+		const json::Value &o = d.get("instead");
+		return o.is_object() && in.params.get(jstr(o, "when").c_str()).is_true() ?
+				o : d;
 	}
 
 	// [KIT_UI_COMPONENTS] Whether a UI entity (a type with `ui`) is up for
