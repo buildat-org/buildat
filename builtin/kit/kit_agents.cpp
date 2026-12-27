@@ -293,7 +293,11 @@ namespace kit {
 				"{drag: [x0, y0, x1, y1], seconds, width, height}: a finger "
 				"down, moved and lifted in seconds (0.05 to 4, 0.3 unless "
 				"given: a swipe), for the client part whose on_press takes it "
-				"(none: nothing; it turns no camera, scrolls no list). At most "
+				"(none: nothing; it turns no camera, scrolls no list); {chat: "
+				"text}: a line in the server's chat as your body (\"<you>'s "
+				"agent\"), read by everyone in it, whatever their game, scene or "
+				"draft; under your own mute and level, 400 bytes, 5 at once and "
+				"then one a second, all your bodies together. At most "
 				"6 s of keys, waits and drags, each new screen size 0.3 s of "
 				"them (for client parts to redraw; the first before the steps), "
 				"4 pictures. "
@@ -309,7 +313,20 @@ namespace kit {
 				"step, t and what it hit (pressed: a button's id; part: the id "
 				"of the entity whose client part took it, by handler, and "
 				"cancelled: why, for a press ended otherwise; used: an "
-				"entity's id; refused: why; ui: other UI; nothing; error). An "
+				"entity's id; refused: why; ui: other UI; nothing; error), and "
+				"drawn: for each step that takes time, the frames the server's "
+				"camera drew in it (its own client, 20 a second at most, not a "
+				"player's phone; but a client draws only when something asks, so "
+				"a game that rests here at 0 rests there too), and by: what asked, "
+				"in how many of them: \"entity <id>\" (its look, or its client "
+				"part's on_update not answering false), \"part <type>\" (its own "
+				"Update handler or particles: every frame), body (a body stepped: "
+				"every frame), change (input, a packet or a state, drawn on for "
+				"0.3 s), ui (a clock, a blink), sky, players, movers (a track that "
+				"moves), controls (a flash, a glitch), effects, hands, camera, "
+				"picture, tap, loading (seconds after a scene or another body), "
+				"kit (else Kit's), other (a part's own redraw, a step's own "
+				"command, one each 5 s); of more than 8 the first 7 and others. An "
 				"output emitted again is one entry: count, the "
 				"first value and t, last_value and last_t; mute: outputs left "
 				"out (\"<output>\" or \"<id>:<output>\", up to 16; muted: how "
@@ -320,7 +337,7 @@ namespace kit {
 				"body": {"type": "integer", "minimum": 1, "maximum": 4,
 					"description": "Which body of yours plays, 1 unless given"},
 				"steps": {"type": "array", "maxItems": 16, "items": {"type": "object",
-					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height; drag, seconds, width, height",
+					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height; drag, seconds, width, height; chat",
 					"properties": {
 					"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 					"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -338,6 +355,7 @@ namespace kit {
 						"maxItems": 2, "description": "[x, y]: pixels from the top left"},
 					"drag": {"type": "array", "items": {"type": "number"}, "minItems": 4,
 						"maxItems": 4, "description": "[x0, y0, x1, y1]: pixels, from and to"},
+					"chat": {"type": "string", "description": "A line in the server's chat"},
 					"width": {"type": "integer"}, "height": {"type": "integer"}}}},
 				"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 				"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},

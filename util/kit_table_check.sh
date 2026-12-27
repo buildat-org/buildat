@@ -57,7 +57,9 @@
 #      by him ends it, of him alone.
 #   9. [KIT_TABLE_READY] ready: start by one who is not refused, the ready alone
 #      seated, asked again after each game; kitcat ready and gone: not ready; who
-#      chairs: refused. (Its buttons: kit_board_check.sh's part f.)
+#      chairs: refused; start by a bot or a spawner's player not ready, or
+#      with nobody ready: refused; late: not kitcat, not ready at the start and
+#      back, but kitbob, new. (Its buttons: kit_board_check.sh's part f.)
 #   util/kit_table_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -80,12 +82,14 @@ return {
 	inputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", ended = "string",
 		left = "string", back = "string", acts_again = "string", move = "none",
-		skipped = "string", said = "string", ready_list = "any"},
+		skipped = "string", said = "string", ready_list = "any", start_by = "string"},
 	params = {rules = {type = "bool", default = false}},
 	state = {seats = {default = {}}},
 	on_input = function(c, input, value, by)
 		if input == "move" then
 			return c:send(c.id, "done", nil, by)
+		elseif input == "start_by" then -- (as a bot's join sets it off by links)
+			return c:send(c.id, "start", nil, value)
 		end
 		-- (a reaction game: the last seat moves, then the others may answer)
 		if c.params.rules and input == "began" then
@@ -211,7 +215,7 @@ join() # <name> <log> <env>...: a client on weston, commands by "$t/<name>.cmd"
 	[ -p "$t/$n.cmd" ] || mkfifo "$t/$n.cmd"
 	sleep 900 > "$t/$n.cmd" &
 	CHECK_PIDS+=($!)
-	( export "$@"; DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 timeout 300 \
+	( export "$@"; DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 timeout 600 \
 		bin/buildat -C "$t/client_cache" -D "$t/cu_$n" -s localhost:$SERVER_PORT \
 		-w 640x480 -l 3 -o sound_mute=1 -c - < "$t/$n.cmd" > "$l" 2>&1 ) &
 	CHECK_PIDS+=($!)
@@ -219,6 +223,8 @@ join() # <name> <log> <env>...: a client on weston, commands by "$t/<name>.cmd"
 join boss "$CL" BUILDAT_JOIN_NAME=kitboss BUILDAT_JOIN_CODE=$code \
 	BUILDAT_JOIN_ADMIN="setting open_registration on"
 exec 3> "$t/boss.cmd"
+# (read and write: a pipe whose client has ended already is waited for by none)
+quit() { echo quit 1<> "$t/$1.cmd"; } # <name>
 await "$CL" 0 120 "Joined as kitboss"
 cmd "wait_log_any 30000 server window: the page ntfy" "frames 3" 'click Button "Don'"'"'t add"'
 await "$CL" 0 30 "kit editor: edit rights: yes"
@@ -292,7 +298,7 @@ await "$SL" "$m" 5 "${L}start: a game is on"
 echo "ok: kitcat joined mid-game: watching, framing seat ${S[1]}, start refused"
 # 3. kitbob away on his turn and back
 m=$(mark "$SL")
-echo quit > "$t/bob.cmd"
+quit bob
 await "$SL" "$m" 20 "${L}away kitbob seat 2"
 await "$SL" "$m" 5 "tgame left kitbob by kitbob"
 await "$SL" "$m" 5 "tgame timeout $BOB by kitbob"
@@ -387,7 +393,7 @@ await "$t/cat.log" "$mc" 10 "tgame seats play Bot:1:gone "
 await "$SL" "$m" 5 "tgame round 2 by app"
 echo "ok: the bot ($BOT) removed: gone, timed out at once by app, the value its by"
 m=$(mark "$SL")
-echo quit > "$t/bob.cmd"
+quit bob
 await "$SL" "$m" 20 "${L}away kitbob seat 2"
 await "$SL" "$m" 5 "${L}waits: nobody with a seat is here"
 m=$(mark "$SL")
@@ -397,7 +403,7 @@ tail -c +$((m + 1)) "$SL" | sed '/goes on/q' | grep -qa "tgame timeout" &&
 	fail "a timeout with every seat away ($SL)"
 await "$SL" "$m" 6 "tgame timeout .* by kitbob"
 m=$(mark "$SL")
-echo quit > "$t/bob.cmd"
+quit bob
 await "$SL" "$m" 20 "${L}waits: nobody with a seat is here"
 m=$(mark "$SL")
 set_p order '"random"'
@@ -429,7 +435,7 @@ await "$t/cat.log" "$mc" 10 "tgame seats play kitboss:1:done/2 kitcat:2:acting/1
 none "$SL" "$m" "tgame (all_done|timeout|ended)" "a slow seat ended a round"
 m=$(mark "$SL")
 CAT=$(grep -aoP "tgame by kitcat \K[^ ]+" "$SL" | tail -1)
-echo quit > "$t/cat.cmd"
+quit cat
 await "$SL" "$m" 20 "tgame all_done 1 by app"
 await "$SL" "$m" 5 "tgame all_done 2 by app"
 await "$SL" "$m" 5 "tgame ended over by app"
@@ -443,7 +449,7 @@ await "$t/cat2.log" 0 120 "tgame seats over .*kitcat:"
 m=$(mark "$SL")
 try start kitboss
 await "$SL" "$m" 5 "tgame turn kitcat by kitcat"
-echo quit > "$t/cat.cmd"
+quit cat
 await "$SL" "$m" 20 "${L}away kitcat seat 2"
 m=$(mark "$SL")
 try move kitboss
@@ -534,7 +540,7 @@ set_p time_limit 3
 m=$(mark "$SL") mb=$(mark "$CL")
 try start kitboss
 await "$SL" "$m" 5 "${L}began kitboss, kitcat$"
-echo quit > "$t/cat.cmd"
+quit cat
 await "$SL" "$m" 6 "tgame timeout $BOSS by kitboss"
 said "Waiting for kitcat"
 await "$CL" "$mb" 10 "tgame seats play kitboss:1:done kitcat:2:away!"
@@ -555,7 +561,7 @@ m=$(mark "$SL")
 try start kitboss
 try move kitboss
 await "$SL" "$m" 5 "tgame turn kitcat by kitcat"
-echo quit > "$t/cat.cmd"
+quit cat
 await "$SL" "$m" 20 "tgame left kitcat"
 said "Waiting for kitcat"
 none "$SL" "$m" "tgame (skipped|timeout|all_done)" "kitcat not waited for on her turn"
@@ -582,7 +588,7 @@ try start kitboss
 await "$SL" "$m" 5 "tgame turn kitcat by kitcat"
 await "$SL" "$m" 5 "tgame turn kitboss by kitboss"
 none "$SL" "$m" "tgame said" "the game's own words cleared as a free game began"
-echo quit > "$t/cat.cmd"
+quit cat
 await "$SL" "$m" 20 "tgame left kitcat"
 try move kitboss
 said "Waiting for kitcat"
@@ -634,16 +640,58 @@ try ready kitcat
 try ready kitboss
 await "$SL" "$m" 5 "tgame ready_list 2 by app"
 m=$(mark "$SL")
-echo quit > "$t/cat.cmd"
+quit cat
 await "$SL" "$m" 20 "tgame ready_list 1 by app"
 try start kitboss
 await "$SL" "$m" 5 "${L}began kitboss$"
 m=$(mark "$SL")
 try stop kitboss
+echo "ok: the ready list: start seats the ready alone, by one of them; asked again after a game; who goes away is not ready"
+# (a kit/spawner of players linked to start, as in the templates)
+set_p bots true
+edit '{"op": "place", "type": "kit/spawner", "pos": [10, 1, 0], "params": {"players": true}}'
+SP2=$(grep -oP 'placed kit/spawner \K[0-9]+' <<< "$EDIT")
+[ -n "$SP2" ] || fail "no spawner id in \"$EDIT\""
+edit "{\"op\": \"link\", \"id\": $SP2, \"comp\": 0, \"output\": \"spawned\", \"to\": $T, \"input\": \"start\"}"
+m=$(mark "$SL")
+cmd "event kit_edit {\"op\": \"try\", \"id\": $SP, \"input\": \"spawn\", \"as\": \"kitboss\"}"
+await "$SL" "$m" 10 "kit/bot [0-9]+: knobs: "
+BOT=$(tail -c +$((m + 1)) "$SL" | grep -aoP "kit/bot \K[0-9]+(?=: knobs)" | head -1)
+try start_by kitboss "\"bot:$BOT\""
+await "$SL" "$m" 5 "${L}start: not by .* a bot: those ready start it"
+try start nobody
+await "$SL" "$m" 5 "${L}start: nobody is ready"
+none "$SL" "$m" "${L}began" "a game with nobody ready"
+join cat "$t/cat7.log" BUILDAT_JOIN_NAME=kitcat BUILDAT_JOIN_CREATE=
+await "$SL" "$m" 120 "${L}start: not by kitcat who is not ready"
+try ready kitboss
+try ready kitcat
+await "$SL" "$m" 5 "tgame ready_list 3 by app"
+try start nobody
+await "$SL" "$m" 5 "${L}began kitboss, kitcat$"
+echo "ok: ready: no start by a bot nor by the app with nobody ready; by the app with some, people before bots"
+# (left out at the start, away and back: watching still; a newcomer is seated)
+try stop kitboss
+set_p late '"seat"'
+try ready kitboss
+m=$(mark "$SL")
+try start kitboss
+await "$SL" "$m" 5 "${L}began Bot, kitboss$"
+await "$CL" 0 5 "tgame seats play Bot:1:[^ ]+ kitboss:2:[^ ]+ kitcat:0:watching"
+mb=$(mark "$CL")
+quit cat
+await "$CL" "$mb" 20 "tgame seats play Bot:1:[^ ]+ kitboss:2:[^ ]+$"
+join cat "$t/cat8.log" BUILDAT_JOIN_NAME=kitcat BUILDAT_JOIN_CREATE=
+await "$t/cat8.log" 0 120 "tgame seats play Bot:1:[^ ]+ kitboss:2:[^ ]+ kitcat:0:watching"
+none "$SL" "$m" "${L}late" "kitcat, not ready at the start, seated as she came back"
+join bob "$t/bob9.log" BUILDAT_JOIN_NAME=kitbob BUILDAT_JOIN_CREATE=
+await "$SL" "$m" 120 "${L}late kitbob seat 1"
+quit bob
+quit cat
 set_p who '"chairs"'
+m=$(mark "$SL")
 try ready kitboss
 await "$SL" "$m" 5 "${L}ready: with who chairs those who sit play"
-set_p who '"everyone"'
-echo "ok: the ready list: start seats the ready alone, by one of them; asked again after a game; who goes away is not ready"
-for n in boss; do echo quit > "$t/$n.cmd"; done
+echo "ok: late: who was not ready at the start watches on once back; a newcomer has the bot's seat"
+quit boss
 echo "PASS: kit/table: seats by seat_type in join (kept across Stop and Play), name and random order, turns in order with next, a timeout, a latecomer watching, away and back, a bot gone, everyone away, a replaced game, stop over and rounds over, own pace and act (free), the frames on kit/controls, its outputs to the game's types only ($t)"

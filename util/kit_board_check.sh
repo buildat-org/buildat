@@ -39,7 +39,7 @@
 #  13. chess and a hex board: [KIT_TABLE_READY] who is ready, by a button each,
 #      Start by the ready alone, the others watch; [KIT_TABLE_START_WHO] start with
 #      a list; no dots; a tap beside the board confirms, by mouse and finger, not
-#      a drag; confirm_after's clock at the tick, still after; the take-back's
+#      a drag, one where cells meet or one that lets another go; confirm_after's clock at the tick, still after; the take-back's
 #      arrow over a tall piece.
 # The server is started again between parts a (1-3), b (4-5), d (9-10), e (11),
 # f (13) and c (6-8);
@@ -1302,6 +1302,11 @@ elif part == "f":
     a = play([{"wait": 0.5}])
     assert "You are watching this game" in a, a
     call("play_leave")
+    # (the game's own ready buttons: Kit's New game stays)
+    set_p(table, {"ready_buttons": False}, 3)
+    srv.mark()
+    boss.cmd("frames 20", 'click Button "New game"')
+    srv.wait(log + "ended stopped")
     ok("who is ready: a button each, the names, Start by the ready alone; the others watch; asked again after")
     # (start's own list of who is to play)
     call("try_input", {"id": table, "input": "stop"})
@@ -1319,6 +1324,12 @@ elif part == "f":
     srv.mark()
     call("try_input", {"id": table, "input": "start", "value": 7})
     srv.wait(log + "began kitboss, kitbob$")
+    for v in {}, [], [3, "red"]: # (no by in it)
+        call("try_input", {"id": table, "input": "stop"})
+        srv.mark()
+        call("try_input", {"id": table, "input": "start", "value": v})
+        srv.wait(log + "start: its value is no list of bys")
+        srv.wait(log + "began kitboss, kitbob$")
     ok("start with a list seats those alone, else everybody; a wrong by and too few said")
     # (the dots; none by the setting, what is under a drag marked all the same)
     boss.fit()
@@ -1363,6 +1374,12 @@ elif part == "f":
     boss.drag(list(boss.px(beside)), [boss.px(beside)[0] + 90, boss.px(beside)[1]])
     boss.shot("near") # (its taps done: cmd only queues)
     assert "?2,2" in state(table, "kit/board")["pieces"], "confirmed by a drag"
+    boss.tap((0, 0)) # (where four empty cells meet: no tint there)
+    boss.shot("near")
+    assert "?2,2" in state(table, "kit/board")["pieces"], "confirmed by a tap where cells meet"
+    boss.tap("5,2", beside) # (another picked: let go)
+    boss.shot("near")
+    assert "?2,2" in state(table, "kit/board")["pieces"], "confirmed by the tap that let another go"
     boss.tap(beside)
     srv.wait("local/steps %d: moved to 2,3" % table)
     until(lambda: max(abs(a - b) for a, b in zip(tint(boss, "beside_done"), plain)) < 6, "the tint gone")
@@ -1376,6 +1393,13 @@ elif part == "f":
     bob.drag(p, [p[0] + 90, p[1] + 40])
     bob.shot("near") # (its taps done: cmd only queues)
     assert "?7,7" in state(table, "kit/board")["pieces"], "confirmed by a pan"
+    bob.tap((0, 0))
+    bob.shot("near")
+    assert "?7,7" in state(table, "kit/board")["pieces"], "confirmed by a finger where cells meet"
+    bob.tap("5,7", flip=True)
+    bob.tap(below)
+    bob.shot("near")
+    assert "?7,7" in state(table, "kit/board")["pieces"], "confirmed by the finger that let another go"
     bob.tap(below)
     srv.wait("local/steps %d: moved to 7,6" % table)
     ok("a tap beside the board confirms, by mouse and finger; not off, not by a drag")
@@ -1399,7 +1423,7 @@ elif part == "f":
     assert n_ == sorted(n_) and n_[-1] > a + 150, "the ring does not empty"
     boss.still("the clock is up")
     until(lambda: ring(boss) == 0, "the ring gone")
-    # (none drawn but a few times a second as it runs)
+    # (none drawn but at its steps as it runs)
     set_p(table, {"confirm_after": 80}, 1)
     call("try_input", {"id": table, "input": "stop"})
     call("try_input", {"id": table, "input": "start"})
@@ -1410,7 +1434,7 @@ elif part == "f":
     boss.cmd("wait_log_absent 1000 never said")
     n_ = int(boss.wait(r"not seen in 1000 ms, (\d+) frames drawn")[1])
     print("    frames in a second of the clock:", n_)
-    assert 2 <= n_ <= 14, n_
+    assert n_ <= 2, n_ # (a step of its 60 is 1.3 s)
     boss.tap("4,3") # (confirmed)
     boss.still("confirmed before its time")
     ok("confirm_after's clock at the tick: empties, to its player alone, no frames after")

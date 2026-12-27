@@ -1802,6 +1802,7 @@ type kit/table state limit_at
 type kit/table state mode
 type kit/table state next
 type kit/table state own | per_player
+type kit/table state passed
 type kit/table state phase | shared
 type kit/table state picked
 type kit/table state ready | shared

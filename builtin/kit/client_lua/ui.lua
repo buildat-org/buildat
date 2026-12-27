@@ -901,7 +901,7 @@ local function own_lift(name, V, x0, x1)
 		-- (one placed in this frame or the last is still there: asked for then,
 		-- each such frame asked for another, two or four a second at rest)
 		if hotbar_lift[1] > lift and magic.time.frameNumber - hotbar_lift[3] > 1 then
-			M.wake(0.502 - (now - hotbar_lift[2]) / 1e6)
+			M.wake(0.502 - (now - hotbar_lift[2]) / 1e6, "ui")
 		end
 		lift = math.max(lift, hotbar_lift[1])
 	end
@@ -1615,7 +1615,7 @@ local function frame_view(r, u, id, tg)
 		r.v3d:QueueUpdate()
 		d.at, d.n = now, d.n + 1
 	elseif r.vis then
-		M.wake(d.at + 1 / fps - now) -- (what this frame changed)
+		M.wake(d.at + 1 / fps - now, "ui") -- (what this frame changed)
 	end
 	if key ~= d.key then
 		d.key = key
@@ -1977,7 +1977,7 @@ local function emphasis(r, u, now, frame)
 		s, op = s * (1 + 0.06 * p), op * (1 - 0.4 * p)
 	end
 	if m.what or pulse then
-		M.wake()
+		M.wake(nil, "ui")
 	end
 	-- (a panel's contents can't grow with it)
 	if r.kind == "panel" then
@@ -2193,7 +2193,7 @@ local function update()
 					if r.set_at and now - r.set_at >= clear then
 						value = nil
 					elseif r.set_at then
-						M.wake(clear - (now - r.set_at))
+						M.wake(clear - (now - r.set_at), "ui")
 					end
 				end
 				-- [KIT_GOALS] a goal with no line
@@ -2231,7 +2231,7 @@ local function update()
 			-- ([KIT_STILL_FRAMES] its next tenth)
 			if r.counting and r.vis then
 				M.wake(0.102 - ((M.shared_time and M.shared_time() or 0) -
-						tonumber(value.since)) % 0.1)
+						tonumber(value.since)) % 0.1, "ui")
 			end
 			if u.kind == "button" and text == "" and u.action == "pause_menu" then
 				text = "Menu"
@@ -2679,7 +2679,7 @@ local function update()
 				op = (r.on or r.own) and 0.95 or 0.45
 			elseif r.blinking then
 				if r.vis then
-					M.wake((1 - now * 4 % 1) / 4 + 0.002)
+					M.wake((1 - now * 4 % 1) / 4 + 0.002, "ui")
 				end
 				op = ((now * 2) % 1 < 0.5 and 1 or 0.25) *
 						(cp and cp.opacity or 1) * eop
@@ -2843,7 +2843,7 @@ local function update()
 		end
 		r.keys_at = on and (r.keys_at or now) or nil
 		if on and now - r.keys_at < wait then
-			M.wake(wait - (now - r.keys_at))
+			M.wake(wait - (now - r.keys_at), "ui")
 		elseif on and (not page or id == up) then
 			page = id
 		end

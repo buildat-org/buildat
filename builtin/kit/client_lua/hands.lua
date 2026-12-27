@@ -347,7 +347,7 @@ magic.SubscribeToEvent("Update", function()
 		end
 	end
 	if digging or hold.on then
-		M.wake()
+		M.wake(nil, "hands")
 	end
 	local f = M.dig_progress()
 	set_crack(f and digging.cell, f and math.min(CRACK_FRAMES - 1,
@@ -628,7 +628,7 @@ local function view_update()
 	V.node.rotation = rot
 	V.flash.enabled = t - V.flash_at < 0.06
 	if sw or kk < 1 or R.drawing then
-		M.wake()
+		M.wake(nil, "hands")
 	end
 end
 
@@ -783,9 +783,9 @@ local function fly()
 		table.remove(splats, 1).node:Remove()
 	end
 	if next(flying) then
-		M.wake()
+		M.wake(nil, "hands")
 	elseif splats[1] then
-		M.wake(splats[1].till - t)
+		M.wake(splats[1].till - t, "hands")
 	end
 end
 
@@ -837,7 +837,7 @@ magic.SubscribeToEvent("Update", function()
 	-- The hotbar again as the held instance's rounds and wear change
 	local ht = M.held_text()
 	if (R.reloading or 0) > now_s() then
-		M.wake(R.reloading - now_s())
+		M.wake(R.reloading - now_s(), "hands")
 	end
 	if ht ~= R.ht then
 		R.ht = ht
@@ -853,7 +853,7 @@ magic.SubscribeToEvent("Update", function()
 	end
 	-- Auto while held, the rest of a burst
 	if (sheet.mode == "auto" and R.down and playing()) or R.burst > 0 then
-		M.wake()
+		M.wake(nil, "hands")
 		if shoot() and R.burst > 0 then
 			R.burst = R.burst - 1
 		end
@@ -950,7 +950,7 @@ end)
 magic.SubscribeToEvent("Update", function()
 	local t = now_s()
 	if t - F.mark_at < 0.25 or t - F.flash_at < 0.4 then
-		M.wake()
+		M.wake(nil, "hands")
 	end
 	if F.marks then
 		local on = t - F.mark_at < 0.25
@@ -992,7 +992,7 @@ magic.SubscribeToEvent("Update", function()
 		F.feed:SetText(table.concat(s, "\n"))
 	end
 	if F.kills[1] then
-		M.wake(F.kills[1].till - t)
+		M.wake(F.kills[1].till - t, "hands")
 	end
 	if F.feed then
 		F.feed.visible = #F.kills > 0 and not M.hud_off()

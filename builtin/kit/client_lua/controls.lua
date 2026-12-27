@@ -1194,7 +1194,7 @@ local function place_moving(rec, node, links, nid)
 	end
 	if not C.link_moved then
 		C.link_moved = true
-		M.wake() -- (seen first by a look ten times a second: moving_tick())
+		M.wake(nil, "movers") -- (seen first by a look ten times a second: moving_tick())
 	end
 	rec.lk = links
 	local r = rec.rest
@@ -1232,9 +1232,9 @@ function M.moving_tick()
 	-- ([KIT_STILL_FRAMES] what the frame before moved; all at rest: looked at
 	-- ten times a second, a track may wait and go on)
 	if C.link_moved then
-		M.wake()
+		M.wake(nil, "movers")
 	elseif C.may_go then
-		M.wake(0.1)
+		M.wake(0.1, "movers")
 	end
 	C.link_moved = false
 	if not next(C.links) and not next(C.gone_nodes or {}) and not C.were_moving then
@@ -1456,7 +1456,7 @@ local function effects(dt)
 	local glitch = math.max(tonumber(par.glitch) or 0, C.glitch_s > 0 and
 			C.glitch / C.glitch_s or 0)
 	if C.flash > 0 or C.glitch > 0 or glitch > 0.001 then
-		M.wake()
+		M.wake(nil, "controls")
 	end
 	local on = ta > 0.001 or vig > 0.001 or blur > 0.001 or glitch > 0.001
 	if on ~= C.rp_on then

@@ -1,5 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
+# tier: quick
+# cost: ~1s (2026-12-27)
+# always: yes
 # Reads every runner and says which of them cannot fail -- the contract
 # in check_lib.sh, checked statically ([CI_RUNS] (1)).
 #
@@ -14,6 +17,8 @@
 #   util/check_contract.sh
 set -u
 cd "$(dirname "$0")/.."
+# (checks_in_docker.sh's tree is an archive)
+git rev-parse --git-dir > /dev/null 2>&1 || { echo "SKIP: not a git tree"; exit 77; }
 python3 - <<'PY'
 import os, re, sys, subprocess
 bad = []
