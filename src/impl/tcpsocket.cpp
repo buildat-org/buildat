@@ -125,6 +125,13 @@ bool set_nonblocking_fd(int fd, bool on)
 #endif
 }
 
+bool send_at_once_fd(int fd)
+{
+	const int on = 1;
+	return setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const char*)&on,
+			sizeof on) == 0;
+}
+
 ss_ connect_wait(int fd, const struct sockaddr *addr, size_t addrlen,
 		int timeout_ms)
 {

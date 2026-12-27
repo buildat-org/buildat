@@ -44,6 +44,10 @@ namespace interface
 
 	// A socket made non-blocking (on) or blocking again
 	bool set_nonblocking_fd(int fd, bool on);
+
+	// What is sent goes at once, not after the answer to what went before
+	// (Nagle): a close with something unread throws away what still waits
+	bool send_at_once_fd(int fd);
 	// connect() made non-blocking and waited on for timeout_ms at most: ""
 	// when connected, else why not, the server's sandbox refusing the port
 	// named. The socket is left non-blocking. The web's is a WebSocket,
