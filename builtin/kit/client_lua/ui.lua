@@ -522,7 +522,8 @@ local function make(r, id, parent, in_panel)
 	local shapes = u.style ~= "plain"
 	if u.kind == "button" then
 		el = parent:CreateChild("Button")
-		if shapes then
+		-- ([KIT_UI_BUTTON_CLEAR] a plain one of background "none": see-through)
+		if shapes or u.background == "none" then
 			el.color = magic.Color(0, 0, 0, 0)
 		else
 			el.defaultStyle = K.STYLE

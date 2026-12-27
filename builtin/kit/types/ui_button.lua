@@ -14,7 +14,9 @@
 -- kit/mute_button is one top right. A press counts only
 -- while it is on that player's screen, within their acts a second (as
 -- an action's). Where, who sees it and "show", "hide" and "toggle" as
--- kit/ui_text's ([KIT_HUD_STYLE] its `style`, colours and sizes too).
+-- kit/ui_text's ([KIT_HUD_STYLE] its `style`, colours and sizes too;
+-- [KIT_UI_BUTTON_CLEAR] "plain" is the client's own button look, and with
+-- `background` "none" see-through: the label alone, still pressed).
 -- [KIT_HUD_BUTTONS_MOUSE_LOOK] Out of a panel it is drawn only on a
 -- touchscreen or with a free pointer (top-down): in mouse look nothing
 -- could click it, an action's key or a panel (which frees the pointer,
@@ -107,7 +109,7 @@ return {
 			width = "Its width in percent of the screen's shorter side (0: the label's).",
 			height = "Its height in percent of the screen's shorter side (0: the label's).",
 			size = "The label's text size in percent of the screen's shorter side.",
-			style = "shapes: a background and a border round the label; plain: the label alone.",
+			style = "shapes: a background and a border round the label; plain: the client's own button look, or with background none the label alone.",
 			color = "The label's colour, as #rrggbb.",
 			background = "The background's colour, as #rrggbbaa, or none.",
 			border = "The border's colour, as #rrggbbaa, or none.",
