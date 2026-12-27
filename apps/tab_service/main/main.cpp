@@ -248,6 +248,7 @@ struct Module: public interface::Module
 	sm_<ss_, Used> m_used; // by game, today
 	sm_<ss_, int64_t> m_used_from; // by the host's address and network, today
 	int64_t m_report_s = 0;
+	ss_ m_report; // the last one counted
 	std::ofstream m_log; // the day's
 	int64_t m_failed_s = 0; // when a failed event was last logged
 
@@ -311,6 +312,8 @@ struct Module: public interface::Module
 			m_relay_day = std::max((int64_t)0, jint(v, "day_bytes"));
 		if(v.is_object() && jstr(v, "month") == m_month)
 			m_relay_month = std::max((int64_t)0, jint(v, "month_bytes"));
+		if(v.is_object())
+			m_report = jstr(v, "report");
 		read_settings();
 	}
 
@@ -992,18 +995,22 @@ struct Module: public interface::Module
 		v.set("servers", servers);
 	}
 
-	// {relay, use: [{game, bytes}]}: bytes since the report before. The
-	// answer: the games to cut, or "all", and the caps to go on by when
-	// this does not answer
+	// {report, use: [{game, bytes}]}: bytes since the report before. One
+	// whose answer was lost comes again, with the same name, and is not
+	// counted twice. The answer: the games to cut, or "all", and the caps
+	// to go on by when this does not answer
 	json::Value relay_usage(const json::Value &m)
 	{
 		const json::Value &use = m.get("use");
 		json::Value cut = json::array();
+		const ss_ report = jstr(m, "report");
+		const bool again = !report.empty() && report == m_report;
+		m_report = report;
 		int64_t total = 0;
 		for(unsigned i = 0; use.is_array() && i < use.size(); i++){
 			const ss_ game = jstr(use.at(i), "game");
-			const int64_t bytes = std::min(std::max(jint(use.at(i), "bytes"),
-					(int64_t)0), (int64_t)1 << 40);
+			const int64_t bytes = again ? 0 : std::min(std::max(
+					jint(use.at(i), "bytes"), (int64_t)0), (int64_t)1 << 40);
 			if(!is_game(game))
 				continue;
 			total += bytes;
@@ -1049,6 +1056,7 @@ struct Module: public interface::Module
 		v.set("day_bytes", m_relay_day);
 		v.set("month", m_month);
 		v.set("month_bytes", m_relay_month);
+		v.set("report", m_report);
 		if(!interface::fs::write_file(m_dir+"/relay.json", v.stringify()+"\n"))
 			log_w(MODULE, "Could not write %s/relay.json", cs(m_dir));
 	}

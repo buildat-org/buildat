@@ -540,8 +540,8 @@ for g in gs:
 step("6. the relay and the operator")
 sv.settings(relay_game_mb_day=100, relay_address_mb_day=150, relay_mb_day=1000)
 MB = 1 << 20
-def use(*l):
-	s, b = get("/v1/relay/usage", RELAY, {"relay": "a", "use": [{"game": g, "bytes": n} for g, n in l]})
+def use(*l, report=""):
+	s, b = get("/v1/relay/usage", RELAY, {"report": report, "use": [{"game": g, "bytes": n} for g, n in l]})
 	assert s == 200, (s, b)
 	b = json.loads(b)
 	assert b["caps"]["relay_mb_day"] == 1000
@@ -554,7 +554,8 @@ def servers():
 	assert ice.get("relay_why") == acc.get("relay_why") and ("until" in acc) == ("relay_why" not in acc)
 	return acc.get("relay_why", "")
 assert use((h.game, 99 * MB), ("nonsense", 5), (h.game, -50 * MB)) == [] and servers() == ""
-assert use((h.game, 2 * MB)) == [h.game] and servers() == "relay_game_cap"
+for i in range(2): # sent again as its answer was lost: the same answer, counted once
+	assert use((h.game, 2 * MB), report="one") == [h.game] and servers() == "relay_game_cap"
 h3tok = token()
 h3 = hosting("192.0.2.1", h3tok, relay=True) # another game of the same host
 assert use((h3.game, 60 * MB)) == [h3.game]
@@ -615,8 +616,8 @@ sv.later(8 * 86400)
 until(lambda: not [f for f in logs if os.path.exists(f)], "the old logs removed")
 
 step("7. restarted")
+use((h.game, MB), report="two")
 n = json.load(open(data + "/relay.json"))
-sv.settings()
 sv.stop()
 h.want("closed")
 sv.start()
@@ -626,6 +627,10 @@ h = hosting("192.0.2.1", tok)
 finish(h, g, introduce(h, g)[0])
 r = stats()["relay"]
 assert r["month_bytes"] == n["month_bytes"] and r["day_bytes"] == n["day_bytes"], (r, n)
+use((h.game, MB), report="two")
+assert stats()["relay"]["day_bytes"] == n["day_bytes"]
+use((h.game, MB), report="three")
+assert stats()["relay"]["day_bytes"] == n["day_bytes"] + MB
 sv.stop()
 with open(data + "/relay.json", "w") as f:
 	f.write('{"day": 1')
