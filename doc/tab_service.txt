@@ -234,7 +234,8 @@ without its reports there is no relay. Its settings, JSON:
      "state": "/var/lib/tab-relay/state.json"}
 
 As a service of systemd, /etc/systemd/system/tab-relay-helper.service, with
-the settings in /etc/tab-relay.json, root's, mode 600:
+the program (util/relay_helper.py here and in the server's archives) in
+/usr/local/lib and the settings in /etc/tab-relay.json, root's, mode 600:
 
     [Unit]
     Description=Counts and caps what the relay carries
