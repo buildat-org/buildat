@@ -410,6 +410,7 @@ local function own_clock(c, by)
 	local s = c.params.confirm and c.params.confirm_after or 0
 	if s > 0 and (row_by(c.board, by) or not table_of(c.board)) then
 		c:after(s, "own", {player = by})
+		c.state.own_due[by] = {at = c.now + s, s = s}
 	end
 end
 
@@ -586,7 +587,7 @@ return {
 			each_seat = "Every seat has a board of its own like this one: a cell is \"3,2 1\" (x, y, seat).",
 			hide_moves = "With each_seat and everyone acting at once: a seat's moves are hidden from the others till all are done (all_done), and what they took from a supply. What goes onto a spot of nobody's is seen.",
 			confirm = "A piece moved by hand lies there until its player taps it to confirm: only then the move is made.",
-			confirm_after = "With confirm: seconds from a player's own last tap or move till what they laid is confirmed for them; each one starts it anew. 0: they confirm it, or the kit/table's time_limit does.",
+			confirm_after = "With confirm: seconds from a player's own last tap or move till what they laid is confirmed for them; each one starts it anew. What is left is shown to them alone, by the ring of the tick at the piece as it empties. 0: they confirm it, or the kit/table's time_limit does.",
 			on_timeout = "What this board does at the kit/table's timeout (its time_limit) for a player with nothing laid: random (a random move) or laid (none is made for them). Whether a player who is away is timed out, skipped or waited for is the kit/table's away.",
 			take_back = "With a kit/table where all act at once (mode all, or free by act): a player who is done may change their mind while others are not yet done. A tap on the piece they moved last (it has a small arrow on it) puts it back where it was; with confirm it can then be moved on or confirmed anew. Not a move that took a piece or showed a new face; the rules may refuse it (may_move, does \"undo\").",
 		},
@@ -632,6 +633,8 @@ return {
 		-- (confirm: what each player laid, client_lua/board.lua's head)
 		laid = {default = {}}, -- {[by] = its id}
 		own_laid = {default = {}, per_player = true, secret = true},
+		-- (confirm_after: when each player's own time is up, by c.now, and how long it is)
+		own_due = {default = {}, per_player = true, secret = true},
 		-- (take_back: each player's own last move, last() above)
 		last = {default = {}, per_player = true, secret = true},
 		n = {default = 0},

@@ -799,6 +799,88 @@ local function undoable(e)
 	end
 end
 
+-- The piece this player laid (confirm), waiting: its id; nil: none
+local function laid(e)
+	local l = e:shown("own_laid")
+	l = type(l) == "table" and l.piece or nil
+	return l and e.P[l] and e.P[l].was and l or nil
+end
+
+-- [KIT_BOARD_CLOCK_SHOWN] What is left of this player's own time to confirm what
+-- they laid (confirm_after), 1 to 0; nil: it does not run
+-- simplified: after a restart of the server the game's time is another than the
+-- one it was told in: not shown then, till their next tap
+local function own_left(e)
+	local v, now = e:shown("own_due"), K.shared_time()
+	local left = now and type(v) == "table" and v.at and laid(e) and live(e) and v.at - now
+	return left and left > 0 and left < v.s + 0.5 and math.min(1, left / v.s) or nil, v
+end
+
+local function draw_ticks(e)
+	-- (laid tentatively: a tick at it, over all; the player's last move that a tap
+	-- takes back: an arrow round to the left)
+	local t, tall = {}, 0
+	local c, seat, mine, left = e.b.cell, my_seat(e), undoable(e), own_left(e)
+	local own = left and laid(e)
+	for id, p in pairs(e.P) do
+		local o = (p.was or id == mine) and e.b:info(p.spot)
+		tall = o and math.max(tall, (p.hi - p.lo) * 1.05) or tall
+		if o and (o.seat == 0 or o.seat == seat) then
+			local x, z, _, s = spot_at(e, p.spot)
+			local k = 0.21 * c * s
+			x, z = x + 0.3 * c * s, z + 0.3 * c * s
+			t[#t + 1] = {at = {x, z}, r = (id == own and 1.5 or 1.18) * k, sides = 24, y = 0,
+				color = id == own and "#30343c" or "#ffffff"}
+			if id == own then -- (from the top, as a clock's hand goes: what is left)
+				local l = {}
+				ring(l, 0, 0, 1.12 * k, 1.42 * k, 0.004, "#ffffff", 90, 90 + 360 * left)
+				for _, m in ipairs(l) do
+					turn_pts(m, x, z, e.view, 1)
+					t[#t + 1] = m
+				end
+			end
+			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = p.was and "#2f9e5c" or "#4a5568"}
+			if not p.was then
+				-- (upright to who looks: e.view)
+				local l = {}
+				ring(l, 0, 0, 0.42 * k, 0.62 * k, 0.008, "#ffffff", -120, 150)
+				l[#l + 1] = {pts = {{-0.86 * k, 0.18 * k}, {-0.02 * k, 0.12 * k}, {-0.58 * k, 0.74 * k}},
+					y = 0.008, color = "#ffffff"}
+				for _, m in ipairs(l) do
+					turn_pts(m, x, z, e.view, 1)
+					t[#t + 1] = m
+				end
+			end
+			for _, w in ipairs(p.was and {{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}} or {}) do
+				local dx, dz = w[3] - w[1], w[4] - w[2]
+				local n = 0.12 / math.sqrt(dx * dx + dz * dz)
+				local nx, nz = -dz * n, dx * n
+				t[#t + 1] = {pts = {{x + (w[1] + nx) * k, z + (w[2] + nz) * k},
+					{x + (w[3] + nx) * k, z + (w[4] + nz) * k}, {x + (w[3] - nx) * k, z + (w[4] - nz) * k},
+					{x + (w[1] - nx) * k, z + (w[2] - nz) * k}}, y = 0.008, color = "#ffffff"}
+			end
+		end
+	end
+	e.ticks.position = V3(0, tall + 0.05, 0)
+	kit.shapes(e.ticks, t)
+end
+
+-- The ring of the tick as it empties: a few times a second while it runs.
+-- Seconds till it is to be drawn next; nil: it stands
+local function tick_clock(e)
+	local left, v = own_left(e)
+	local n = left and math.ceil(left * 60)
+	if n ~= e.left then
+		e.left = n
+		draw_ticks(e)
+	end
+	-- (paused: looked at now and then)
+	local now = K.shared_time()
+	local still = now == e.left_at
+	e.left_at = now
+	return left and (still and 1 or math.max(0.1, math.min(0.25, v.s / 60))) or nil
+end
+
 local function draw_marks(e)
 	local b, l = e.b, {}
 	local c = b.cell
@@ -867,43 +949,8 @@ local function draw_marks(e)
 	if e.hover then
 		round_mark(e.hover, 0.44, 0.5, 0.016, PICK)
 	end
-	-- (laid tentatively: a tick at it, over all; the player's last move that a tap
-	-- takes back: an arrow round to the left)
-	local t, tall = {}, 0
-	local seat, mine = my_seat(e), undoable(e)
-	for id, p in pairs(e.P) do
-		local o = (p.was or id == mine) and b:info(p.spot)
-		tall = o and math.max(tall, (p.hi - p.lo) * 1.05) or tall
-		if o and (o.seat == 0 or o.seat == seat) then
-			local x, z, _, s = spot_at(e, p.spot)
-			local k = 0.21 * c * s
-			x, z = x + 0.3 * c * s, z + 0.3 * c * s
-			t[#t + 1] = {at = {x, z}, r = 1.18 * k, sides = 24, y = 0, color = "#ffffff"}
-			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = p.was and "#2f9e5c" or "#4a5568"}
-			if not p.was then
-				-- (upright to who looks: e.view)
-				local l = {}
-				ring(l, 0, 0, 0.42 * k, 0.62 * k, 0.008, "#ffffff", -120, 150)
-				l[#l + 1] = {pts = {{-0.86 * k, 0.18 * k}, {-0.02 * k, 0.12 * k}, {-0.58 * k, 0.74 * k}},
-					y = 0.008, color = "#ffffff"}
-				for _, m in ipairs(l) do
-					turn_pts(m, x, z, e.view, 1)
-					t[#t + 1] = m
-				end
-			end
-			for _, w in ipairs(p.was and {{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}} or {}) do
-				local dx, dz = w[3] - w[1], w[4] - w[2]
-				local n = 0.12 / math.sqrt(dx * dx + dz * dz)
-				local nx, nz = -dz * n, dx * n
-				t[#t + 1] = {pts = {{x + (w[1] + nx) * k, z + (w[2] + nz) * k},
-					{x + (w[3] + nx) * k, z + (w[4] + nz) * k}, {x + (w[3] - nx) * k, z + (w[4] - nz) * k},
-					{x + (w[1] - nx) * k, z + (w[2] - nz) * k}}, y = 0.008, color = "#ffffff"}
-			end
-		end
-	end
 	kit.shapes(e.marks, l, {lit = true})
-	e.ticks.position = V3(0, tall + 0.05, 0)
-	kit.shapes(e.ticks, t)
+	draw_ticks(e)
 end
 
 -- ---- As the state has it
@@ -1133,13 +1180,6 @@ local function truth(e)
 	draw_marks(e)
 end
 
--- The piece this player laid (confirm), waiting: its id; nil: none
-local function laid(e)
-	local l = e:shown("own_laid")
-	l = type(l) == "table" and l.piece or nil
-	return l and e.P[l] and e.P[l].was and l or nil
-end
-
 -- [KIT_BOARD_DRAG_ONLY] Where one held was, while it is: its look again, dim, on its
 -- spot (none left under others there, nor of a supply)
 local function ghost(e, q)
@@ -1219,7 +1259,7 @@ local part = {
 			draw_marks(e)
 		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" or
 				key == "marks" or key == "labels" or key == "view" or key == "last" or
-				key == "own_laid" then
+				key == "own_laid" or key == "own_due" then
 			-- (all done: the pieces come apart from it, the last view till then)
 			if key == "view" then
 				local v = e:shown("view")
@@ -1263,7 +1303,8 @@ local part = {
 		if step(e, dt) or not e.kids.settled or e.gone then
 			return true
 		end
-		return e.wait and e.wait.t or false
+		local t = tick_clock(e)
+		return e.wait and math.min(e.wait.t, t or 9) or t or false
 	end,
 	on_press = function(e, hit)
 		if not e.b or not live(e) then
