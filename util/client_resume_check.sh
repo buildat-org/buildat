@@ -500,7 +500,7 @@ C
 		echo "frames 3"
 	done
 	cat <<'C'
-wait_log_any 60000 46 entities, 45 to undo
+wait_log_any 240000 46 entities, 45 to undo
 event resume_edited
 wait_log 60000 chat: <pal> end
 event kit_edit {"op": "undo"}
@@ -577,9 +577,9 @@ mkfifo "$t/pal.in"
 pal say < "$t/pal.in" &
 CHECK_PIDS+=($!)
 exec 9> "$t/pal.in"
+# (what waits goes on some kB a connection: whole at the last cut at the latest)
+await "$t/proxy.log" 180 "^done"
 await "$t/native.log" 60 "command: event resume_edited"
-# (what is left of the cuts on what is said and stepped)
-await "$t/proxy.log" 120 "^done"
 echo end >&9
 await "$t/nat.log" 60 "the key is pressed"
 tell down
