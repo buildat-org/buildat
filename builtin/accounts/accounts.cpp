@@ -552,6 +552,16 @@ struct Peer
 	// The account a TOTP key was given to on this connection, after such a
 	// confirm: its first code is taken here only (on_totp())
 	ss_ totp_begun;
+	// [CLIENT_RESUME] Its connection is gone and its client may come back
+	// to it (let_resume()): only while the account has the password it had
+	bool away = false;
+	ss_ resume_hash;
+
+	// What was asked again counts for the connection it was asked on
+	void confirms_end()
+	{
+		confirmed = confirm_error = totp_begun = "";
+	}
 };
 
 struct Module: public interface::Module, public Interface
@@ -690,6 +700,9 @@ struct Module: public interface::Module, public Interface
 		m_server->sub_event(this, Event::t("network:http_request"));
 		m_server->sub_event(this, Event::t("network:client_connected"));
 		m_server->sub_event(this, Event::t("network:client_disconnected"));
+		m_server->sub_event(this, Event::t("network:client_away"));
+		m_server->sub_event(this, Event::t("network:client_back"));
+		m_server->sub_event(this, Event::t("network:resume_ask"));
 		m_server->sub_event(this, Event::t("core:tick"));
 		for(const char *name : {"accounts:owner_token",
 				"accounts:get_hello", "accounts:login",
@@ -712,6 +725,9 @@ struct Module: public interface::Module, public Interface
 				network::NewClient)
 		EVENT_TYPEN("network:client_disconnected", on_client_disconnected,
 				network::OldClient)
+		EVENT_TYPEN("network:client_away", on_client_away, network::OldClient)
+		EVENT_TYPEN("network:client_back", on_client_back, network::NewClient)
+		EVENT_TYPEN("network:resume_ask", on_resume_ask, network::ResumeAsk)
 		EVENT_TYPEN("network:packet_received/accounts:owner_token",
 				on_owner_token, network::Packet)
 		EVENT_TYPEN("network:packet_received/accounts:get_hello",
@@ -850,6 +866,85 @@ struct Module: public interface::Module, public Interface
 		// leave in its queue ahead of the accounts:login that follows, so
 		// an app saves the player at the leave and loads them at the join
 		here_left(client.info.id);
+	}
+
+	// [CLIENT_RESUME] **A client back after its connection was lost, as
+	// the peer it was** (builtin/network/api.h), where the app asked for it
+	bool m_resume = false;
+	void set_resume(bool on)
+	{
+		m_resume = on;
+	}
+
+	// Joined: its client may come back. Not the launcher's own user, who is
+	// known by its connection, and no agent's client or camera (they do not
+	// call this)
+	void let_resume(PeerId id, Peer &peer)
+	{
+		if(!m_resume || is_local(id))
+			return;
+		Account account;
+		if(!peer.guest){
+			if(!get_account(peer.name, account))
+				return;
+			peer.resume_hash = account.hash;
+		}
+		network::access(m_server, [&](network::Interface *inetwork){
+			inetwork->let_resume(id);
+		});
+	}
+
+	void on_client_away(const network::OldClient &client)
+	{
+		auto it = m_peers.find(client.info.id);
+		if(it == m_peers.end())
+			return;
+		it->second.away = true;
+		it->second.confirms_end();
+	}
+
+	void on_client_back(const network::NewClient &client)
+	{
+		auto it = m_peers.find(client.info.id);
+		if(it == m_peers.end())
+			return;
+		it->second.away = false;
+		it->second.confirms_end();
+	}
+
+	// What a login from the new address would be refused for now, before
+	// the client is sent anything
+	void on_resume_ask(const network::ResumeAsk &ask)
+	{
+		auto it = m_peers.find(ask.peer);
+		ss_ why;
+		const bool ok = it != m_peers.end() && !it->second.name.empty() &&
+				m_store;
+		if(ok){
+			Peer &peer = it->second;
+			Account account;
+			peer.address = ask.connection.address;
+			why = banned(peer.guest ? peer.guest_of : peer.name, peer.address);
+			if(why.empty() && !peer.guest && (!get_account(peer.name, account) ||
+					account.hash != peer.resume_hash))
+				why = "The login is no longer valid: log in again";
+			// (one that would now be taken for the launcher's own user)
+			if(why.empty() && is_local(ask.peer))
+				why = "Log in again";
+		}
+		network::access(m_server, [&](network::Interface *inetwork){
+			inetwork->resume_answer(ask.connection.id, ok && why.empty(), why);
+		});
+	}
+
+	// Whether every connection of the name is away: a new login takes the
+	// place with no question asked
+	bool all_away(const ss_ &name)
+	{
+		for(PeerId id : find_peers(name))
+			if(!m_peers[id].away)
+				return false;
+		return true;
 	}
 
 	// The interface
@@ -1311,7 +1406,7 @@ struct Module: public interface::Module, public Interface
 		log_i(MODULE, "%s kicked: %s", cs(it->second.name), cs(why));
 		send(peer, "accounts:kicked", pack(why));
 		network::access(m_server, [&](network::Interface *inetwork){
-			inetwork->disconnect(peer);
+			inetwork->disconnect(peer, why);
 		});
 	}
 
@@ -2253,10 +2348,12 @@ struct Module: public interface::Module, public Interface
 			peer.here_how = how;
 			peer.here_hash = account.hash;
 			peer.here_keep = keep;
-			log_i(MODULE, "%s proved from %s by %s while here already: "
-					"asked to choose", cs(name), cs(peer.address), cs(how));
 			if(!claim_id.sub.empty())
 				send(packet.sender, "accounts:link_result", pack(link_note));
+			if(all_away(name))
+				return here_kick(packet.sender, peer);
+			log_i(MODULE, "%s proved from %s by %s while here already: "
+					"asked to choose", cs(name), cs(peer.address), cs(how));
 			return reply("HERE:"+name);
 		}
 		complete_login(packet.sender, peer, name, keep, how);
@@ -2291,6 +2388,7 @@ struct Module: public interface::Module, public Interface
 		send_links(id, name);
 		network::emit_of_peer(m_server, id, "accounts:login",
 				new Login(id, name));
+		let_resume(id, peer);
 		send_users_to_staff();
 		ntfy_ask(id, name);
 		if(!m_serve_updates.empty() && level(name) >= LV_ADMIN)
@@ -2335,20 +2433,24 @@ struct Module: public interface::Module, public Interface
 			if(!why.empty())
 				return refuse(why);
 		}
-		if(choice == "kick"){
-			const sv_<PeerId> others = find_peers(name);
-			log_i(MODULE, "%s from %s kicks out its other clients (%zu)",
-					cs(name), cs(peer.address), others.size());
-			if(others.empty())
-				return here_kicked(packet.sender);
-			peer.here_leaving.insert(others.begin(), others.end());
-			for(PeerId p : others)
-				kick(p, "Logged in from another client");
-			return;
-		}
+		if(choice == "kick")
+			return here_kick(packet.sender, peer);
 		if(choice != "guest")
 			return;
 		join_guest(packet.sender, peer, name);
+	}
+
+	void here_kick(PeerId id, Peer &peer)
+	{
+		const ss_ name = peer.here_name;
+		const sv_<PeerId> others = find_peers(name);
+		log_i(MODULE, "%s from %s kicks out its other clients (%zu)",
+				cs(name), cs(peer.address), others.size());
+		if(others.empty())
+			return here_kicked(id);
+		peer.here_leaving.insert(others.begin(), others.end());
+		for(PeerId p : others)
+			kick(p, "Logged in from another client");
 	}
 
 	// The other clients a "Kick out the other clients" kicked are gone:
@@ -2440,6 +2542,7 @@ struct Module: public interface::Module, public Interface
 				std::make_pair(ss_(), ss_()), name)));
 		network::emit_of_peer(m_server, id, "accounts:login",
 				new Login(id, name));
+		let_resume(id, peer);
 		send_users_to_staff();
 	}
 
@@ -3023,7 +3126,9 @@ struct Module: public interface::Module, public Interface
 		if(pw.second.size() < MIN_PASSWORD || pw.second.size() > 100)
 			return result("A password must be "+itos((int)MIN_PASSWORD)+
 					" to 100 characters");
-		set_account(name, new_account(pw.second, account.privs));
+		account = new_account(pw.second, account.privs);
+		set_account(name, account);
+		it->second.resume_hash = account.hash;
 		m_store->set("own_password/"+name, "");
 		log_i(MODULE, "%s changed their password", cs(name));
 		result("");

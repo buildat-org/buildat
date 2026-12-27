@@ -201,7 +201,8 @@ framed() # <log> <offset> <entity>
 {
 	await "$1" "$2" 10 "kit: frame(d| blend to) entity $3 (on|from)"
 }
-start_server "$SL" "Listening at" 300 auto \
+# (a cut off guest's place is held, [CLIENT_RESUME]: away to the table after 2 s)
+start_server "$SL" "Listening at" 300 auto env BUILDAT_TABLE_AWAY_S=2 \
 	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 ||
 	fail "the server did not come up ($SL)"
 CHECK_PIDS+=($SERVER_PID)
@@ -525,7 +526,7 @@ await "$SL" "$m" 5 "${L}began guest[0-9]+, kitboss$"
 try move kitboss
 await "$SL" "$m" 5 "${L}done kitboss"
 none "$SL" "$m" "tgame (skipped|all_done)" "the guest here not waited for"
-# (silent, its connection there: waited for as anybody; cut off: gone)
+# (silent, its connection there: waited for as anybody; cut off: away)
 twin=$(pgrep -f -- "-D $t/cu_twin ")
 kill -STOP $twin
 sleep 1
@@ -534,7 +535,7 @@ kill -KILL $twin
 await "$SL" "$m" 20 "tgame skipped player:[0-9]+ by app"
 await "$SL" "$m" 5 "tgame all_done 1 by app"
 none "$SL" "$m" "tgame timeout" "a timeout with away wait"
-echo "ok: away wait: a guest gone for good is skipped, all_done"
+echo "ok: away wait: a guest cut off is skipped, all_done"
 try stop kitboss
 set_p time_limit 3
 m=$(mark "$SL") mb=$(mark "$CL")

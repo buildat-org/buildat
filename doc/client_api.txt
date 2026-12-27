@@ -43,6 +43,8 @@ buildat.has(name) -> bool
     sound_from_samples  magic.Sound:new(), SetFormat, SetData (0.7.10)
     synth_blocks        buildat.synth (0.7.10)
     voice_chat          buildat.voice (0.8.x, [VOICE_CHAT])
+    resume              the client takes a lost connection up again where the
+                        server lets it (0.8.50, [CLIENT_RESUME]); nothing to call
 
 buildat.get_time_us() -> microseconds, a monotonic clock
 buildat.get_local_time() -> day of the year (1..366), hour, minute, second

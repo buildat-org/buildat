@@ -297,6 +297,7 @@ struct Module: public interface::Module
 		// [KIT_INVITE_LINK] the menu's "Invite friends..."
 		accounts::access(m_server, [&](accounts::Interface *a){
 			a->set_invite_links(true);
+			a->set_resume(true);
 		});
 		configure_menu();
 		no_game();

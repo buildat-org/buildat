@@ -2,6 +2,7 @@
 // Copyright 2014 Perttu Ahola <celeron55@gmail.com>
 #pragma once
 #include "core/types.h"
+#include <deque>
 #include <functional>
 
 namespace interface
@@ -198,6 +199,71 @@ namespace interface
 	private:
 		void send_new_types(
 				std::function<void(ss_ &&packet_data, bool droppable)> cb);
+	};
+
+	// **A stream that goes on over another connection** ([CLIENT_RESUME]):
+	// each end numbers the stream's packets from its first, the hello, and
+	// at a resume tells the other how many whole ones it got and of how
+	// many bytes; that other goes on from the next. Both ends count as they
+	// read and write bytes, whatever is in the packets; the bytes are what
+	// shows a count gone wrong. packet_stream.cpp's self_check() cuts a
+	// stream at every byte.
+
+	// What one end has read
+	struct ReceivedPackets
+	{
+		uint64_t packets = 0; // whole ones
+		uint64_t bytes = 0; // of them
+		// The next one's bytes so far, not in the two above
+		size_t partial = 0;
+
+		void take(const char *p, size_t n);
+		// The connection is gone: the part of a packet at the end of what
+		// was read comes again, whole
+		void drop_partial(InputBuffer &buffer);
+
+	private:
+		unsigned char m_header[PacketStream::HEADER_BYTES];
+		size_t m_left = 0;
+	};
+
+	// What one end has written, and what of it the other has not confirmed
+	struct SentPackets
+	{
+		// Off, a packet is counted only
+		bool keep = false;
+
+		// A packet, framing being its bytes that are not the stream's (a
+		// WebSocket frame's header). Kept ones are written as next() gives
+		// them, one add() to one next() while connected
+		void add(const ss_ &packet, size_t framing = 0);
+		const ss_* next();
+		size_t kept_bytes() const { return m_kept_bytes; }
+		// Of what next() has still to give
+		size_t waiting_bytes() const { return m_waiting_bytes; }
+		uint64_t given() const { return m_packets + m_next; }
+		// Over max bytes unconfirmed, all are let go: the stream can go on
+		// after a cut again once the other end has confirmed them
+		void limit(size_t max){
+			if(m_kept_bytes > max && m_waiting_bytes == 0)
+				forget();
+		}
+		void forget();
+		// The other end has got this many: false if that is not possible
+		bool confirm(uint64_t packets);
+		// It goes on from there over a new connection: false if it cannot
+		bool resume(uint64_t packets, uint64_t bytes);
+
+	private:
+		struct Kept {
+			ss_ data;
+			size_t framing;
+		};
+		std::deque<Kept> m_kept;
+		size_t m_next = 0; // of m_kept, what next() gives
+		size_t m_kept_bytes = 0;
+		size_t m_waiting_bytes = 0;
+		uint64_t m_packets = 0, m_bytes = 0; // before m_kept
 	};
 }
 // vim: set noet ts=4 sw=4:

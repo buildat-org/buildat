@@ -215,6 +215,7 @@ void join_invited(PeerId id, Peer &peer, const ss_ &name, bool back)
 			std::make_pair(ss_(), token), name)));
 	network::emit_of_peer(m_server, id, "accounts:login",
 			new Login(id, name));
+	let_resume(id, peer);
 	send_users_to_staff();
 }
 

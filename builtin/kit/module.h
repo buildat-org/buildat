@@ -3484,6 +3484,9 @@ struct Module: public interface::Module, public Interface
 	void actions_held();
 	void on_joined(const network::NewClient &nc);
 	void on_left(const network::OldClient &old);
+	void on_client_away(const network::OldClient &old);
+	void on_client_back(const network::NewClient &nc);
+	void table_runs(const Peer &pe, const ss_ &handler);
 	void leave_round(size_t peer, bool gone);
 	void set_peer(size_t peer, const ss_ &app_name, const ss_ &app_scene,
 			double x, double y, double z);

@@ -143,6 +143,8 @@ namespace kit {
 		sub(m_server, "kit:use_through", &Module::on_use);
 		sub(m_server, "kit:edit_through", &Module::on_edit);
 		sub(m_server, "network:client_disconnected", &Module::on_left);
+		sub(m_server, "network:client_away", &Module::on_client_away);
+		sub(m_server, "network:client_back", &Module::on_client_back);
 		sub(m_server, "network:client_connected", &Module::on_joined);
 		// [KIT] stage 4h: a body's inputs, a seat left
 		sub(m_server, "network:packet_received/kit:input", &Module::on_input);

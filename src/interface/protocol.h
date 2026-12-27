@@ -5,6 +5,7 @@
 #include "core/version.h"
 #include "interface/aitta.h"
 #include "interface/record.h"
+#include "interface/sha256.h"
 #include <cereal/types/vector.hpp>
 
 namespace interface
@@ -31,7 +32,59 @@ namespace interface
 			"sound_from_samples", // 0.7.10, [SOUND_FROM_SAMPLES]
 			"synth_blocks", // 0.7.10, [SYNTH_BLOCKS]
 			"voice_chat", // 0.8.x, [VOICE_CHAT]: buildat.voice
+			"resume", // 0.8.50, [CLIENT_RESUME]: below
 		};
+	}
+
+	// **A connection taken up again** ([CLIENT_RESUME], the feature
+	// "resume"): a peer the server lets do it, logged in, is given
+	// network:resume_token; the server keeps such a peer for hold_ms once
+	// its connection is gone, and a new connection that shows the token goes
+	// on with the old one's stream, both ways, from the first packet the
+	// other end did not get (PacketStream's ReceivedPackets and
+	// SentPackets). Every field below is a u64, least byte first; a packet
+	// of another length is refused.
+	//   network:resume_token  s->c  peer, hold_ms, then the token
+	//   network:got           both  packets got: as a token comes, and each
+	//                               RESUME_GOT_BYTES
+	// On the new connection, whose hello has RESUMING among its features,
+	// the client's second packet and the server's answer, the last ones
+	// that are the new connection's own:
+	//   network:resume        c->s  peer, n, packets got, bytes got, then
+	//                               resume_proof(): n is higher than any
+	//                               before, so that a proof is good once
+	//   network:resumed       s->c  packets got, bytes got
+	// or network:goodbye with why not, and nothing more.
+	//   network:leaving       c->s  empty: the client leaves for good
+	static const char *const RESUMING = "resuming";
+	static const size_t RESUME_TOKEN_BYTES = 32;
+	static const size_t RESUME_GOT_BYTES = 64 * 1024;
+
+	static inline ss_ u64s(const sv_<uint64_t> &v)
+	{
+		ss_ r;
+		for(uint64_t x : v)
+			for(int i = 0; i < 8; i++)
+				r += (char)(x >> (8 * i) & 0xff);
+		return r;
+	}
+
+	// n of them and `more` bytes after: false for any other length
+	static inline bool read_u64s(const ss_ &data, size_t n, size_t more,
+			sv_<uint64_t> *v)
+	{
+		if(data.size() != n * 8 + more)
+			return false;
+		v->assign(n, 0);
+		for(size_t i = 0; i < n * 8; i++)
+			(*v)[i / 8] |= (uint64_t)(uint8_t)data[i] << (8 * (i % 8));
+		return true;
+	}
+
+	// All of it but itself, so that a count cannot be changed on the way
+	static inline ss_ resume_proof(const ss_ &token, const ss_ &fields)
+	{
+		return sha256::hmac(token, fields);
 	}
 
 	struct Hello

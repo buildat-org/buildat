@@ -359,7 +359,10 @@ packet streaming. Today there is one queue
 per peer with one send policy; channels with their own policies, and a
 transport after TCP (ENet with a Noise handshake), are designed but not
 built. A peer that sends nothing for 60 s is dropped,
-so a client with nothing to say sends network:keepalive. A game on the LAN
+so a client with nothing to say sends network:keepalive. A client whose
+connection is lost takes it up again over a new one where the app lets it:
+each end counts the packets it got, and the other goes on from the next
+([CLIENT_RESUME]; doc/server_api.txt). A game on the LAN
 is found without its address: a server announces itself every 2 s to a
 UDP multicast group, and the launcher lists what it hears
 ([LAN_DISCOVERY]).
