@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: quick
 # ci
-# cost: 35s (2026-12-27)
+# cost: 45s (2026-12-27)
 # covers: apps/tab_service/** builtin/network/network.cpp
 # [TAB_HOST] apps/tab_service, the introduction service of games in a tab
 # (doc/tab_service.txt), with made-up hosts and guests over WebSockets on
@@ -18,7 +18,7 @@
 #      the same of a game that never was.
 #   5. 450 silent connections beside an honest pair; a host that reads
 #      nothing.
-#   6. The relay's switch, caps and reports, the operator's paths, what is
+#   6. The relay's switch, caps and reports (none for a while: no relay), the operator's paths, what is
 #      logged and kept.
 #   7. The service restarted, once with a broken relay.json; and an
 #      X-Forwarded-For nobody trusts.
@@ -231,6 +231,7 @@ Ws(new()).want("closed", why="origin")
 Ws(new(), origin=None).none()
 assert get("/v1/stats", "")[0] == get("/v1/stats", STATS)[0] == 403
 assert get("/v1/relay/usage", "", {"use": []})[0] == 403
+assert json.loads(get("/v1/health")[1]) == {"ok": True, "relay": "none"}
 sv.settings()
 for o in "https://play.test.evil.test", "http://play.test", "null":
 	Ws(new(), origin=o).want("closed", why="origin")
@@ -553,6 +554,19 @@ def servers():
 	assert len(ice["servers"]) == len(acc["servers"]) == (1 if "relay_why" in acc else 2)
 	assert ice.get("relay_why") == acc.get("relay_why") and ("until" in acc) == ("relay_why" not in acc)
 	return acc.get("relay_why", "")
+def state():
+	r = stats()["relay"]["state"]
+	assert json.loads(get("/v1/health")[1]) == {"ok": True, "relay": r}
+	return r
+SILENT, AGAIN = "sends no good report", "Relay credentials are given again"
+# None has come yet: nobody would cap the relay
+assert state() == "unreported" and servers() == "relay_off" and sv.text().count(SILENT) == 1
+hosting(new(), token(), relay=False).close()
+assert get("/v1/relay/usage", RELAY, {"use": 5})[0] == get("/v1/relay/usage", RELAY, [1])[0] == 400
+assert get("/v1/relay/usage", RELAY, {"use": [], "ok": False})[0] == 200 # the helper is there, and blind
+assert state() == "unreported" and "report_age" not in stats()["relay"]
+assert use() == [] and state() == "on" and servers() == ""
+until(lambda: AGAIN in sv.text(), "said")
 assert use((h.game, 99 * MB), ("nonsense", 5), (h.game, -50 * MB)) == [] and servers() == ""
 for i in range(2): # sent again as its answer was lost: the same answer, counted once
 	assert use((h.game, 2 * MB), report="one") == [h.game] and servers() == "relay_game_cap"
@@ -636,6 +650,18 @@ with open(data + "/relay.json", "w") as f:
 	f.write('{"day": 1')
 sv.start("-T", "127.0.0.2") # not where these come from
 assert open(data + "/relay.json.broken").read() == '{"day": 1' and "relay.json cannot be read" in sv.text()
+assert state() == "on" # for the first 30 s
+sv.fast(lambda: until(lambda: state() == "unreported", "no report since the start"))
+assert use() == [] and state() == "on" and stats()["relay"]["report_age"] < 60
+sv.fast(lambda: until(lambda: stats()["relay"]["report_age"] > 120, "2 minutes"), 60)
+assert state() == "on"
+sv.fast(lambda: until(lambda: state() == "unreported", "3 minutes without a report"), 60)
+assert 180 <= stats()["relay"]["report_age"] < 240
+until(lambda: sv.text().count(SILENT) == 2 and sv.text().count(AGAIN) == 1, "said each time")
+written(json.dumps({k: v for k, v in base.items() if k != "relay_key"}), "There is no relay_key")
+assert state() == "on"
+sv.settings(relay_mb_day=1000)
+assert state() == "unreported" and use() == [] and state() == "on"
 l = [Ws(new()) for i in range(33)]
 assert [w.status for w in l] == [101] * 32 + [503]
 for w in l:

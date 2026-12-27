@@ -12,7 +12,7 @@ by coturn's command line the sessions of the games the service answers with.
      "cli_password": "...", "log": "/var/log/turnserver/turn.log",
      "state": "/var/lib/tab-relay/state.json"}
 
-    also "cli_port" (5766), "every" (10, seconds), "log_mb" (16)
+    also "cli_port" (5766), "every" (10, seconds, at most 60), "log_mb" (16)
 
 The log and not the command line: that shows a session's bytes up to its last
 request only, and nothing of one that has ended. The log has them all, each
@@ -66,6 +66,8 @@ def settings(path):
 	for k in "cli_port", "every", "log_mb":
 		if type(s[k]) is not int or not 1 <= s[k] <= 65535:
 			raise Failed(f"{k} is not a number from 1 to 65535")
+	if s["every"] > 60:
+		raise Failed("every is over 60: the service stops the relay when it hears nothing for 3 minutes")
 	u = urllib.parse.urlsplit(s["service"])
 	try:
 		local = u.hostname == "localhost" or ipaddress.ip_address(u.hostname or "").is_loopback
@@ -129,6 +131,7 @@ class Helper:
 		self.day = self.today()
 		self.live = {} # by session, its game
 		self.bytes = {} # by game, not in a report yet; those of h and g, so twice
+		self.odd = False # the last usage line was not as it should be
 		self.report = None # sent until it is answered, as it was: {report, use}
 		self.caps = {"relay_game_mb_day": 2048, "relay_mb_day": 40960}
 		# By what it is about: since when, and when it was last said. What
@@ -189,6 +192,7 @@ class Helper:
 	def line(self, line):
 		m = USAGE.fullmatch(line)
 		if m:
+			self.odd = False
 			n = int(m[2]) + int(m[3])
 			g = re.fullmatch(GAME, m[1])
 			if g:
@@ -208,6 +212,7 @@ class Helper:
 		elif STARTED.match(line):
 			self.live = {} # the numbers begin again
 		elif re.match(HEAD + rb"(peer usage|allocation (new|refreshed|delete))", line):
+			self.odd = True
 			self.trouble("lines", "some are not as they should be: another version of coturn, "
 				"which this does not count right?", 0)
 
@@ -222,6 +227,7 @@ class Helper:
 			self.line(line)
 
 	def read(self):
+		"""Whether what is relayed is being counted"""
 		path, old = self.s["log"], self.s["log"] + ".1"
 		try:
 			for p in (old, path) if not self.f and self.ino else ():
@@ -230,9 +236,8 @@ class Helper:
 			if self.f:
 				self.lines()
 			if not os.path.exists(path):
-				if not self.f:
-					raise Failed("coturn's log is not there: nothing is counted")
-				return # renamed, and coturn has had nothing to write since
+				# When it was renamed, coturn makes a new one in a second
+				raise Failed("coturn's log is not there: nothing is counted")
 			if os.stat(path).st_ino != self.ino:
 				if self.f:
 					# coturn closes the old one before it makes the new
@@ -249,19 +254,21 @@ class Helper:
 			elif os.path.exists(old):
 				os.unlink(old)
 			self.fine("log")
+			return not self.odd
 		except (OSError, Failed) as e:
 			self.trouble("log", str(e), 60)
+			return False
 
 	# ------------------------------------------------------------------
 	# The service
 
-	def post(self):
+	def post(self, ok):
 		u = self.s["url"]
 		c = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(
 			u.hostname, u.port, timeout=10)
 		try:
 			# Not urllib: no redirect takes the key elsewhere, and no proxy
-			c.request("POST", u.path.rstrip("/") + "/v1/relay/usage", json.dumps(self.report),
+			c.request("POST", u.path.rstrip("/") + "/v1/relay/usage", json.dumps({**self.report, "ok": ok}),
 				{"Authorization": "Bearer " + self.s["relay_key"], "Content-Type": "application/json"})
 			r = c.getresponse()
 			b = r.read(4 * MB)
@@ -292,8 +299,26 @@ class Helper:
 			return "all"
 		return [g for g in n if n[g] >= self.caps["relay_game_mb_day"] * MB]
 
+	def end(self, ends):
+		"""Whether these sessions, or with none any, can be ended"""
+		try:
+			self.cli.open()
+			for s in ends:
+				self.cli.ask("cs " + s) # its "allocation delete" is in the log
+			if ends:
+				say(f"Ended {len(ends)} sessions of " + ", ".join(sorted({self.live[s][:6] for s in ends})[:20]))
+			self.fine("coturn")
+			return True
+		except (OSError, Failed) as e:
+			self.cli.close()
+			self.trouble("coturn", f"its command line: {e}. No session can be ended", 60)
+			return False
+
 	def turn(self):
-		self.read()
+		# In every report, those with no bytes too: when it is false for 3
+		# minutes, or none comes, the service gives no new credentials
+		ok = self.read()
+		ok = self.end([]) and ok
 		if not self.report:
 			# With no bytes too, so that the service cuts those that came
 			# back after a cut, or are over by another game of their host's
@@ -302,7 +327,7 @@ class Helper:
 				"use": [{"game": g, "bytes": self.bytes.pop(g, 0) // 2} for g in now]}
 		self.save()
 		try:
-			cut = self.post()
+			cut = self.post(ok)
 			self.report = None
 			self.save()
 			self.fine("service")
@@ -310,18 +335,9 @@ class Helper:
 			self.trouble("service", f"{e or type(e).__name__}. What is relayed is counted and "
 				"reported later, and the last caps hold")
 			cut = self.over()
-		try:
-			self.cli.open()
-			ends = [s for s, g in self.live.items() if cut == "all" or g in cut]
-			for s in ends:
-				self.cli.ask("cs " + s) # its "allocation delete" is in the log
-			if ends:
-				say(f"Ended {len(ends)} sessions" + ("" if cut == "all" else " of " +
-					", ".join(sorted({self.live[s][:6] for s in ends}))))
-			self.fine("coturn")
-		except (OSError, Failed) as e:
-			self.cli.close()
-			self.trouble("coturn", f"its command line: {e}. No session can be ended", 60)
+		ends = [s for s, g in self.live.items() if cut == "all" or g in cut]
+		if ends:
+			self.end(ends)
 
 	def run(self):
 		while True:

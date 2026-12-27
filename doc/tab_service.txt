@@ -87,7 +87,10 @@ server's log says so and the settings before it stay. An example:
   relay_secret   the relay's shared secret (coturn's static-auth-secret).
                  Without it there is no relay: friends whose networks do not
                  let them connect directly cannot play.
-  relay_key      what the helper beside the relay shows
+  relay_key      what the helper beside the relay shows. With it, there is a
+                 relay only while the helper reports (below). Without it no
+                 report is taken: nothing counts or caps what the relay
+                 carries, and the server's log says so.
   relay          on; drain: no new credentials, relays in use go on;
                  off: no new ones and the helper cuts the rest
 
@@ -199,7 +202,8 @@ The relay needs a public IPv4 address that is on the machine itself. With
 
 The helper beside the relay
 ---------------------------
-It needs Python 3.11 or newer and nothing else. Its settings, JSON:
+It needs Python 3.11 or newer and nothing else. Start it with the service:
+without its reports there is no relay. Its settings, JSON:
 
     {"service": "https://tabs.example.org",
      "relay_key": "<the service's relay_key>",
@@ -252,6 +256,17 @@ port 443 when it is not started as root.
 - It asks the service every 10 s, for the games with no new bytes too, and
   ends the sessions of the games it is told. A game that comes back on the
   same credential is ended again within that time.
+- **Without a good report for 3 minutes the service gives no new relay
+  credentials**, nor from 30 s after its own start until the first one. The
+  relay's state is then "unreported" in /v1/stats and /v1/health, the
+  server's log says so at the change each way, and pages are told that there
+  is no relay, as at a cap. Friends who can connect directly still can. The
+  next good report brings it back. A report is not good when the helper
+  cannot read coturn's log, does not know its lines, or has no answer from
+  its command line. Its bytes are counted all the same.
+- What is on the relay then stays, uncapped but for max-bps, for as long as
+  the page keeps it, and a credential given before can be used until its
+  relay_credential_hours are over.
 - Killed or restarted, it goes on from where it was. A report the service did
   not answer is sent again with the same name and counted once.
 - **When the service does not answer**, the bytes are kept and sent later, and
@@ -261,9 +276,9 @@ port 443 when it is not started as root.
 - What a stop of coturn loses is what it had not written: up to some 2000
   packets of each allocation.
 - Its own log has nothing when all is right, but for the sessions it ends.
-  /v1/stats has "report_age", the seconds since its last report: watch that.
-  **With the helper stopped there is no cap on what the relay carries** but
-  max-bps and the quotas.
+  Watch the relay's state: "relay" in /v1/health, open to anybody, is "on"
+  when all is right. "report_age" in /v1/stats is the seconds since the last
+  good report.
 
 After a new version of coturn, run
 
@@ -381,10 +396,12 @@ connection after a minute), "unhosted".
 a guest 60 in all.
 
 The helper beside the relay posts to /v1/relay/usage, with "Authorization:
-Bearer <relay_key>", {"report","use":[{"game","bytes"}]}: the bytes since its
-last report. "report" is a name for it, new for each: one whose answer was
-lost is sent again with the same name, and is not counted twice. The answer
-is {"cut":["<game>",...] or "all","caps":{...}}: the games to end, and the
+Bearer <relay_key>", {"report","use":[{"game","bytes"}],"ok"}: the bytes since
+its last report, at least once a minute, with an empty "use" when there are
+none. "ok": false says that it cannot count or cut now. "report" is a name for
+it, new for each: one whose answer was lost is sent again with the same name,
+and is not counted twice. The answer is
+{"cut":["<game>",...] or "all","caps":{...}}: the games to end, and the
 caps to go on by if the service does not answer. The user name of a
 credential is <expiry>:<game>.<h or g>.<conn>.
 

@@ -332,7 +332,7 @@ counted = lambda: json.loads(ask("/v1/stats", STATS)[1])["relay"]["day_bytes"]
 # Between the helper and the service: "on", "away", or "deaf", which passes
 # a report with bytes on and not the answer
 class Between(http.server.BaseHTTPRequestHandler):
-	mode, turns, use = "on", 0, {}
+	mode, turns, use, ok = "on", 0, {}, None
 	def do_POST(self):
 		b = self.rfile.read(int(self.headers["Content-Length"]))
 		if Between.mode == "away":
@@ -342,6 +342,7 @@ class Between(http.server.BaseHTTPRequestHandler):
 		s, a = ask(self.path, self.headers["Authorization"][7:], b)
 		m = json.loads(b)
 		Between.use[m["report"]] = m["use"]
+		Between.ok = m["ok"] # whether the helper can count and cut
 		if Between.mode == "on" or not any(u["bytes"] for u in m["use"]):
 			self.send_response(s)
 			self.end_headers()
@@ -402,6 +403,7 @@ else:
 		coturn.say(line)
 	told("another version of coturn")
 	assert "again" not in open(t + "/helper.log").read()
+	until(lambda: Between.ok is False, "the service told")
 	for bad in who[1:] + "A", who.replace(".h.", ".x."), who.replace(two, two[1:]), who.replace(two, two.lower()), \
 			who.split(":")[1], "x:" + who, who + "\0", "../../" + who, "ä" + who:
 		coturn.say("INFO " + usage.replace(who, bad))
@@ -414,6 +416,7 @@ else:
 	coturn.f.flush()
 	total += 5000
 is_counted(total, "others' lines")
+assert Between.ok is True
 
 step("2. a game over its cap")
 a, b = pair(one), pair(two)
@@ -543,7 +546,7 @@ assert said == ["service: is away", "service: all right again", "service: is awa
 	"service: is away at 5950"], said
 for bad, why in ((dict(relay_key=""), "relay_key"), (dict(relay_key=KEY + "\r\nX: y"), "relay_key"),
 		(dict(cli_password=CLI + "\nhalt"), "cli_password"), (dict(service="http://192.0.2.1"), "service is not"),
-		(dict(service="ftp://127.0.0.1"), "service is not"), (dict(every=0), "every"), (dict(log=None), "log")):
+		(dict(service="ftp://127.0.0.1"), "service is not"), (dict(every=0), "every"), (dict(every=61), "every is over"), (dict(log=None), "log")):
 	h = helper(**bad)
 	assert h.wait(10) == 1
 	told("helper.json: " + why)
@@ -556,14 +559,20 @@ for bad, why in (dict(cli_password="not-it"), "cli_password is not coturn's"), (
 		(dict(state=t + "/none/state.json"), "state: not saved"):
 	open(t + "/helper.log", "a").write("--\n")
 	n = os.path.getsize(t + "/helper.log")
+	Between.ok = None
 	h = helper(**bad)
 	until(lambda: why in open(t + "/helper.log").read()[n:], "told: " + why)
+	if "service" not in bad:
+		until(lambda: Between.ok is not None, "a report")
+		assert Between.ok == (why[:3] != "cli" and "cli_port" not in bad), (bad, Between.ok)
 	h.kill()
 	h.wait()
 if not real:
 	coturn.verbose = False
+	Between.ok = None
 	h = helper()
 	told("\"verbose\" is not set")
+	until(lambda: Between.ok is False, "the service told")
 	h.kill()
 	h.wait()
 said = open(t + "/helper.log").read()
