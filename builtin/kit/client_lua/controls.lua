@@ -2295,6 +2295,7 @@ end
 -- each s high ({..., half = true}: half that), in parent (default the root)
 local function button_row(list, y, least, s, parent)
 	local bar = (parent or magic.ui.root):CreateChild("Window")
+	bar:SetVar("kit_bar", "1")
 	bar.defaultStyle = K.STYLE
 	bar:SetStyleAuto()
 	bar:SetLayout(s and magic.LM_VERTICAL or magic.LM_HORIZONTAL, THUMB_GAP,
@@ -2414,14 +2415,20 @@ local function make_bar(wr)
 	end
 	local edit = wr ~= nil
 	local root = magic.ui.root
-	-- [KIT_TOUCH_MENU_OWN] The game shows a button to the pause menu: the
-	-- app's Menu not on the bar
-	local own_menu = not edit and M.own_menu_button and M.own_menu_button()
-	local kind = touch_kind() .. (M.seated() and ":seat" or "") .. ":" ..
-			(own_menu and "own_menu:" or "") ..
+	local base = touch_kind() .. (M.seated() and ":seat" or "") .. ":" ..
 			M.keys_version() .. (tb and ":tb" or "") .. tb_kind ..
 			(edit and ":edit" .. math.floor(wr[4]) or
 			string.format(":%dx%d", root.width, root.height))
+	-- [KIT_TOUCH_MENU_OWN] The game shows a button to the pause menu: the
+	-- app's Menu not on the bar (but where the bars without it were found over
+	-- that button: menu_under())
+	local own_menu = not edit and M.own_menu_button and M.own_menu_button()
+	own_menu = own_menu and own_menu .. " " .. base
+	if own_menu == C.menu_under then
+		own_menu = nil
+	end
+	C.own_menu = own_menu
+	local kind = (own_menu and "own_menu:" or "") .. base
 	if C.bar and C.bar_kind == kind then
 		return
 	end
@@ -2438,8 +2445,10 @@ local function make_bar(wr)
 		C.lbar:Remove()
 	end
 	C.bar_kind = kind
-	C.touch_held = {}
-	C.touch_axis = {}
+	-- (held through the Menu alone coming or going)
+	if C.bar_base ~= base then
+		C.bar_base, C.touch_held, C.touch_axis = base, {}, {}
+	end
 	-- (the stack's order, top to bottom: rank 1 the app's and Exit, half
 	-- high; 2 the movement's; 3 Brake; 4 Gas, under the thumb; 5 the
 	-- movement's low ones)
@@ -2515,6 +2524,7 @@ local function make_bar(wr)
 		local over = tall + 12 + #acts * (s + 4) - 4 <= avail
 		local per = math.max(1, math.floor((avail - 8) / (s + 4)))
 		C.abar = magic.ui.root:CreateChild("UIElement")
+		C.abar:SetVar("kit_bar", "1")
 		C.abar:SetAlignment(magic.HA_RIGHT, magic.VA_BOTTOM)
 		C.abar:SetPosition((over or tall == 0) and -8 or -8 - C.bar.width - 6,
 				over and -(8 + tall) or -8)
@@ -2538,6 +2548,63 @@ local function make_bar(wr)
 	C.bar_at = nil
 	log:info("kit: the touch bar: " .. labels(list) .. "; the world's: " ..
 			labels(acts) .. (#lefts > 0 and "; the left: " .. labels(lefts) or ""))
+end
+
+-- [KIT_TOUCH_MENU_OWN] The top element at x, y (pixels) but for Kit's own
+-- touch bars (kit_bar's), which come and go by the answer
+function M.under_bars(x, y)
+	local hid = {}
+	for _, b in ipairs({C.bar or false, C.abar or false, C.lbar or false,
+			C.mbar or false}) do
+		if b and b.visible then
+			b.visible = false
+			hid[#hid + 1] = b
+		end
+	end
+	local _, t = M.over_ui(x, y)
+	for _, b in ipairs(hid) do
+		b.visible = true
+	end
+	return t
+end
+
+-- The bars without the Menu over the game's own button for it (three frames in
+-- a row: a new bar lifts what stands on it a frame later): theirs on them
+-- after all, for that button and those bars, so looked for once
+local function menu_under()
+	local _, x, y = M.own_menu_button()
+	local under = false
+	for _, b in ipairs(C.own_menu and x and {C.bar, C.abar, C.lbar} or {}) do
+		local p = b.screenPosition
+		under = under or b.visible and x >= p.x and y >= p.y and
+				x < p.x + b.width and y < p.y + b.height
+	end
+	C.menu_n = under and (C.menu_n or 0) + 1 or 0
+	if under then
+		M.wake()
+	end
+	if C.menu_n >= 3 then
+		C.menu_under = C.own_menu
+		log:info("kit: the game's own Menu button under the touch bars: Kit's stays")
+	end
+end
+
+-- [KIT_UI_COVER] A cover came up: what a finger or the mouse began on the game
+-- under it ends with no tap, no drop and no order. (A bar's button: its
+-- finger's till it lifts, as under a full screen)
+function M.let_go()
+	M.part_up("a cover is up")
+	M.press_let_go()
+	M.rts_let_go()
+	for _, g in pairs(C.fingers) do
+		if g.stick then
+			C.stick = nil
+		end
+		if not g.btn then
+			g.ui, g.stick = true, nil
+		end
+	end
+	C.pinch = nil
 end
 
 -- [KIT_TEXT_PLACEHOLDER] The on-screen control an action is on in play, as
@@ -2743,7 +2810,7 @@ if TOUCH then
 		-- (a press handler): Jump, Exit and the app's act as they lift
 		if f.btn and f.btn[2] then
 			local b, side = touch_button(x, y)
-			if b and b ~= f.btn and b[2] and side == f.side then
+			if b and b[1] ~= f.btn[1] and b[2] and side == f.side then
 				local id = data:GetInt("TouchID")
 				log:info(string.format("kit: touch button %s up by finger %d at %d,%d " ..
 						"(slid onto %s)", f.btn[1], id, x, y, b[1]))
@@ -4075,6 +4142,7 @@ magic.SubscribeToEvent("Update", function(_, data)
 				C.bar:GetNumChildren() > 0
 		C.abar.visible = not E.editing and not full and #M.world_actions() > 0
 		C.lbar.visible = not E.editing and not full and C.lbar:GetNumChildren() > 0
+		menu_under()
 		-- [KIT_SCENE_PACKAGES] Over a full screen (the touch bar hidden) the
 		-- app's pause menu a Menu button of Kit's own at the bar's corner,
 		-- unless the screen has a button of its own for it

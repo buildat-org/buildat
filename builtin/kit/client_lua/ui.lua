@@ -404,7 +404,7 @@ local function state(n, id, key)
 end
 
 -- [KIT_UI_PRESS_LOCAL] What this player's press of a kit/ui_button (or a
--- cover) does at once here, before the server's answer: {["<its id>"] = {
+-- cover, of `at_once`) does at once here, before the server's answer: {["<its id>"] = {
 -- {output, to, what, input}...}}, the links of those on their screen as the
 -- server tells them (kit_play_grants.h's send_ui_links()). what: "ui", an
 -- element shown, hidden or toggled for them alone; else the type whose
@@ -413,7 +413,7 @@ local ui_links = {}
 buildat.sub_packet("kit:ui_links", function(data)
 	local m = network.parse_json(data)
 	ui_links = type(m) == "table" and m or {}
-	log:info("kit: ui links told: " .. data:sub(1, 500))
+	log:verbose("kit: ui links told: " .. data:sub(1, 500))
 end)
 
 function M.ui_local(id, output)
@@ -1281,11 +1281,10 @@ end
 local function clickable(r)
 	local a = M.hud_area and M.hud_area()
 	-- ([KIT_UI_COVER] a panel in a cover: the cover's)
-	local s = U[r.layer or ""]
 	return not (a and a.signals) and (E.editing or r.cover or
 			r.kind == "button" or r.kind == "input" or r.kind == "chat" or
 			r.kind == "list" or (r.kind == "panel" and r.has_bg and
-			not (s and s.cover)))
+			not M.cover_of(r)))
 end
 
 -- [KIT_LAYOUT_AUTO] A panel's layout ("none", "column", "row"): "auto" a
@@ -1358,7 +1357,8 @@ local function stack(r, V)
 	if num(u.height, 0, 0, 400) <= 0 and not r.whole then
 		r.h = math.min(ch + 2 * pad + r.title_h, r.ph)
 	end
-	r.empty = #kids == 0 and not titled and num(u.width, 0, 0, 400) <= 0
+	r.empty = #kids == 0 and not titled and num(u.width, 0, 0, 400) <= 0 and
+			not r.cover
 	local at = 0
 	for _, k in ipairs(kids) do
 		if row then
@@ -1405,9 +1405,24 @@ end
 
 -- [KIT_SCENE_PACKAGES] [KIT_TOUCH_MENU_OWN] On a touchscreen in play: whether
 -- the game shows a button of action "pause_menu" a finger can press, on the
--- HUD or the screen up (Kit's own Menu not needed then)
+-- HUD or the screen up (Kit's own Menu not needed then): which and where it is
+-- placed, and its middle (UI); nil: none
 function M.own_menu_button()
-	return full_menu
+	local r = full_menu
+	if not (r and r.el) then
+		return nil
+	end
+	local p, u = r.el.screenPosition, r.ui
+	return table.concat({r.id, tostring(u.anchor), tostring(u.x), tostring(u.y)}, " "),
+			p.x + r.w / 2, p.y + r.h / 2
+end
+
+-- [KIT_UI_COVER] The cover r is or is in (its panel's panel's too), nil: none
+function M.cover_of(r)
+	while r and not r.cover do
+		r = r.pr
+	end
+	return r
 end
 
 -- Where the layout puts element r of its size (r.w, r.h) in its box
@@ -1444,8 +1459,8 @@ end
 -- two for each other. Leaves r.w, r.h and r.kx, r.ky, what it is moved by.
 -- Framed edit mode has them as placed.
 -- simplified: for where the layout puts the others, not where a client part or
--- an animation moves them to; Kit's own HUD at the edge but its hotbar, slots
--- and health (the kill feed, the hint) is not looked at
+-- an animation moves them to; of Kit's own HUD for its health bar and its
+-- hotbar, not the item line, the kill feed and the hint, which come and go
 function M.keep_clear(list, V, bw, bh, pad, lift, frame)
 	local texts, boxes = {}, {}
 	local function box(r, edge, x, y)
@@ -1455,7 +1470,7 @@ function M.keep_clear(list, V, bw, bh, pad, lift, frame)
 		local r = U[id]
 		r.kx, r.ky = nil, nil
 		local edge = tostring(r.ui.anchor or ""):match("^%a+")
-		if r.el and not r.pr and r.on and not r.skip and not r.empty and
+		if r.el and not r.pr and (r.on or r.own == "hotbar") and not r.skip and not r.empty and
 				r.layer == "hud" and (edge == "top" or edge == "bottom") then
 			if r.ui.keep_clear and r.kind == "text" and not frame then
 				texts[#texts + 1] = {r = r, edge = edge}
@@ -1556,7 +1571,8 @@ end
 
 -- Whether a finger can press button r now: big enough, seen (op: its opacity,
 -- its panels' in it) and it, or the panel it is in, the top at its middle (no
--- window, no other element, no bar over it)
+-- window, no other element over it; Kit's own touch bars go by this: not
+-- counted)
 -- simplified: what lies over it within its own panel is not looked at
 -- (GetTopElementAt hands out the root's children alone)
 function M.ui_in_reach(r, op)
@@ -1564,9 +1580,15 @@ function M.ui_in_reach(r, op)
 	while top.pr do
 		top = top.pr
 	end
-	local _, t = M.over_ui((p.x + r.w / 2) * sc, (p.y + r.h / 2) * sc)
-	return op >= 0.2 and r.w >= 16 and r.h >= 16 and t ~= nil and
-			t:GetVar("kit_ui") == tostring(top.id)
+	if op < 0.2 or r.w < 16 or r.h < 16 then
+		return false
+	end
+	local x, y = (p.x + r.w / 2) * sc, (p.y + r.h / 2) * sc
+	local _, t = M.over_ui(x, y)
+	if t and t:GetVar("kit_bar") ~= "" then
+		t = M.under_bars(x, y)
+	end
+	return t ~= nil and t:GetVar("kit_ui") == tostring(top.id)
 end
 
 -- [KIT_LOBBY] The layer a UI element is on: a screen's id, or "hud" (nil: no
@@ -2420,6 +2442,9 @@ local function update()
 	if cov ~= HUD[3] then
 		HUD[3] = cov
 		log:info("kit: ui cover " .. (cov and tostring(cov) .. " up" or "none"))
+		if cov then
+			M.let_go()
+		end
 	end
 	-- Then the stacking panels, the innermost first
 	for i = #list, 1, -1 do
@@ -2497,7 +2522,7 @@ local function update()
 				layer_on = r.layer == (M.hud_layer and M.hud_layer() or "hud")
 			else
 				layer_on = up == nil or r.layer == up or
-						(U[r.layer] or r).cover
+						M.cover_of(r) ~= nil
 			end
 			r.vis = not edit_off() and layer_on and not r.skip and
 					not (r.empty and not frame) and ((live and r.on) or frame or (r.own ~= nil and r.on))
@@ -2697,7 +2722,7 @@ local function update()
 			r.seen_op = op * (pr and pr.seen_op or 1)
 			if TOUCH and play and r.vis and r.kind == "button" and
 					u.action == "pause_menu" then
-				menu_on = menu_on or M.ui_in_reach(r, r.seen_op)
+				menu_on = menu_on or M.ui_in_reach(r, r.seen_op) and r
 			end
 			-- (a Text's opacity is its own, not its parent's times it; a
 			-- panel's emphasis it takes)
@@ -3289,7 +3314,7 @@ local function hit(x, y)
 	local best, area = nil, nil
 	for id, r in pairs(U) do
 		if r.el and shown(r.el) and clickable(r) and
-				(not HUD[3] or r.layer == HUD[3]) then
+				(not HUD[3] or M.cover_of(r) == U[HUD[3]]) then
 			local ok, a = pcall(function()
 				local p, s = r.el.screenPosition, r.el.size
 				return x >= p.x and y >= p.y and x < p.x + s.x and

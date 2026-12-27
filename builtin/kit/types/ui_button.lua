@@ -1,10 +1,12 @@
 -- A button on the players' screens ([KIT_UI_COMPONENTS], stage 4m): a
 -- player presses it (a click, a tap) and it signals "pressed" and
 -- "released", as by them; with `closes`, a press hides its parent panel too
--- (a dialog's OK). [KIT_UI_PRESS_LOCAL] On the presser's own client a press
--- shows, hides and toggles at once the kit/ui_* elements of `to` "player" it
--- is linked to (by id), the panel it `closes` (`to` "player") too, and reaches
--- the on_input of a linked type's client part; the server's answer follows.
+-- (a dialog's OK). [KIT_UI_PRESS_LOCAL] With `at_once` a press shows, hides
+-- and toggles the kit/ui_* elements of `to` "player" it is linked to (by id),
+-- and the panel it `closes` (`to` "player"), on the presser's own client
+-- before the server's answer; the client is told what the button leads to, so
+-- not for a secret (a quiz's right answer). The on_input of a linked type's
+-- client part it reaches with or without it.
 -- Or with `action` (a kit/action's name) it is that
 -- action's button: it presses the action, its own signals silent, and
 -- with no `label` it is called what the action is. [KIT_SCENE_PACKAGES]
@@ -63,6 +65,7 @@ return {
 		label = {cat = "hud", type = "string", default = "OK"},
 		action = {type = "string", default = ""},
 		closes = {type = "bool", default = false},
+		at_once = {type = "bool", default = false},
 		anchor = {cat = "hud", type = "string", default = "bottom",
 			choices = {"top_left",
 			"top", "top_right", "left", "center", "right", "bottom_left",
@@ -110,6 +113,7 @@ return {
 			label = "The text on it; empty with an action: the action's own name.",
 			action = "A kit/action's name (its button), pause_menu or mute; empty: its own signals.",
 			closes = "A press hides its parent panel too.",
+			at_once = "Act at once: UI elements it is linked to (to: player), and the panel it closes, change on the presser's screen without waiting for the server. A player's device then knows what the button leads to: not for a secret answer.",
 			anchor = "The corner, edge's middle or centre of the screen (or its panel) it is placed from.",
 			x = "How far in from its anchor sideways, in percent of the screen's shorter side.",
 			y = "How far in from its anchor up or down, in percent of the screen's shorter side.",

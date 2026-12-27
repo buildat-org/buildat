@@ -1951,6 +1951,7 @@ type kit/ui_button | version 2
 type kit/ui_button handlers | migrate on_input on_params on_ui
 type kit/ui_button param action | {"default": "", "kind": "string"}
 type kit/ui_button param anchor | {"choices": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"], "default": "bottom", "kind": "string"}
+type kit/ui_button param at_once | {"default": false, "kind": "bool"}
 type kit/ui_button param background | {"default": "#000000a0", "kind": "string"}
 type kit/ui_button param border | {"default": "#808080a0", "kind": "string"}
 type kit/ui_button param closes | {"default": false, "kind": "bool"}
@@ -2019,6 +2020,7 @@ type kit/ui_panel | version 2
 type kit/ui_panel handlers | migrate on_input on_params on_ui
 type kit/ui_panel param anchor | {"choices": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"], "default": "center", "kind": "string"}
 type kit/ui_panel param appear | {"choices": ["none", "fade", "slide"], "default": "none", "kind": "string"}
+type kit/ui_panel param at_once | {"default": false, "kind": "bool"}
 type kit/ui_panel param background | {"default": "#000000a0", "kind": "string"}
 type kit/ui_panel param border | {"default": "#808080a0", "kind": "string"}
 type kit/ui_panel param color | {"default": "#ffffff", "kind": "string"}

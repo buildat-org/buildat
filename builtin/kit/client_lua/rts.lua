@@ -465,6 +465,15 @@ local function click_select(x, y, add)
 	select_ids(id and {id} or {}, add, id and "click on " .. id or "click on none")
 end
 
+-- [KIT_UI_COVER] The mouse's drag and its right press dropped: no selection,
+-- no order as they end
+function M.rts_let_go()
+	R.drag, R.right = nil, nil
+	if R.box then
+		R.box.visible = false
+	end
+end
+
 -- controls.lua's click() in the rts mode: a mouse's left selects, its right
 -- orders; a tap selects a unit of theirs, else orders
 function M.rts_tap(x, y, left, touch)
@@ -504,8 +513,9 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 	end
 	local x, y = mouse_pos()
 	local b = data:GetInt("Button")
-	-- (held: the system's pointer is not there, the UI hears nothing)
-	local held = locked() and not magic.input.mouseVisible
+	-- (held: the system's pointer is not there, the UI hears nothing; a
+	-- drive's too, its system's pointer put elsewhere)
+	local held = locked() and (PL.sim or not magic.input.mouseVisible)
 	-- ([KIT_UI_INPUT_GATE] the UI's; held, Kit's pointer's click on it
 	-- pressed here)
 	if M.over_ui(x, y) then

@@ -1180,15 +1180,18 @@ namespace interface
 //   own client in that frame, a round trip before the server's on_input(c,
 //   input, value, by), so it may e:predict() what that will do; no other
 //   client's part hears of it, nor of the input from anything else. A
-//   kit/ui_* element of `to` "player" linked to a button (show, hide,
-//   toggle), a button's `closes` and a cover's `tap_closes` likewise are
-//   shown so at once with no code. What the server does not confirm in a
-//   second goes back. Told to a client ("kit:ui_links"): the links of the
-//   buttons that player sees, those to such targets alone, in their scene
-//   and by id. A link by name (to_name), or on from a kit/gate or another
-//   type between, is the server's as before; so is what a button does that
-//   a player should not be able to look up (which answer is right): put a
-//   kit/gate between.
+//   kit/ui_button (or cover) of `at_once` likewise shows, hides and toggles
+//   the kit/ui_* elements of `to` "player" it is linked to, and hides the
+//   panel it `closes`, with no code; a cover its `tap_closes` without it.
+//   What the server does not confirm in a second goes back. Told to a client
+//   ("kit:ui_links"): the links of the buttons that player sees, those to
+//   such targets alone, in their scene and by id: so no `at_once` (nor an
+//   on_input) where what a button leads to is a secret (which answer is
+//   right). A link by name (to_name), or on from a kit/gate or another type
+//   between, is the server's as before. An e:predict() in an on_input over
+//   one still held keeps to the last through the server's answers to the
+//   earlier ones (two quick presses); any other ends at the server's next
+//   value, as before.
 //   [KIT_REPORT] **A board a part draws** (Take It Easy's): on_click(e,
 //   hit): a left click or a tap in play, not the UI's, that no usable
 //   entity nor a solid voxel nearer takes before it (nor a spectator's

@@ -566,7 +566,9 @@ end
 function M.part_input(n, t, input)
 	local part = P.parts[t]
 	if n.added and part then
+		M.pressing = true
 		call(n, part, "on_input", input)
+		M.pressing = nil
 	end
 end
 
@@ -1637,7 +1639,8 @@ local function entity_view(id, n)
 	function e:predict(key, v, seconds)
 		key = tostring(key)
 		n.predicted = n.predicted or {}
-		n.predicted[key] = M.predicted(n.predicted[key], v,
+		-- (one over another keeps the earlier's values in on_input alone)
+		n.predicted[key] = M.predicted(M.pressing and n.predicted[key], v,
 				M.server_state(n, key), seconds)
 		n.on = nil
 		log:info("kit: entity " .. id .. " predicted " .. key .. " = " ..

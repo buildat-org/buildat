@@ -22,7 +22,8 @@
 -- [KIT_UI_COVER] "cover" (the whole screen, over the game and the rest of the
 -- HUD, both seen through its background and neither getting a tap, a click or
 -- a drag: a "tap to begin", a card to read; each tap or click no button of its
--- own takes signals "pressed", and with `tap_closes` hides it); a
+-- own takes signals "pressed", and with `tap_closes` hides it; its `at_once`
+-- as kit/ui_button's); a
 -- screen and its children are a layer of their own in the editor's HUD
 -- view, shown by a signal as any panel (kit/lobby's screens), any number of
 -- them a game
@@ -100,6 +101,7 @@ return {
 		screen = {cat = "hud", type = "string", default = "none",
 			choices = {"none", "full", "over", "cover"}},
 		tap_closes = {cat = "hud", type = "bool", default = false},
+		at_once = {cat = "hud", type = "bool", default = false},
 		keyboard = {cat = "hud", type = "string", default = "auto",
 			choices = {"auto", "on", "off"}},
 		appear = {cat = "hud", type = "string", default = "none",
@@ -142,6 +144,7 @@ return {
 			shown = "Whether it is up at the start.",
 			screen = "none: on the HUD; full: the whole screen, no world under it; over: over the play view; cover: over the whole screen, the game seen under it but getting no taps.",
 			tap_closes = "With screen cover: a tap or click on it, not on its buttons, hides it.",
+			at_once = "Act at once: with screen cover, UI elements its pressed is linked to (to: player) change on the presser's screen without waiting for the server. A player's device then knows what the tap leads to: not for a secret answer.",
 			keyboard = "Whether the keys move through its buttons: auto, on (while shown) or off.",
 			appear = "How it comes up as it is shown, what it holds with it: at once (none), fading in or sliding in.",
 		},

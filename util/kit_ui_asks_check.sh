@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~1.5 min, ~4 min with a cold module cache (2026-12-27)
+# cost: ~3 min, ~5 min with a cold module cache (2026-12-27)
 # covers: builtin/kit/client_lua/ui.lua builtin/kit/client_lua/controls.lua builtin/kit/client_lua/module.lua builtin/kit/types/ui_panel.lua builtin/kit/types/ui_button.lua builtin/kit/types/ui_text.lua builtin/kit/kit_play_grants.h
 # Kit's UI as a game on an upright phone wants it, on a fresh Workbench
 # project: kitboss places a board (local/cnt, whose client part takes clicks
@@ -11,16 +11,21 @@
 #   1. [KIT_UI_BUTTON_CLEAR] a plain button of background "none" shows its
 #      panel's colour, one with the default background does not;
 #   2. [KIT_TOUCH_MENU_OWN] the touch bar's Menu gone while the game shows a
-#      button of action pause_menu, back as that one is hidden;
+#      button of action pause_menu, back as that one is hidden; none over a
+#      full screen with one at Kit's corner; at 844x390 with a body and three
+#      actions, one down the right side: no two bars by turns, and a held
+#      button of the movement's still held as Kit's Menu comes and goes;
 #   3. [KIT_UI_COVER] under a cover a tap where a HUD button is, or on the
 #      board, is the cover's alone, its own button's its own; Kit's Menu over
-#      it; tap_closes; the same by mouse, and Escape;
+#      it; tap_closes; the same by mouse, and Escape; a tap begun before it
+#      came up is not the board's; one with nothing to show takes its tap
+#      too; the rts camera's own pointer presses a button in a panel in it;
 #   4. [KIT_UI_PRESS_LOCAL] the server's packets 300 ms late: a press shows a
 #      panel, closes it and counts before the server answers, two quick ones
 #      neither flicker nor count double, one the server refuses goes back, a
-#      link by name and an element for everyone wait; the client is told only
-#      the links of what it sees; a button hidden as it is pressed can be
-#      pressed again;
+#      link by name, an element for everyone and a button without at_once
+#      wait; the client is told only the links of what it sees; a button
+#      hidden as it is pressed can be pressed again;
 #   5. [KIT_TEXT_KEEPS_CLEAR] a long line at the top beside a corner button:
 #      narrower and clear of it, under it when there is no room, and as placed
 #      where it fits (1600x900) or with keep_clear off.
@@ -49,6 +54,13 @@ await() # <log> <offset> <seconds> <regex>
 	fail "no \"$4\" in $1 in $3 s ($SL, $CL)"
 }
 cmd() { printf '%s\n' "$@" >&3; }
+K=0
+settle() # [command]...: run, and all sent before
+{
+	K=$((K + 1))
+	cmd "$@" "event settled_$K"
+	await "$CL" 0 20 "command: event settled_$K\b"
+}
 ed() { local e; for e in "$@"; do cmd "event kit_edit $e" "sync 5000"; done; }
 start_server "$SL" "Listening at" 400 auto \
 	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 ||
@@ -101,7 +113,7 @@ client() # <name> <WxH> <touch: 1 or "">
 	env ${3:+BUILDAT_TOUCH=1} BUILDAT_JOIN_CODE=$code \
 		BUILDAT_JOIN_ADMIN="setting open_registration on" \
 		BUILDAT_JOIN_NAME=kitboss timeout 400 bin/buildat -C "$t/client_cache" \
-		-D "$t/cu" -s localhost:$PROXY -w $2 -u 1 -l 3 -c - \
+		-D "$t/cu" -s localhost:$PROXY -w $2 -u 1 -l 4 -c - \
 		< "$t/$1.cmd" > "$CL" 2>&1 &
 	BOSS=$!
 	CHECK_PIDS+=($BOSS)
@@ -172,18 +184,29 @@ place kit/controls CTL camera '"top_down"' angle 90 body false frame $CNT
 button COUNT Count 30; link $COUNT pressed to $CNT bump
 button NAMED Named 39; link $NAMED pressed to_name '"the count"' bump
 place kit/ui_panel CARD to '"player"' y 20 width 60 height 20 title '"A card"'
-place kit/ui_button SHUT label '"Shut"' closes true y 2; into $SHUT $CARD
-button SHOW Card 48; link $SHOW pressed to $CARD toggle
+place kit/ui_button SHUT label '"Shut"' closes true at_once true y 2; into $SHUT $CARD
+button SHOW Card 48 at_once true; link $SHOW pressed to $CARD toggle
 place kit/ui_panel COVER to '"player"' screen '"cover"' tap_closes true \
 	title '"Tap to begin"' size 5 background '"#00000080"'
 place kit/ui_text ALL text '"For everyone"' shown false anchor '"bottom_left"' y 40
 place kit/ui_button INSIDE label '"Inside"' anchor '"top"' y 40; into $INSIDE $COVER
 link $INSIDE pressed to $ALL toggle
-button BEGIN Begin 57; link $BEGIN pressed to $COVER show
+button BEGIN Begin 57 at_once true; link $BEGIN pressed to $COVER show
 place kit/ui_button MENU action '"pause_menu"' label '"My menu"' anchor '"top_right"' y 60
 button HIDE Hide 66; link $HIDE pressed to $MENU toggle
-button TILE 'A tile' 75 to '"player"'; link $TILE pressed to $TILE hide
-button TILES Tiles 84; link $TILES pressed to $TILE show
+button TILE 'A tile' 75 to '"player"' at_once true; link $TILE pressed to $TILE hide
+button TILES Tiles 84 at_once true; link $TILES pressed to $TILE show
+place kit/ui_panel FULL to '"player"' screen '"full"' background '"#203040"'
+place kit/ui_button FMENU action '"pause_menu"' label '"Full menu"' anchor '"top_right"' \
+	x 2 y 210; into $FMENU $FULL
+place kit/ui_button FSHUT label '"Shut it"' closes true; into $FSHUT $FULL
+button OPEN Full 75 x 40 width 20; link $OPEN pressed to $FULL show
+place kit/ui_panel EMPTY to '"player"' screen '"cover"' tap_closes true layout '"column"' width 0
+place kit/ui_text HID text '"Never"' shown false; into $HID $EMPTY
+button BARE Empty 84 x 40 width 20; link $BARE pressed to $EMPTY show
+place kit/ui_panel NEST y 5 anchor '"bottom"' width 40 height 16 shown true style '"plain"' \
+	screen '"over"' background '"#604020ff"'; into $NEST $COVER
+place kit/ui_button DEEP label '"Deep"' anchor '"center"'; into $DEEP $NEST
 place kit/ui_text TOP text '"The pot is 1250 points and it is Ada throwing now"' y 2 size 4
 place kit/ui_button RULES label '"Rules"' anchor '"top_right"' x 2 y 2 width 20
 place kit/ui_panel PLATE anchor '"right"' y 30 width 44 height 30 shown true style '"plain"' \
@@ -266,6 +289,20 @@ menu_is no "beside the game's own in a panel"
 ed '{"op": "mode", "on": true}'; setp $CLEAR action '""'
 setp_play $MENU action '"pause_menu"'
 echo "ok: 2. the same with the game's own in a panel"
+cmd 'tap Button "Hide"' "sync 5000"
+menu_is yes "with the game's own hidden"
+m=$(mark "$CL"); cmd 'tap Button "Full"' "sync 5000"
+await "$CL" "$m" 10 "kit: ui full screen $FULL up"
+await "$CL" "$m" 10 "kit: ui $FMENU button at .* shown"
+settle "frames 60"
+since "$CL" "$m" | grep -a "touch Menu over the full screen" | tail -1 | grep -q shown &&
+	fail "Kit's Menu over the full screen's own at its corner ($CL)"
+shot upright_full
+m=$(mark "$CL"); cmd 'tap Button "Shut it"' "sync 5000"
+await "$CL" "$m" 10 "kit: ui $RULES button at .* shown"
+cmd 'tap Button "Hide"' "sync 5000"
+menu_is no "with the game's own back"
+echo "ok: 2. none over a full screen with its own at the corner"
 
 # 3. The cover, by finger
 cover_up() # <tap|click>
@@ -275,7 +312,7 @@ cover_up() # <tap|click>
 	await "$CL" "$m" 10 "kit: ui cover $COVER up"
 	cmd "frames 3" "sync 5000"
 }
-none() { since "$CL" "$1" | grep -qaE "$2" && fail "$3 ($CL)"; return 0; }
+none() { settle "frames 3"; since "$CL" "$1" | grep -qaE "$2" && fail "$3 ($CL)"; return 0; }
 m=$(mark "$CL"); cmd "tap 206 700" "sync 5000"
 await "$CL" "$m" 10 "the board clicked"
 setp_play $COVER tap_closes false
@@ -302,9 +339,28 @@ await "$CL" "$m" 10 "kit: ui cover none"
 none "$m" "the board clicked" "the tap that closed the cover went on to the board"
 m=$(mark "$CL"); cmd "tap 206 700" "sync 5000"
 await "$CL" "$m" 10 "the board clicked"
-echo "ok: 3. the cover takes every tap but its button's; Kit's Menu over it; tap_closes"
+# (the cover 300 ms after the tap for it, that finger put down in between)
+setp_play $BEGIN at_once false
+echo 300 > "$t/delay"
+m=$(mark "$CL")
+cmd 'tap Button "Begin"' "frames 5" "finger_down 2 206 700" "wait_log 5000 kit: ui cover $COVER up" \
+	"frames 2" "finger_up 2" "frames 3" "sync 5000"
+await "$CL" "$m" 10 "kit: ui cover $COVER up"
+none "$m" "the board clicked" "a tap begun before the cover came up reached the board"
+echo 0 > "$t/delay"
+m=$(mark "$CL"); cmd "tap 206 700" "frames 5" "sync 5000"
+await "$CL" "$m" 10 "kit: ui cover none"
+m=$(mark "$CL"); cmd 'tap Button "Empty"' "sync 5000"
+await "$CL" "$m" 10 "kit: ui cover $EMPTY up"
+cmd "frames 3" "tap 206 700" "sync 5000"
+await "$CL" "$m" 10 "kit: ui cover $EMPTY pressed"
+await "$CL" "$m" 10 "kit: ui cover none"
+none "$m" "the board clicked" "the tap on the empty cover reached the board"
+setp_play $BEGIN at_once true
+echo "ok: 3. the cover takes every tap but its button's; Kit's Menu over it; tap_closes; an empty one"
 
 # 4. The server's packets 300 ms late
+await "$CL" "$m" 5 "kit: ui links told: .*\"$COUNT\""
 links=$(grep -a "kit: ui links told: " "$CL" | tail -1)
 echo "$links" | grep -q "\"$COUNT\":\[\[\"pressed\",$CNT,\"local/cnt\",\"bump\"\]\]" ||
 	fail "the count's link not told: $links"
@@ -355,6 +411,15 @@ cmd "tap 206 700" "sync 5000"
 await "$CL" "$m" 5 "kit: ui $COVER hidden by the press of $COVER"
 cmd "frames 90" "sync 5000"
 [ "$(seen $COVER)" = "shown hidden " ] || fail "the cover drew: $(seen $COVER)"
+# Without at_once: told of no link of Kit's elements, the server's answer waited
+setp_play $SHOW at_once false
+await "$CL" "$m" 5 "kit: ui links told: .*\"$COUNT\""
+grep -a "kit: ui links told: " "$CL" | tail -1 | grep -q "\"$SHOW\"" &&
+	fail "told where a button without at_once leads"
+m=$(mark "$CL"); cmd 'tap Button "Card"' "sync 5000"
+await "$CL" "$m" 10 "kit: ui $CARD panel at .* shown"
+none "$m" "by the press of $SHOW" "a button without at_once acted at once"
+cmd 'tap Button "Card"' "sync 5000"
 echo 0 > "$t/delay"
 echo "ok: 4. 300 ms late: $two the card: $three; by name and for everyone the server's"
 
@@ -407,7 +472,73 @@ none "$m" "ui button $COUNT pressed|the board clicked" "a click on the cover rea
 m=$(mark "$CL"); cmd "keypress Escape" "frames 5" "sync 5000"
 await "$CL" "$m" 10 "[Mm]enu"
 shot wide_cover_menu
-e=$(cat "$t"/touch.log "$t"/mouse.log | grep -aE " kit: ui: |'s client part on_" | head -1)
+cmd "keypress Escape" "frames 5" "sync 5000"
+setp_play $CTL camera '"rts"'
+m=$(mark "$CL")
+cmd "mouse_pos 100 100" "frames 3" "event kit_rts_pointer $(mid $DEEP)" "frames 3" \
+	"mouse_click left" "frames 3" "event kit_rts_pointer off" "sync 5000"
+await "$CL" "$m" 10 "kit: ui button $DEEP pressed"
+cmd quit; exec 3>&-; wait $BOSS 2>/dev/null
+
+# A phone on its side, a body, three actions and a movement's held button
+client land 844x390 1
+await "$CL" 0 60 "kit: ui $RULES button at .* shown:"
+cmd "max_fps 60"
+ed '{"op": "mode", "on": true}'
+place kit/action A1 action '"one"' label '"One"' key '"1"'
+place kit/action A2 action '"two"' label '"Two"' key '"2"'
+place kit/action A3 action '"three"' label '"Three"' key '"3"'
+setp $PLATE anchor '"left"'; setp $PLATE x 40; setp $RULES anchor '"top_left"'; setp $RULES x 40
+setp $COVER tap_closes true; setp $CTL camera '"side"'; setp $CTL frame 0; setp $CTL body true
+m=$(mark "$CL"); ed '{"op": "mode", "on": false}'
+await "$CL" "$m" 15 "kit: ui cover $COVER up"
+cmd "frames 5" "tap 420 60" "sync 5000"
+await "$CL" "$m" 10 "kit: ui cover none"
+await "$CL" "$m" 10 "kit: the touch bar: .*Jump.*One, Two, Three"
+bars() { since "$CL" "$m" | grep -ac "kit: the touch bar: "; }
+kits=0 games=0
+for y in 2 12 22 32 42 52 62 72 82; do
+	setp_play $MENU y $y
+	settle "frames 40"
+	n=$(bars); m=$(mark "$CL")
+	settle "frames 40"
+	[ $n -le 4 ] && [ "$(bars)" = 0 ] ||
+		fail "two bars by turns with the game's Menu at y $y: $n, then $(bars) ($CL)"
+	if has_menu; then
+		[ $kits = 0 ] && shot land_kits; kits=$((kits + 1))
+	else
+		[ $games = 0 ] && shot land_games; games=$((games + 1))
+	fi
+done
+[ $kits -gt 0 ] && [ $games -gt 0 ] || fail "Kit's Menu kept at $kits places, gone at $games"
+echo "ok: 2. at 844x390 the game's Menu down the right side: Kit's kept at $kits places, gone at $games, no turns"
+ed '{"op": "mode", "on": true}'
+python3 -I - >&3 <<'PY'
+import json
+print("event kit_type " + json.dumps({"op": "put", "name": "lean", "source": '''return {
+	version = 1,
+	single = true,
+	movement = {body = {width = 1, height = 1}, touch = "stick",
+		touch_buttons = {{"Turn", "jump"}}, touch_axes = {{"Lean", "r", 1}}},
+	step = function(s, i, dt, w, p) end,
+}'''}))
+PY
+await "$CL" "$m" 20 "lean: Saved"
+place local/lean LEAN
+setp $CTL movement '"local/lean"'; setp $MENU y 2
+m=$(mark "$CL"); ed '{"op": "mode", "on": false}'
+await "$CL" "$m" 15 "the left: Lean"
+cmd "frames 10" "sync 5000"
+menu_is no "beside the game's own"
+echo 300 > "$t/delay"
+cmd 'tap Button "Hide"' "frames 5" 'finger_down 2 Button "Lean"' "sync 5000"
+menu_is yes "with the game's own hidden"
+m=$(mark "$CL"); cmd "frames 3" "event kit_body" "finger_up 2" "frames 3" "event kit_body" "sync 5000"
+await "$CL" "$m" 10 "input f 0 r 0"
+# (the side camera has right as f)
+since "$CL" "$m" | grep -qa "input f 1 r 0" || fail "the held button let go as Kit's Menu came ($CL)"
+echo "ok: 2. a held button of the movement's held on as Kit's Menu comes"
+e=$(cat "$t"/touch.log "$t"/mouse.log "$t"/land.log | grep -aE " kit: ui: |'s client part on_" | head -1)
 [ -z "$e" ] || fail "the UI's update or a client part failed: $e"
 echo "ok: by mouse at 1600x900: the line $wide as placed; the cover takes the clicks"
 cmd quit; exec 3>&-; wait $BOSS 2>/dev/null
