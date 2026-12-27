@@ -528,8 +528,10 @@ struct CState: public State
 	{
 		if(m_token.empty())
 			return;
-		if(m_away_us == 0 && !m_disconnected)
+		if(m_away_us == 0 && !m_disconnected){
+			interface::send_at_once_fd(m_socket->fd());
 			send_packet("network:leaving", "");
+		}
 		m_token.clear();
 	}
 

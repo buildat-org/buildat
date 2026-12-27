@@ -323,9 +323,10 @@ drops(e)
 e = new("left")
 e.send("network:leaving")
 drops(e)
-for i in range(5): # (one with much unread, whose connection ends in a reset)
+for i in range(20): # (one with much unread, whose connection ends in a reset)
 	e = new(f"unread{i}")
 	request(e)
+	e.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1) # (as the client does)
 	e.send("network:leaving")
 	drops(e)
 e = new("page", xff="203.0.113.10")
@@ -838,6 +839,5 @@ if [ -n "${OLD:-}" ]; then
 	grep -aq "trying another" "$t/old_server.log" && fail "it tried to come back to an old server"
 	echo "ok: an older client, and an older server: a lost connection is one"
 fi
-echo "PASS: a client that lost its connection comes back as the peer it was, with nothing" \
-	"lost or twice; refused where it should be (seed $seed)${left_out:+. LEFT OUT: $left_out}"
+echo "PASS: a client that lost its connection comes back as the peer it was, nothing lost or twice; refused where it should be (seed $seed)${left_out:+. LEFT OUT: $left_out}"
 # vim: set noet ts=4 sw=4:
