@@ -433,6 +433,9 @@
 		int64_t ended = 0, asked = 0;
 		bool told = false;
 		json::Value drawn;
+		// Its steps over (play_over()): its body then, as answered
+		bool over = false;
+		json::Value body;
 		// [KIT_AGENT_SECOND_PLAYER] its body's just now: its steps start as
 		// the camera's client has it (on_camera_ready())
 		bool held = false;
@@ -503,6 +506,7 @@
 	void play_fired(const Entity &e, const ss_ &output, const json::Value &value,
 			const ss_ &by);
 	void on_play_done(const network::Packet &packet);
+	void play_over();
 	bool play_drawn(int64_t now);
 	void on_play_drawn(const json::Value &a);
 	void play_finish(ss_ note, bool failed = false);

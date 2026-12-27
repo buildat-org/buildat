@@ -2054,19 +2054,19 @@ local function update_play(_, data)
 		local pt = buildat.get_time_us()
 		for k, p in pairs(n.predicted or {}) do
 			if pt < p.till then
-				M.wake((p.till - pt) / 1e6)
+				M.wake((p.till - pt) / 1e6, id)
 			else
 				n.predicted[k], n.calm = nil, 0
-				M.wake()
+				M.wake(nil, id)
 			end
 		end
 		local pv = P.preview[id]
 		if pv and pv.till then
 			if pt < pv.till then
-				M.wake((pv.till - pt) / 1e6)
+				M.wake((pv.till - pt) / 1e6, id)
 			else
 				P.preview[id] = nil
-				M.wake()
+				M.wake(nil, id)
 			end
 		end
 		M.merge_busy(n, calm)
@@ -5040,7 +5040,9 @@ do
 	end
 	-- "event kit_drawn <key> <t0> <t1> ...": between each two of those times
 	-- (get_time_us()'s clock, the server's on the same machine) the frames
-	-- drawn and by whom: "kit:play_done" "<key>_drawn [{frames, by}, ...]"
+	-- drawn and by whom: "kit:play_done" "<key>_drawn [{frames, by}, ...]",
+	-- past 8 of them the 7 of most frames and "others", the frames any of
+	-- the rest asked for
 	magic.SubscribeToEvent("command_seq:kit_drawn", function(_, data)
 		local key, times = data:GetString("Param"):match("^(%S+) (.*)$")
 		if not key or not WK.log then
@@ -5052,12 +5054,36 @@ do
 		end
 		for i = 1, #at - 1 do
 			local o = {frames = 0, by = {}}
+			local n, order, frames = {}, {}, {}
 			for _, f in ipairs(WK.log) do
 				if f[1] >= at[i] and f[1] < at[i + 1] then
-					o.frames = o.frames + 1
+					frames[#frames + 1] = f[2]
 					for k in pairs(f[2]) do
-						k = type(k) == "number" and "entity " .. k or k
-						o.by[k] = (o.by[k] or 0) + 1
+						if not n[k] then
+							order[#order + 1] = k
+						end
+						n[k] = (n[k] or 0) + 1
+					end
+				end
+			end
+			o.frames = #frames
+			table.sort(order, function(a, b)
+				return n[a] > n[b] or n[a] == n[b] and tostring(a) < tostring(b)
+			end)
+			local rest = {}
+			for j, k in ipairs(order) do
+				if #order > 8 and j > 7 then
+					rest[k] = true
+				else
+					o.by[type(k) == "number" and "entity " .. k or
+							tostring(k):sub(1, 64)] = n[k]
+				end
+			end
+			for _, by in ipairs(frames) do
+				for k in pairs(by) do
+					if rest[k] then
+						o.by.others = (o.by.others or 0) + 1
+						break
 					end
 				end
 			end

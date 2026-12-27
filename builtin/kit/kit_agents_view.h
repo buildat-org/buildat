@@ -649,7 +649,8 @@
 					put_player_u(c->peer, c->x, c->y, c->z, c->yaw);
 			}
 		}
-		if(!m_play.id.empty() && now > m_play.deadline)
+		if(!m_play.id.empty() && now > m_play.deadline &&
+				m_play.k < m_play.steps.size())
 			play_finish("its input had not ended in time");
 		// [KIT_REPORT_1123] a wait step's end; the run's, its steps all done
 		if(!m_play.id.empty() && m_play.until && now >= m_play.until){
@@ -1939,6 +1940,23 @@
 		return "";
 	}
 
+	// The steps over: the actions held let go, nothing recorded after, the
+	// body as it is now (what its answer says: play_drawn() waits yet)
+	void Module::play_over()
+	{
+		if(m_play.over)
+			return;
+		m_play.over = true;
+		m_cam.rec = false;
+		sv_<ss_> held = m_play.actions;
+		if(m_play.k < m_play.steps.size())
+			held.insert(held.end(), m_play.steps[m_play.k].actions.begin(),
+					m_play.steps[m_play.k].actions.end());
+		for(const ss_ &n : held)
+			on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
+		m_play.body = play_body();
+	}
+
 	// [KIT_AGENT_DRAWN] A run's steps over: its camera's client asked what it
 	// drew in each that took time (client_lua/module.lua's kit_drawn, by the
 	// clock, the machine's own for both); true once it is told, or 0.5 s
@@ -1946,8 +1964,13 @@
 	bool Module::play_drawn(int64_t now)
 	{
 		PlayWait &w = m_play;
+		play_over();
+		if(w.asked && !w.told && now - w.asked > 500000){
+			log_w(MODULE, "The server's camera did not say what it drew in 0.5 s");
+			return true;
+		}
 		if(w.asked)
-			return w.told || now - w.asked > 500000;
+			return w.told;
 		ss_ at;
 		w.drawn = json::array();
 		for(size_t k = 0; k < w.began.size() && k < w.steps.size(); k++){
@@ -1965,8 +1988,8 @@
 		return false;
 	}
 
-	// Its answer, [{frames, by: {who: frames}}, ...] (a builder's client part
-	// could forge one: counts and short words alone)
+	// Its answer, [{frames, by: {who: frames}}, ...], 8 at most in a by (a
+	// builder's client part could forge one: counts and short words alone)
 	void Module::on_play_drawn(const json::Value &a)
 	{
 		PlayWait &w = m_play;
@@ -2094,7 +2117,7 @@
 		const ss_ key = m_play.id+"_"+(lay ? ss_("lay") : itos(m_play.k));
 		const ss_ &d = packet.data;
 		const ss_ drawn = m_play.id+"_drawn ";
-		if(packet.sender == m_cam.peer && m_play.asked && d.size() < 8192 &&
+		if(packet.sender == m_cam.peer && m_play.asked && d.size() < 16384 &&
 				d.compare(0, drawn.size(), drawn) == 0)
 			return on_play_drawn(json::load_string(d.c_str() + drawn.size()));
 		if(packet.sender != m_cam.peer || m_play.id.empty() ||
@@ -2158,17 +2181,12 @@
 	// (note by value: m_play's own, cleared here)
 	void Module::play_finish(ss_ note, bool failed)
 	{
+		play_over();
 		const PlayWait w = m_play;
 		m_play = PlayWait();
-		m_cam.rec = false;
 		if(!w.view.empty())
 			m_view_waits.erase(w.view);
-		if(w.k < w.steps.size())
-			for(const ss_ &n : w.steps[w.k].actions)
-				on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
-		for(const ss_ &n : w.actions)
-			on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
-		json::Value r = play_body();
+		json::Value r = w.body;
 		double d = 0;
 		for(unsigned k = 0; k < 3 && r.get("pos").is_array(); k++)
 			d += std::pow(r.get("pos").at(k).as_number() - w.from[k], 2);

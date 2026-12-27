@@ -14,6 +14,7 @@
 #include "interface/os.h"
 #include "interface/sha256.h"
 #include "interface/bignum.h"
+#include <algorithm>
 #include <deque>
 #include <map>
 #include <set>
@@ -49,7 +50,7 @@ struct Module: public interface::Module, public Interface,
 	std::set<ss_> m_muted;
 	int m_min = 0; // index into MIN_NAMES
 	bool m_min_saved = false; // a moderator's, not the app's default
-	std::deque<ss_> m_lines;
+	std::deque<std::pair<ss_, ss_>> m_lines; // each with its say_as() owner
 	typedef std::pair<double, int64_t> Bucket; // its fill, at (time_us())
 	std::map<size_t, Bucket> m_bucket;
 	std::map<ss_, Bucket> m_as_bucket; // say_as()'s, by owner
@@ -133,15 +134,27 @@ struct Module: public interface::Module, public Interface,
 		});
 	}
 
-	void to_all(const ss_ &line)
+	void to_all(const ss_ &line, const ss_ &owner = "")
 	{
-		m_lines.push_back(line);
+		m_lines.push_back({line, owner});
 		while(m_lines.size() > KEEP)
 			m_lines.pop_front();
 		network::access(m_server, [&](network::Interface *i){
 			for(auto &pair : m_in)
 				i->send(pair.first, "chat:line", line);
 		});
+	}
+
+	// The owners of the last lines' say_as() ones that are not in themselves
+	std::set<ss_> away()
+	{
+		std::set<ss_> r;
+		for(auto &line : m_lines)
+			if(!line.second.empty())
+				r.insert(line.second);
+		for(auto &pair : m_in)
+			r.erase(pair.second);
+		return r;
 	}
 
 	// The level a peer acts with: the launcher's own client is the admin
@@ -195,14 +208,17 @@ struct Module: public interface::Module, public Interface,
 		s.set("muted", m_muted.count(it->second) != 0);
 		s.set("moderator", level_of(peer) >= accounts::LV_MODERATOR);
 		json::Value people = json::array();
-		for(auto &pair : m_in){
-			if(pair.first == peer)
-				continue;
+		auto person = [&](const ss_ &name){
 			json::Value p = json::object();
-			p.set("name", pair.second);
-			p.set("muted", m_muted.count(pair.second) != 0);
+			p.set("name", name);
+			p.set("muted", m_muted.count(name) != 0);
 			people.append(p);
-		}
+		};
+		for(auto &pair : m_in)
+			if(pair.first != peer)
+				person(pair.second);
+		for(const ss_ &name : away())
+			person(name);
 		s.set("people", people);
 		send(peer, "chat:state", s.stringify());
 	}
@@ -220,8 +236,8 @@ struct Module: public interface::Module, public Interface,
 			return;
 		m_in[peer] = name;
 		// What was said before, for the one coming in
-		for(const ss_ &line : m_lines)
-			send(peer, "chat:line", line);
+		for(auto &line : m_lines)
+			send(peer, "chat:line", line.first);
 		send_states();
 	}
 
@@ -261,7 +277,9 @@ struct Module: public interface::Module, public Interface,
 
 	ss_ say_as(const ss_ &owner, const ss_ &shown, const ss_ &line)
 	{
-		const ss_ text = printable(line);
+		ss_ text = line;
+		std::replace(text.begin(), text.end(), '\n', ' ');
+		text = printable(text);
 		if(text.empty())
 			return "an empty line";
 		if(text.size() > MAX_LINE)
@@ -285,7 +303,10 @@ struct Module: public interface::Module, public Interface,
 			return "too many lines: "+std::to_string((int)BURST)+
 					" at once, then one a second";
 		log_i(MODULE, "<%s> %s", cs(shown), cs(text));
-		to_all("<"+shown+"> "+text);
+		const std::set<ss_> was = away();
+		to_all("<"+shown+"> "+text, owner);
+		if(away() != was)
+			send_states();
 		return "";
 	}
 
@@ -411,7 +432,7 @@ struct Module: public interface::Module, public Interface,
 	// 30 s
 	void report(size_t peer, const ss_ &by, const ss_ &who)
 	{
-		bool there = false;
+		bool there = away().count(who) != 0;
 		for(auto &pair : m_in)
 			there = there || pair.second == who;
 		const int64_t now = now_s();
@@ -430,7 +451,7 @@ struct Module: public interface::Module, public Interface,
 		const size_t from = m_lines.size() > REPORT_LINES ?
 				m_lines.size() - REPORT_LINES : 0;
 		for(size_t i = from; i < m_lines.size(); i++)
-			text += m_lines[i]+"\n";
+			text += m_lines[i].first+"\n";
 		const ss_ address = m_address[peer];
 		json::Value rep = json::object();
 		rep.set("id", interface::sha256::hex(

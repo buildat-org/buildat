@@ -879,8 +879,9 @@ require("buildat/module/chat"). join(peer, name) / leave(peer); say(line),
 a line of the server's own; set_default_min(everyone|member|helper)
 while no moderator has set one; may_talk(peer, name, why);
 say_as(owner, shown, text), a line by what plays for an account without
-being in the chat (Kit's play_input), under the owner's level, mute and
-rate: "" or why it was not said.
+being in the chat (Kit's play_input), under the owner's level and mute, at
+a rate of its own (one bucket an owner), the owner among the chat's people
+while the line is among its last: "" or why it was not said.
 
 builtin/voice/api.h -- voice::Interface ([VOICE_CHAT], experimental): the
 players' voices forwarded, not mixed, each frame to whom the server picks
