@@ -809,6 +809,12 @@
 		ss_ account, why;
 		if(NO_PUBLISH)
 			return refuse(NO_PUBLISH);
+		// [KIT_DRAFT_TYPES]
+		if(in_draft())
+			return refuse(active_session()->bench ? "editing a prefab: Close it first, a "
+					"package is of the game" : "in a draft: a package is of the "
+					"game as it is, publish the draft into it first (publish) or "
+					"leave it");
 		if(!may_publish(peer, &account))
 			return refuse(p.name+" may not publish as the server (the Host "
 					"gives the right on the Publishing page)");

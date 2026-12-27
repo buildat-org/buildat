@@ -891,11 +891,12 @@ namespace kit {
 			{"undo", "undo", "Takes back your last edit (yours only).",
 				R"J({"type": "object", "properties": {}})J", ""},
 			// [KIT_AGENT_NEXT_2] 4 (agent_batch())
-			{"batch", "batch", "Many edits in one call, all or nothing, one "
+			{"batch", "batch", "Many edits in one call, one "
 				"undo: ops [{tool, args}] (64 at most), each as that tool alone "
 				"would do it, in order. One op alone: any tool of this server's, "
 				"in your own list or not (get_guide topic \"tools\" lists them), "
-				"called and answered as itself. More: place, place_prefab, set_param, "
+				"called and answered as itself, and as whole as that tool is. "
+				"More, all or nothing: place, place_prefab, set_param, "
 				"link, unlink, delete, move, rename, set_comments, "
 				"add_component, remove_component, set_parent, duplicate, "
 				"set_voxels, edit_voxels, edit_terrain. Every op is checked "
@@ -1082,7 +1083,8 @@ namespace kit {
 			// [KIT_PROJECT_EXPORT]
 			{"export_template", "=export", "The game's start (what stop goes "
 				"back to) as a Workbench template, the files the editor's Export "
-				"this game zips: {game (its name), files: {path: text}, base64: "
+				"this game zips: {of (the game's start; in a draft: the "
+				"draft), game (its name), files: {path: text}, base64: "
 				"{path: its bytes}}. meta.json, LICENSE (all rights reserved), "
 				"composition.json, types/<name>.lua and .client.lua, items.json, "
 				"sounds.json, voxels.json, prefabs.json, weaves.json; "
@@ -2929,6 +2931,10 @@ namespace kit {
 				return "Refused: "+why;
 			json::Value o = json::object(), t = json::object(),
 					b = json::object();
+			// [KIT_DRAFT_TYPES]
+			o.set("of", in_draft() ? "your draft as it is now, its custom types "
+					"too, not the game's start (publish, or leave the draft, for "
+					"that)" : "the game's start");
 			for(auto &f : files)
 				if(f.first == "edits.bin" || f.first.compare(0, 9, "textures/") == 0)
 					b.set(f.first, base64(f.second));
