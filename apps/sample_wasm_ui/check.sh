@@ -105,9 +105,9 @@ client_lines()
 			"wasm main: matrix4: 5 6 7 1" \
 			"wasm main: GetDrawables: the cube's node among " \
 			"wasm main: GetRootBone: none with no model, bones 0" \
-			"wasm main: GetBone(1): Bip01_Footsteps" \
-			"wasm main: GetBone(1)'s node: Bip01_Footsteps" \
-			"wasm main: rootBone: Bip01" \
+			"wasm main: GetBone(1): Hand" \
+			"wasm main: GetBone(1)'s node: Hand" \
+			"wasm main: rootBone: Root" \
 			"wasm main: verbs: a time and a version, sha1(abc) a9993e364706816aba3e25717850c26c9cd0d89d" \
 			"wasm main: storage: wrote, read back stored 1" \
 			"wasm main: parse_json: a has 3" \

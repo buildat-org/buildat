@@ -1338,6 +1338,16 @@ What is refused, and why:
   replicate section below); where it matters the class's own setter function
   is exposed instead
 
+The engine's own files an app may name ([WEB_LOAD_TIDY]): Urho3D's
+bin/CoreData, and of its bin/Data the Models/ of the basic shapes (Box,
+Cone, Cylinder, Dome, Plane, Pyramid, Sphere, Torus), Materials/,
+PostProcess/, Particle/, UI/, Textures/UI.png and StoneDiffuse.png and
+StoneNormal.png, and Fonts/Anonymous Pro.ttf; beside them the client's
+Fonts/Overpass-Regular.ttf and OverpassMono-Regular.ttf. The rest of
+3rdparty/Urho3D/bin/Data, its samples, is in the source tree only
+(CMakeLists.txt, URHO3D_DATA_LEFT_OUT): an app that uses one carries it in
+its client_data. GetResource() gives nil for a file that is not there.
+
 A removed UIElement is dead to the sandbox ([UI_UAF]): a wrapper held past
 its element's removal raises on any access instead of reading freed memory.
 A re-parent (AddChild of an element that has a parent) is not a removal.
