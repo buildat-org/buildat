@@ -202,6 +202,11 @@ end
 function util.read_only_property(types)
 	return {rec = "prop", types = types, get = true}
 end
+-- A client's secret field's: the signature is that of what they wrap
+function util.not_secret(rec)
+	return rec
+end
+util.secret_property = util.not_secret
 util.mouse = {}
 util.preferred_viewport = noop
 

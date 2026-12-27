@@ -922,8 +922,8 @@ local function add_edit(parent, value, secret)
 	-- while it has the focus (magic_sandbox.is_secret_field) -- not only
 	-- the password, or a script would move the name field into a window
 	-- of its own labelled "Password"
-	e:SetName(secret and "__trusted_secret" or "__trusted_field")
-	getmetatable(e).trusted_reader = true
+	require("buildat/core/magic_sandbox").mark_secret(e,
+			secret and "secret" or "field")
 	-- A solid fill of the colour, the style's texture off: multiplied
 	-- into its dark texture, the colour came out near black. Not on the
 	-- web, whose page is the server's code: it shows no colour to match

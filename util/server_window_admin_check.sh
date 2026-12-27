@@ -62,6 +62,17 @@ click Button "Server..."
 wait_log 5000 Statistics, Health, Updates
 delay 500
 screenshot $t/$app.server.png
+click Button "Health"
+wait_log 5000 server window: the page health
+frames 5
+click LineEdit "" 500 50
+text srv1
+keypress Down
+text frm1
+frames 3
+screenshot $t/$app.health.png
+click LineEdit "srv1"
+click LineEdit "frm1"
 click Button "Updates*"
 wait_log 5000 server window: the page updates
 delay 500

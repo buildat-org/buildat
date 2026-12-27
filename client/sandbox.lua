@@ -599,10 +599,8 @@ do
 	-- read through the element returned here only, and the server's other
 	-- code hears no letters while the page is up (magic_sandbox)
 	l.login_field = function(parent, beside)
-		local e = parent:CreateChild("LineEdit")
-		e:SetName(beside and "__trusted_beside" or "__trusted_login")
-		getmetatable(e).trusted_reader = true
-		return e
+		return require("buildat/core/magic_sandbox").mark_secret(
+				parent:CreateChild("LineEdit"), beside and "beside" or "login")
 	end
 	login_globals.buildat = view(l)
 end

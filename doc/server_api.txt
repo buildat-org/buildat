@@ -870,7 +870,8 @@ and "starport:" packets are sent and received by accounts/accounts.lua alone
   An app that has a login form of its own sends it by
   accounts.send_login(name, password), with start() called before. A Kit
   type needs none of it.
-- A field on a page that asks for a password is the login page's own: other
+- A field on a page that asks for a password, or shows a token or a TOTP
+  key, is the login page's own: other
   code reads "" in it, cannot write it, and hears no letters while it is
   shown (client_api.txt).
 - An agent token made (accounts:agent:req "make"), a Starport ID linked or
@@ -883,7 +884,8 @@ and "starport:" packets are sent and received by accounts/accounts.lua alone
   the ID having logged in to its Starport in the last 10 minutes (the
   token's auth_time; one of an older Starport's without it, by when it was
   made; 5 minutes' difference between the clocks is allowed). Wrong
-  passwords, and wrong codes for TOTP, wait as a login's do. The
+  passwords, and wrong codes for TOTP, wait as a login's do. A TOTP key's
+  first code is taken on the connection that asked for the key. The
   launcher's own user (is_local) is not asked. A script of one's own that
   makes these requests by packets sends accounts:confirm before each
   (util/raw_client.py's confirm()); OAuth's sign-in asks on its own page, an

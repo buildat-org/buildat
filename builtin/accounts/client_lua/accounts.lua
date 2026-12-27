@@ -108,7 +108,8 @@ end
 -- own.links: the Starports this account has IDs linked from
 local own = {links = {}}
 -- A field of a page that asks for a password: the password's, or with
--- `beside` one next to it (client/sandbox.lua's login_field; a client of
+-- `beside` one next to it, or one that shows a token or a key
+-- (client/sandbox.lua's login_field; a client of
 -- before it has none)
 function own.edit(parent, beside)
 	local e = buildat.login_field and buildat.login_field(parent, beside) or
@@ -1398,7 +1399,14 @@ local function field(parent, label, secret, on_finish, value)
 end
 -- The same look for a game's pages: Starport's, Aitta's
 M.page_row = row
-M.page_field = field
+-- (an app's field is not one of this file's protected ones)
+M.page_field = function(parent, label, secret, on_finish, value)
+	local e, r = field(parent, label, false, on_finish, value)
+	if secret then
+		e.echoCharacter = string.byte("*")
+	end
+	return e, r
+end
 
 local WARN = magic.Color(rgb("warn"))
 
@@ -1706,6 +1714,12 @@ function own.confirm_page(a, how, err)
 		back_button(r)
 		e:SetFocus(true)
 	else
+		-- A client of before login_field shows a kept login's token, not a
+		-- new login's
+		if not buildat.login_field then
+			page_text(w, "Update Buildat, or log out of your Starport ID " ..
+					"and in again.", WARN)
+		end
 		local r = row(w)
 		button(r, "Log in to the Starport...", function()
 			local ok, starport = pcall(require, "buildat/extension/starport")
@@ -1788,14 +1802,12 @@ totp_page = function(back)
 	if st.secret ~= "" then
 		page_text(w, "Add this key to an authenticator app, then enter " ..
 				"the code it shows:")
-		local k = w:CreateChild("LineEdit")
-		k:SetStyleAuto()
+		local k = own.edit(w, true)
 		k.minHeight = 26
-		k.textCopyable = true
-		k.textSelectable = true
 		k:SetText(st.secret)
+		k.cursorPosition = 0
 		qr_image(w, st.uri)
-		local code = field(w, "Code", false, function() end)
+		local code = field(w, "Code", "beside", function() end)
 		local r = row(w)
 		button(r, "Turn on", function()
 			buildat.send_packet("accounts:totp", cereal.binary_output(
@@ -2209,7 +2221,7 @@ function ag.draw()
 		page_text(w, "For your agent, shown once: copy it now. If it leaks, " ..
 				"revoke the token on this page.", WARN)
 		for _, v in ipairs({{"MCP URL", "URL", url}, {"Token", "token", ag.token}}) do
-			local e, fr = field(w, v[1], false, nil, v[3])
+			local e, fr = field(w, v[1], "beside", nil, v[3])
 			e.cursorPosition = 0 -- (its start shown)
 			ag.copy(fr, v[2], v[3])
 		end
@@ -2226,9 +2238,10 @@ function ag.draw()
 			end)
 		end
 		if ag.shown then
-			local text = ag.example(ag.shown, url, ag.token)
-			page_text(w, text)
-			ag.copy(w, ag.shown .. " example", text)
+			-- (the token is in the field above and in what is copied)
+			page_text(w, ag.example(ag.shown, url, "<token>"))
+			ag.copy(w, ag.shown .. " example",
+					ag.example(ag.shown, url, ag.token))
 		end
 		button(w, "Done", function()
 			ag.token, ag.shown = nil, nil
@@ -2344,7 +2357,7 @@ function ag.draw_for()
 	if ag.token then
 		page_text(w, "For " .. name .. "'s tool or script, shown once: copy " ..
 				"it now. If it leaks, revoke it on this page.", WARN)
-		local e, fr = field(w, "Token", false, nil, ag.token)
+		local e, fr = field(w, "Token", "beside", nil, ag.token)
 		e.cursorPosition = 0
 		ag.copy(fr, "token", ag.token)
 		page_text(w, "It goes as the header Authorization: Bearer <token>.", DIM)

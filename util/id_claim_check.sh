@@ -190,11 +190,14 @@ def token(sub, name, age_s=0, **claims): # claims: ages, in seconds
             **{k: now - v for k, v in claims.items()}}).encode()).rstrip(b"=")
     return (p + b"." + hmac.new(bytes.fromhex(l["secret"]),
             b"buildat-token-1\n" + p, hashlib.sha256).hexdigest().encode()).decode()
-c = Raw(int(sys.argv[2]), join=None)
-c.send("accounts:login", b"\1\2" + strs("", "", "", "") + b"\0" +
-        strs("", token("subonly", "idonly")) + b"\0\0")
-r = c.result()
-assert r[0] == "" and r[2] == "idonly", r
+def login():
+    c = Raw(int(sys.argv[2]), join=None)
+    c.send("accounts:login", b"\1\2" + strs("", "", "", "") + b"\0" +
+            strs("", token("subonly", "idonly")) + b"\0\0")
+    r = c.result()
+    assert r[0] == "" and r[2] == "idonly", r
+    return c
+c = login()
 def totp(why): # refused, asking for the Starport ID and saying why; None: done
     c.send("accounts:totp", b"\1" + strs("begin", ""))
     if why is not None:
@@ -241,9 +244,20 @@ def code(k):
 def coded(cmd, v):
     c.send("accounts:totp", b"\1" + strs(cmd, v))
     return c.wait("accounts:totp_result")
-c.confirm(token("subonly", "idonly"), "starport")
-key = re.search(rb"secret=([A-Z2-7]+)", coded("begin", "")).group(1)
-key = base64.b32decode(key + b"=" * (-len(key) % 8))
+def begin():
+    c.confirm(token("subonly", "idonly"), "starport")
+    key = re.search(rb"secret=([A-Z2-7]+)", coded("begin", "")).group(1)
+    return base64.b32decode(key + b"=" * (-len(key) % 8))
+key = begin()
+# The key is not another connection's, which was not asked
+c.s.close()
+time.sleep(0.5)
+c = login()
+for v in ("", code(key)):
+    d = coded("confirm", v)
+    assert b"Nothing to confirm: start again" in d and b"otpauth" not in d and \
+            d.endswith(b"\0"), d
+key = begin()
 for cmd in ("confirm", "off"):
     d = coded(cmd, "000000" if code(key) != "000000" else "000001")
     assert b"Too many" not in d and d.endswith(b"\0" if cmd == "confirm" else b"\1"), d
@@ -274,7 +288,7 @@ d = password("admin", "adminpass1")
 assert ASK not in d, d
 PY
 	fail "an ID's account asked again: $(tail -1 "$t/again.err") ($t/again.err, $t/h2.log)"
-echo "ok: an ID's own account is asked for a new login of it before TOTP's setup, by the token's auth_time or an older one's age; wrong codes wait; an admin's own password is asked again; a refused request keeps no confirm"
+echo "ok: an ID's own account is asked for a new login of it before TOTP's setup, by the token's auth_time or an older one's age; wrong codes wait; an admin's own password is asked again; a refused request keeps no confirm; a TOTP key's first code is taken on the connection it was given to"
 join ban "admin script: done" BUILDAT_HEARTH_NAME=admin BUILDAT_HEARTH_PASSWORD=adminpass1 \
 	BUILDAT_HEARTH_ADMIN="ban erin on"
 has ban "admin result: erin was banned"

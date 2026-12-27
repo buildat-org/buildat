@@ -549,6 +549,9 @@ struct Peer
 	// wrong with it (on_confirm())
 	ss_ confirmed, confirm_error;
 	int64_t confirmed_us = 0;
+	// The account a TOTP key was given to on this connection, after such a
+	// confirm: its first code is taken here only (on_totp())
+	ss_ totp_begun;
 };
 
 struct Module: public interface::Module, public Interface
@@ -3148,7 +3151,7 @@ struct Module: public interface::Module, public Interface
 				it->second.guest ||
 				!unpack(packet.data, tok))
 			return;
-		it->second.confirmed = "";
+		it->second.confirmed = it->second.totp_begun = "";
 		const ss_ key = "token/"+interface::sha256::hex(
 				interface::sha256::calculate(tok));
 		KeptLogin kept;
@@ -3361,8 +3364,11 @@ struct Module: public interface::Module, public Interface
 		} else if(req.cmd == "begin" && !confirmed(packet.sender)){
 			r.error = confirm_text(name);
 		} else if(req.cmd == "begin"){
+			it->second.totp_begun = name;
 			r.secret = totp_begin(name);
 			r.uri = totp_uri(name, r.secret);
+		} else if(req.cmd == "confirm" && it->second.totp_begun != name){
+			r.error = "Nothing to confirm: start again";
 		} else if(req.cmd == "confirm"){
 			r.error = totp_confirm(name, req.code);
 			if(!r.error.empty() && !totp_secret(name, "totp_pending/").empty())
@@ -3375,7 +3381,8 @@ struct Module: public interface::Module, public Interface
 			r.error = "No such TOTP command";
 		}
 		const ss_ pending = totp_secret(name, "totp_pending/");
-		if(req.cmd == "confirm" && !r.error.empty() && !pending.empty()){
+		if(req.cmd == "confirm" && !r.error.empty() && !pending.empty() &&
+				it->second.totp_begun == name){
 			r.secret = base32(pending);
 			r.uri = totp_uri(name, r.secret);
 		}

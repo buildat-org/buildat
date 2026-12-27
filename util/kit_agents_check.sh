@@ -8,7 +8,7 @@
 # of the check's own (the user's clipboard is not touched):
 #   1. My account, Connect an agent...: a Builder token made (labelled "My
 #      agent"), its address alone copied by its Copy, the token by its own
-#      (xclip reads them), the Claude Code example (a ready `claude mcp add`
+#      and by hand (xclip reads them), the Claude Code example (a ready `claude mcp add`
 #      line) and the JSON config one each shown by its button and copied;
 #      then an Admin one labelled "admin agent"; neither token in a log;
 #   2. an MCP client (Python's stdlib) with the builder token: initialize
@@ -141,6 +141,12 @@ url=$(clip "")
 step 10 "accounts: agents: the token copied" "frames 3" 'click Button "copy token"'
 tok=$(clip "$url")
 [[ $tok =~ ^bat_[0-9a-f]{64}$ ]] || fail "the token copied is not one: $tok"
+# ... and by hand, out of its field
+printf x | DISPLAY=$d timeout 5 xclip -selection clipboard -i
+cmd "frames 3" 'click LineEdit "bat_*"' "frames 3" "keydown ctrl" "keypress a" \
+	"frames 2" "keypress c" "keyup ctrl" "frames 3"
+got=$(clip x)
+[ "$got" = "$tok" ] || fail "the token copied by hand is \"$got\""
 step 10 "accounts: agents: the Claude Code example shown" "frames 3" 'click Button "Claude Code"'
 step 10 "accounts: agents: the Claude Code example copied" "frames 3" \
 	'click Button "copy Claude Code example"'

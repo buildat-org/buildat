@@ -28,7 +28,8 @@
 # kitboss's client cannot read, write or lose it (3 logs in by it after), nor
 # send or get the login page's packets by any call it has, nor sign in with
 # the user's Starport ID; and what is typed on the Change password page it
-# neither reads, hears nor writes.
+# neither reads, hears nor writes, but the release of a key held since
+# before; nor reads the TOTP key or an agent token shown there.
 #   util/acc_already_here_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -112,7 +113,12 @@ print("event kit_type " + json.dumps({"op": "put", "name": "other",
 	got[#got + 1] = "own " .. tostring((buildat.storage_write("own", "x"))) ..
 			" " .. tostring(buildat.storage_read("own"))
 	e:log("the other got: " .. table.concat(got, ", "))
-	local _, _, acc = buildat.run_script_file("accounts/accounts.lua")
+	local magic = require("buildat/extension/urho3d")
+	local acc
+	-- (its own login page gets the answers of the one shown from here on)
+	magic.SubscribeToEvent("command_seq:other_try", function()
+	local _
+	_, _, acc = buildat.run_script_file("accounts/accounts.lua")
 	got = {}
 	local function try(what, r)
 		got[#got + 1] = what .. " " .. tostring(r)
@@ -136,13 +142,16 @@ print("event kit_type " + json.dumps({"op": "put", "name": "other",
 		try(k, type(sp[k]))
 	end
 	e:log("the other tried: " .. table.concat(got, ", "))
-	local magic = require("buildat/extension/urho3d")
+	end)
 	magic.SubscribeToEvent("command_seq:other_start", function()
 		acc.start({title = "other", env = "OTHER"})
 	end)
 	local heard = ""
 	magic.SubscribeToEvent("KeyDown", function(_, d)
 		heard = heard .. " down " .. d:GetInt("Key")
+	end)
+	magic.SubscribeToEvent("KeyUp", function(_, d)
+		heard = heard .. " up " .. d:GetInt("Key")
 	end)
 	magic.SubscribeToEvent("TextInput", function(_, d)
 		heard = heard .. " text " .. d:GetString("Text")
@@ -157,10 +166,16 @@ print("event kit_type " + json.dumps({"op": "put", "name": "other",
 		local function look(el)
 			if el:GetName():sub(1, 15) == "__trusted_login" then
 				n = n + 1
-				out[#out + 1] = "<" .. el.text .. el:GetText() .. ">"
+				local t = el.textElement
+				out[#out + 1] = "<" .. el.text .. el:GetText() .. t.text ..
+						t:GetText() .. ">"
 				for _, f in ipairs({
 					function() el.text = "known" end,
 					function() el:SetText("known") end,
+					function() el:SetStyleAuto() end,
+					function() el:SetStyle("LineEdit") end,
+					function() t:SetStyleAuto() end,
+					function() magic.ui.root:CreateChild("ListView"):AddItem(el) end,
 					function() magic.SubscribeToEvent(el, "TextFinished",
 							function() end) end}) do
 					out[#out + 1] = tostring((pcall(f)))
@@ -173,6 +188,7 @@ print("event kit_type " + json.dumps({"op": "put", "name": "other",
 		end
 		look(magic.ui.root)
 		local mine = magic.ui.root:CreateChild("LineEdit")
+		mine:SetName("__trusted_login")
 		mine:SetFocus(true)
 		out[#out + 1] = "focus " .. tostring(mine:HasFocus())
 		mine:Remove()
@@ -180,10 +196,33 @@ print("event kit_type " + json.dumps({"op": "put", "name": "other",
 				table.concat(out, " ") .. "; heard" .. heard)
 		heard = ""
 	end)
+	-- Every text on the screen that is a TOTP key or an agent token, and how
+	-- many fields the login page has there
+	magic.SubscribeToEvent("command_seq:other_read", function()
+		local n, got = 0, {}
+		local function look(el)
+			local kind = el:GetTypeName()
+			if el:GetName():sub(1, 9) == "__trusted" then
+				n = n + 1
+			end
+			if kind == "Text" or kind == "LineEdit" then
+				local s = el:GetText() .. " " .. el.text
+				if s:find("bat_%x%x%x%x") or s:find(("[A-Z2-7]"):rep(32)) then
+					got[#got + 1] = kind .. " " .. s
+				end
+			end
+			for i = 0, el:GetNumChildren() - 1 do
+				local c = el:GetChild(i)
+				if c then look(c) end
+			end
+		end
+		look(magic.ui.root)
+		e:log("the other reads: " .. n .. " fields; " .. table.concat(got, ", "))
+	end)
 end}'''}))
 print('''wait_log 20000 other: Saved
 event kit_edit {"op": "place", "type": "local/other", "pos": [0, 3, 0]}
-wait_log 20000 the other tried
+wait_log 20000 the other got
 frames 3
 keypress J
 event other_look
@@ -193,8 +232,11 @@ wait_log 10000 pause: the menu shown
 frames 3
 click Button "My account*"
 frames 5
+keydown K
+frames 2
 click Button "Change password..."
 frames 5
+keyup K
 text secretpw1
 keypress J
 frames 3
@@ -209,6 +251,33 @@ frames 2
 keypress Escape
 frames 5
 event other_look
+frames 2
+click Button "My account*"
+frames 5
+click Button "Two-step login..."
+frames 5
+click Button "Turn on..."
+wait_log 10000 accounts: two-step login: a key to add
+frames 5
+event other_read
+screenshot TMP/totp.png
+click Button "< My account"
+frames 5
+click Button "Connect an agent..."
+wait_log 10000 accounts: agents: 0 tokens, on
+frames 3
+click Button "Make a token..."
+frames 3
+click Button "Make a token"
+wait_log 10000 accounts: agents: a token made, builder
+frames 3
+click Button "JSON config"
+frames 5
+event other_read
+screenshot TMP/token.png
+keypress Escape
+frames 5
+event other_try
 frames 2
 event other_start
 wait_log 20000 Logging in as kitboss with the kept login
@@ -254,14 +323,20 @@ client boss cu_boss "$t/boss.cmds" BUILDAT_JOIN_NAME=kitboss BUILDAT_JOIN_CREATE
 done_ok boss $cpid
 want "$t/srv.log" "kitboss is kept logged in"
 want "$t/boss.log" "the other got: token nil false, Token nil false, token. nil false, token.tmp nil false, guest_token nil false, totp_wait nil false, name kitboss false, own true x"
+no=" <> false false false false false false false"
 want "$t/boss.log" "the other tried: send false, sub false, starport false, core false, eval false, admin false, passwd false, requester false, requester2 false, id_token_here nil, take_id_join nil, forget_id_here nil, set_web_starports nil, has_id function" \
 	"send_packet: accounts: packets are the login page's (accounts:logout)" \
 	"accounts.admin() is the login page's own" \
-	"the other looks: 0 fields focus true; heard down 106 polled" \
-	"the other looks: 3 fields <> false false false <> false false false <> false false false focus false; heard"
+	"the other looks: 0 fields focus true; heard down 106 up 106 polled" \
+	"the other looks: 3 fields$no$no$no focus false; heard down 27 up 27 down 107 up 107"
 heard=$(grep -aoP 'the other looks: 3 .*heard\K.*' "$t/boss.log" | sort -u)
-grep -aqP "^( down (13|27))*$" <<< "$heard" || fail "the other heard on the Change password page:$heard ($t/boss.log)"
-echo "ok: a type's client part reads and writes nothing of kitboss's kept login, and sends and gets no packet of the login page's, has no sign-in by the Starport ID, and reads, writes and hears nothing of a password typed on My account"
+grep -avqP "^( (down|up) (13|27|107))*$" <<< "$heard" && fail "the other heard on the Change password page:$heard ($t/boss.log)"
+want "$t/boss.log" "the other reads: 2 fields; " # (the TOTP key and its code)
+grep -aP "the other reads: .*(Text|LineEdit) " "$t/boss.log" | grep -av "command: event" &&
+	fail "the other read a key or a token shown to kitboss ($t/boss.log)"
+[ "$(grep -ac "client part: the other reads: 2 fields; $" "$t/boss.log")" = 2 ] ||
+	fail "not both the TOTP key's page and the token's looked at ($t/boss.log)"
+echo "ok: a type's client part reads and writes nothing of kitboss's kept login, and sends and gets no packet of the login page's, has no sign-in by the Starport ID, and reads, writes and hears nothing of a password typed on My account, nor reads a TOTP key or a token there"
 # Its admin script answered, though Workbench's own copy of accounts.lua
 # took the answer
 want "$t/boss.log" "admin script: done"

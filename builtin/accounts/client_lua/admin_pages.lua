@@ -867,7 +867,7 @@ health_page = function(back)
 	page_text(w, "The server's mail server, for everything on it that "..
 			"sends mail. smtp://host:587 (STARTTLS) or smtps://host:465.", DIM)
 	local function edit(key, label, value, secret)
-		local e = field(w, label, secret, function() end)
+		local e = field(w, label, secret or "beside", function() end)
 		e:SetText(hp.draft[key] or value or "")
 		hp.edits[key] = e
 		return e

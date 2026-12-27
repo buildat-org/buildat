@@ -1327,11 +1327,13 @@ What is refused, and why:
 - A UIElement's priority above 999: the client's own dialogs are drawn over
   every script's element. RemoveAllChildren() leaves the client's own
   elements (named "__trusted..."), their color reads as white, and a
-  client's secret field reads "" and keeps its name ([TRUST_COLOR]). So
-  does a field on accounts.lua's pages that ask for a password
-  ([ACCOUNTS_STEP_1]); while one is shown a script hears only the keys that
-  move or finish (arrows, Tab, Return, Escape...), and gives the focus to
-  no other text field.
+  client's secret field, its textElement too, reads "" and keeps its name,
+  its styles and its place ([TRUST_COLOR]). So does a field on
+  accounts.lua's pages that ask for a password or show a token or a TOTP
+  key ([ACCOUNTS_STEP_1]); while a password's is shown, or another has the
+  focus, a script hears only the keys that move or finish (arrows, Tab,
+  Return, Escape...) and the release of a key it heard pressed, and gives
+  the focus to no other text field.
 - A property whose Urho3D type is a const reference has no setter (see the
   replicate section below); where it matters the class's own setter function
   is exposed instead
