@@ -698,6 +698,12 @@
 		game_path = interface::fs::get_absolute_path(game_path);
 		g_local_server_app = server_app_id(game);
 		g_local_server_game = game;
+		// (the relay of one that is gone may be at its port still)
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		if(self->m_state)
+			self->m_state->drop_loopback();
 		g_local_server_port = pick_local_port(g_local_server_app);
 		log_i(MODULE, "Starting local server on port %s", cs(g_local_server_port));
 		{
@@ -2468,6 +2474,8 @@
 			log_i(MODULE, "Local server kept: it goes on, to be rejoined");
 		else
 			begin_stop_local_server();
+		if(g_local_server_reusable || !g_local_server_keep_once)
+			self->m_state->drop_loopback();
 		g_local_server_keep_once = false;
 		self->m_state->reset();
 		g_serverless_app.clear();

@@ -49,6 +49,8 @@ namespace client
 		// [MCP_LOCAL_WINDOWS] The port on 127.0.0.1 this client listens at for
 		// the local server it is connected to by a pipe; "" without one
 		virtual ss_ get_loopback_port() = 0;
+		// Closed: the server goes, or is not to be rejoined
+		virtual void drop_loopback() = 0;
 		// 0 while it runs, 1 when it is connected, -1 when it failed, with
 		// the reason in error. The connect's thread is joined here.
 		virtual int connect_poll(ss_ *error = nullptr) = 0;

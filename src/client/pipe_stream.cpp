@@ -39,8 +39,17 @@ struct CPipeStream: public Wss
 	// host is the pipe's full path
 	ss_ start(const ss_ &path, const ss_ &, const ss_ &)
 	{
-		m_pipe = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
-				nullptr, OPEN_EXISTING, 0, nullptr);
+		// Two at the same moment: the server makes its next instance once it
+		// has taken the first
+		for(int i = 0; i < 20; i++){
+			m_pipe = CreateFileA(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+					nullptr, OPEN_EXISTING, 0, nullptr);
+			if(m_pipe != INVALID_HANDLE_VALUE ||
+					GetLastError() != ERROR_PIPE_BUSY)
+				break;
+			WaitNamedPipeA(path.c_str(), 50);
+			SetLastError(ERROR_PIPE_BUSY);
+		}
 		if(m_pipe == INVALID_HANDLE_VALUE)
 			return "the server's pipe "+path+" did not open ("+
 					itos((int)GetLastError())+")";
@@ -50,17 +59,26 @@ struct CPipeStream: public Wss
 		return "";
 	}
 
+	// What fits of data from `at` on, which moves by it
+	bool send_some(const ss_ &data, size_t &at)
+	{
+		// A piece that fits the pipe's buffer, as the server's side
+		const DWORD piece = (DWORD)std::min<size_t>(data.size() - at, 16384);
+		DWORD n = 0;
+		if(!WriteFile(m_pipe, &data[at], piece, &n, nullptr))
+			return false;
+		at += n;
+		return true;
+	}
+
 	bool send(const ss_ &data)
 	{
 		size_t at = 0;
 		while(at < data.size()){
-			// A piece that fits the pipe's buffer, as the server's side
-			const DWORD piece = (DWORD)std::min<size_t>(data.size() - at, 16384);
-			DWORD n = 0;
-			if(!WriteFile(m_pipe, &data[at], piece, &n, nullptr))
+			const size_t was = at;
+			if(!send_some(data, at))
 				return false;
-			at += n;
-			if(n == 0)
+			if(at == was)
 				Sleep(1);
 		}
 		return true;
@@ -196,35 +214,69 @@ struct CLanRelay: public LanRelay
 		}
 	}
 
+	// Neither end is waited for where the other or m_stop would then wait:
+	// one that does not read has what came for it kept, and no more taken
 	void relay(sp_<interface::TCPSocket> s)
 	{
 		const ss_ from = s->get_remote_address();
-		std::unique_ptr<Wss> pipe(create_pipe_stream());
-		const ss_ err = pipe->start(m_pipe, "", "");
-		if(!err.empty() || !pipe->send("BUILDAT-RELAY "+from+"\n")){
-			log_w(MODULE, "%s not relayed: %s", cs(from),
-					cs(err.empty() ? ss_("the pipe went") : err));
+		CPipeStream pipe;
+		const ss_ err = pipe.start(m_pipe, "", "");
+		if(!err.empty() || !s->set_nonblocking(true)){
+			log_w(MODULE, "%s not relayed: %s", cs(from), cs(err));
 			return;
 		}
 		log_v(MODULE, "%s relayed to the server", cs(from));
 		const SOCKET fd = (SOCKET)s->fd();
 		char buf[65536];
-		ss_ out, why;
+		// To the server, to the player, and how much of each has gone
+		ss_ in = "BUILDAT-RELAY "+from+"\n", out, why;
+		size_t in_at = 0, out_at = 0;
+		bool moved = true;
 		while(!m_stop){
-			fd_set rs;
+			fd_set rs, ws;
 			FD_ZERO(&rs);
-			FD_SET(fd, &rs);
-			timeval tv = {0, 2000};
-			if(select(0, &rs, nullptr, nullptr, &tv) > 0){
+			FD_ZERO(&ws);
+			if(in.empty())
+				FD_SET(fd, &rs);
+			if(!out.empty())
+				FD_SET(fd, &ws);
+			timeval tv = {0, moved ? 0 : 2000};
+			// (Winsock's select refuses two empty sets)
+			if(!in.empty() && out.empty())
+				Sleep(moved ? 0 : 2);
+			else
+				select(0, &rs, &ws, nullptr, &tv);
+			moved = false;
+			if(FD_ISSET(fd, &rs)){
 				const int n = recv(fd, buf, sizeof buf, 0);
-				if(n <= 0 || !pipe->send(ss_(buf, n)))
+				if(n == 0 || (n < 0 && WSAGetLastError() != WSAEWOULDBLOCK))
 					break;
+				if(n > 0)
+					in.assign(buf, n);
 			}
-			out.clear();
-			if(pipe->read(out, &why) < 0)
+			if(!in.empty()){
+				const size_t was = in_at;
+				if(!pipe.send_some(in, in_at))
+					break;
+				moved = in_at != was;
+				if(in_at == in.size()){
+					in.clear();
+					in_at = 0;
+				}
+			}
+			if(out.empty() && pipe.read(out, &why) < 0)
 				break;
-			if(!out.empty() && !s->send_fd(out))
-				break;
+			if(!out.empty()){
+				size_t n = 0;
+				if(!s->send_some(out, out_at, &n))
+					break;
+				moved = moved || n > 0;
+				out_at += n;
+				if(out_at == out.size()){
+					out.clear();
+					out_at = 0;
+				}
+			}
 		}
 		log_v(MODULE, "%s gone", cs(from));
 	}
@@ -236,7 +288,8 @@ LanRelay* start_lan_relay(const ss_ &address, const ss_ &port,
 	std::unique_ptr<CLanRelay> r(new CLanRelay());
 	r->m_pipe = pipe;
 	r->m_listener.reset(interface::createTCPSocket());
-	// (bind_fd()'s SO_REUSEADDR binds beside another program here)
+	// (bound at 127.0.0.1, we would come before a program that listens at
+	// every address, and take its connections)
 	if(address == "127.0.0.1" && interface::probe_connect(address, port)){
 		*error = address+":"+port+" is another program's";
 		return nullptr;

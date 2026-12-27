@@ -117,7 +117,8 @@ reaches, the client listens for the tool at 127.0.0.1 and passes it on:
 at the game's port, the same from one start to the next, or the next free
 one if another program has it, which the page then says. It does so once
 the page has been opened, and from the start when there are agents'
-tokens; no other machine reaches it ([MCP_LOCAL_WINDOWS]).
+tokens, and through a switch of the game; no other machine reaches it
+([MCP_LOCAL_WINDOWS]).
 export_template returns the game's export as text (edits.bin and
 textures in base64). list_games, copy_game, rename_game, open_game and
 new_game are Manage's actions, so only an admin's agent can use them,

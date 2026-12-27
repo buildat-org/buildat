@@ -2193,11 +2193,12 @@ function own.agent_address(address, port, loopback)
 	if not address:match("^pipe:") then
 		return address
 	end
-	port = port or "?"
+	-- (a busy pipe reads as a server not up: no port)
+	port = port or address:match("buildat%-(%d+)$") or "?"
 	return "127.0.0.1:" .. (loopback or port), not loopback and
 			"This address does not answer now: port " .. port .. " of this " ..
 			"computer could not be opened. Start the game again." or
-			loopback ~= port and "Port " .. port .. ", this game's own, is " ..
+			port ~= "?" and loopback ~= port and "Port " .. port .. ", this game's own, is " ..
 			"taken by another program on this computer: an agent set up with " ..
 			"it needs the address below until the game is started again." or nil
 end
@@ -2208,6 +2209,10 @@ do
 	assert(a == "127.0.0.1:29731" and not why)
 	a, why = own.agent_address("pipe:x", "29731", "29732")
 	assert(a == "127.0.0.1:29732" and why:find("29731"))
+	a, why = own.agent_address("pipe:x\\buildat-29731", nil, "29732")
+	assert(a == "127.0.0.1:29732" and why:find("29731"))
+	a, why = own.agent_address("pipe:x", nil, "29732")
+	assert(a == "127.0.0.1:29732" and not why)
 	a, why = own.agent_address("pipe:x", "29731", nil)
 	assert(a == "127.0.0.1:29731" and why:find("does not answer"))
 end

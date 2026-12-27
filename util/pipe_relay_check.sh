@@ -7,11 +7,16 @@
 # to a boxed server's pipe, cross-compiled and run under Wine in the
 # packaging image: src/client/pipe_stream.cpp's start_lan_relay() against
 # network.cpp's own PipeSocket. A port another program listens at is
-# refused; each connection comes with its head line, its answer whole
-# (300 kB, closed at once after the last write), 300 in a row; the port is
-# closed when the relay is gone. The page's address is accounts.lua's own
+# refused, at every address too, and so is another program's SO_REUSEADDR
+# bind of the relay's; each connection comes with its head line, its answer
+# whole (300 kB, closed at once after the last write), 300 in a row and 16
+# at once; with one that reads nothing of 20 MB, and one whose requests the
+# server does not read, the relay goes in under a second; the port is
+# closed then, and another relay gets it at once. The page's address is accounts.lua's own
 # asserts. Skipped without docker or the image.
-# simplified: Wine's pipes; real Windows' are tried by hand
+# simplified: Wine's pipes, and its bind, which refuses the second program
+# whatever the relay does; the test program runs by hand on Windows too
+# (KEEP_TMP=1 keeps its t.exe; it needs no display)
 #   util/pipe_relay_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -35,6 +40,30 @@ cat > "$t/t.cpp" <<'EOF'
 #define CHECK(x) do { if(!(x)){ printf("FAIL: %s\n", #x); fflush(stdout); _exit(1); } } while(0)
 static const char *PIPE = "\\\\.\\pipe\\buildat-relay-check";
 static std::atomic<int> served(0);
+static void serve_one(HANDLE p)
+{
+	PipeSocket s(p, -1000);
+	ss_ in;
+	char buf[4096];
+	int r;
+	while(in.find("\r\n\r\n") == ss_::npos &&
+			(r = s.read_some(buf, sizeof buf)) != 0){
+		if(r > 0)
+			in.append(buf, r);
+		else
+			Sleep(1);
+	}
+	const ss_ head = "BUILDAT-RELAY 127.0.0.1\nGET /";
+	CHECK(in.compare(0, head.size(), head) == 0);
+	if(in[head.size()] == 'd') // deaf: reads no more
+		Sleep(INFINITE);
+	if(in[head.size()] == 'h'){ // huge
+		for(int i = 0; i < 20 && s.send_fd(ss_(1000000, 'x')); i++);
+		return;
+	}
+	const bool big = served++ % 10 == 0;
+	CHECK(s.send_fd(ss_(big ? 300000 : 1000, 'x')+"end"));
+}
 static void serve()
 {
 	for(;;){
@@ -45,21 +74,43 @@ static void serve()
 			continue;
 		DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
 		SetNamedPipeHandleState(p, &mode, nullptr, nullptr);
-		PipeSocket s(p, -1000);
-		ss_ in;
-		char buf[4096];
-		int r;
-		while(in.find("\r\n\r\n") == ss_::npos &&
-				(r = s.read_some(buf, sizeof buf)) != 0){
-			if(r > 0)
-				in.append(buf, r);
-			else
-				Sleep(1);
-		}
-		CHECK(in == "BUILDAT-RELAY 127.0.0.1\nGET / HTTP/1.1\r\n\r\n");
-		CHECK(s.send_fd(ss_(served % 10 ? 1000 : 300000, 'x')+"end"));
-		served++;
+		std::thread(serve_one, p).detach();
 	}
+}
+static sp_<interface::TCPSocket> ask(const char *what)
+{
+	sp_<interface::TCPSocket> s(interface::createTCPSocket());
+	CHECK(s->connect_fd("127.0.0.1", "29411"));
+	CHECK(s->send_fd(ss_()+"GET /"+what+" HTTP/1.1\r\n\r\n"));
+	return s;
+}
+static void whole(int i)
+{
+	sp_<interface::TCPSocket> s = ask("");
+	ss_ got;
+	char buf[65536];
+	int n;
+	while((n = recv(s->fd(), buf, sizeof buf, 0)) > 0)
+		got.append(buf, n);
+	const bool ok = n == 0 && (got.size() == 1003 || got.size() == 300003) &&
+			got.compare(got.size() - 3, 3, "end") == 0;
+	if(!ok)
+		printf("answer %i: %u bytes\n", i, (unsigned)got.size());
+	CHECK(ok);
+}
+// Another program's bind, which may say SO_REUSEADDR
+static bool other_binds(const char *address, int port)
+{
+	SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	BOOL yes = TRUE;
+	setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&yes, sizeof yes);
+	sockaddr_in a = {};
+	a.sin_family = AF_INET;
+	a.sin_port = htons(port);
+	a.sin_addr.s_addr = inet_addr(address);
+	const bool ok = bind(s, (sockaddr*)&a, sizeof a) == 0 && listen(s, 5) == 0;
+	closesocket(s);
+	return ok;
 }
 int main()
 {
@@ -75,24 +126,48 @@ int main()
 	ss_ error;
 	CHECK(!client::start_lan_relay("127.0.0.1", "29410", PIPE, &error));
 	CHECK(error.find("another program") != ss_::npos);
+	sp_<interface::TCPSocket> every(interface::createTCPSocket());
+	CHECK(every->bind_fd("any4", "29412") && every->listen_fd());
+	CHECK(!client::start_lan_relay("127.0.0.1", "29412", PIPE, &error));
 	client::LanRelay *r = client::start_lan_relay("127.0.0.1", "29411", PIPE,
 			&error);
 	CHECK(r);
 	for(int i = 0; i < 300; i++){
-		sp_<interface::TCPSocket> s(interface::createTCPSocket());
-		CHECK(s->connect_fd("127.0.0.1", "29411"));
-		CHECK(s->send_fd("GET / HTTP/1.1\r\n\r\n"));
-		ss_ got;
-		char buf[65536];
-		int n;
-		while((n = recv(s->fd(), buf, sizeof buf, 0)) > 0)
-			got.append(buf, n);
-		if(got.size() != (size_t)(i % 10 ? 1003 : 300003))
-			printf("answer %i: %u bytes\n", i, (unsigned)got.size());
-		CHECK(n == 0 && got.size() == (size_t)(i % 10 ? 1003 : 300003));
+		whole(i);
 	}
+	CHECK(!other_binds("127.0.0.1", 29411));
+	// (all their connects at once, whatever a thread's start takes)
+	for(int round = 0; round < 10; round++){
+		sv_<std::thread> at_once;
+		std::atomic<bool> go(false);
+		for(int i = 0; i < 16; i++)
+			at_once.emplace_back([i, &go](){
+				while(!go)
+					Sleep(0);
+				whole(1000 + i);
+			});
+		go = true;
+		for(std::thread &t : at_once)
+			t.join();
+	}
+	sp_<interface::TCPSocket> unread = ask("huge"), deaf = ask("deaf");
+	deaf->set_nonblocking(true);
+	size_t sent = 0;
+	for(int i = 0; i < 200; i++){
+		CHECK(deaf->send_some(ss_(100000, 'y'), 0, &sent));
+		Sleep(1);
+	}
+	whole(2000);
+	const DWORD since = GetTickCount();
 	delete r;
+	const DWORD took = GetTickCount() - since;
+	printf("the relay gone in %u ms\n", (unsigned)took);
+	CHECK(took < 1000);
 	CHECK(!interface::probe_connect("127.0.0.1", "29411"));
+	r = client::start_lan_relay("127.0.0.1", "29411", PIPE, &error);
+	CHECK(r);
+	whole(3000);
+	delete r;
 	printf("%i served whole\n", (int)served);
 	fflush(stdout);
 	_exit(0);
@@ -108,6 +183,6 @@ docker run --rm --network none --security-opt label=disable --user "$(id -u):$(i
 		-o t.exe -luserenv -lws2_32 -liphlpapi -ldbghelp -lpsapi -lbcrypt
 	timeout 90 \$(command -v wine64 || command -v wine) t.exe" > "$t/out" 2>&1 ||
 	fail "$(grep -m5 "FAIL\|error\|answer\|undefined" "$t/out" || tail -5 "$t/out")"
-grep -q "300 served whole" "$t/out" || fail "$(tail -5 "$t/out")"
-echo "PASS: 300 connections relayed from 127.0.0.1 to the server's pipe, each answer whole; a taken port refused"
+grep -q "462 served whole" "$t/out" || fail "$(tail -5 "$t/out")"
+echo "PASS: 300 connections in a row and 16 at once relayed from 127.0.0.1 to the server's pipe, each answer whole; a taken port refused, the relay's own not shared; $(grep -a "gone in" "$t/out" | tr -d "\r") with two that do not read"
 # vim: set noet ts=4 sw=4:

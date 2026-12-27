@@ -356,9 +356,14 @@ struct CTCPSocket: public TCPSocket
 				//std::cerr<<"socket: "<<strerror(errno)<<std::endl;
 				continue;
 			}
+#ifndef _WIN32
+			// Windows has no need of it for a port in TIME_WAIT, and there it
+			// lets another program, another user's too, bind the same address
+			// and take its connections ([MCP_LOCAL_WINDOWS])
 			int val = 1;
 			setsockopt(try_fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&val,
 					sizeof(val));
+#endif
 #ifdef SO_REUSEPORT
 			// **The port shared with a stand-in** that answers browsers
 			// while the server restarts (util/serve_latest_release.sh), only

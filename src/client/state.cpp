@@ -146,9 +146,12 @@ struct CState: public State
 	// The LAN port this client keeps for the local server it started
 	// ([LAN_PLAY]), while connected to it
 	std::unique_ptr<client::LanRelay> m_lan_relay;
-	// And the one on 127.0.0.1 ([MCP_LOCAL_WINDOWS]), and its port
+	// And the one on 127.0.0.1 ([MCP_LOCAL_WINDOWS]), its port and the
+	// server's address. Not reset()'s: an agent's calls wait through a
+	// switch of the game, which this client leaves and rejoins
 	std::unique_ptr<client::LanRelay> m_loopback_relay;
 	ss_ m_loopback_port;
+	ss_ m_loopback_address;
 	// m_wss is a pipe, not TLS over m_socket
 	bool m_pipe = false;
 	interface::InputBuffer m_socket_buffer;
@@ -283,6 +286,8 @@ struct CState: public State
 	// ([BOX_PLAYTEST_2] 12)
 	void connect_start(const ss_ &address)
 	{
+		if(address != m_loopback_address)
+			drop_loopback();
 		// **A failed connect leaves nothing connected**, so it is not a
 		// state to stay in: the result sits at -1 after the caller has
 		// read it, and every later attempt was refused as "one is
@@ -346,8 +351,6 @@ struct CState: public State
 		m_connect_result.store(0);
 		m_connect_error = "";
 		m_lan_relay.reset();
-		m_loopback_relay.reset();
-		m_loopback_port.clear();
 		m_wss.reset();
 		m_pipe = false;
 		m_socket = sp_<interface::TCPSocket>(interface::createTCPSocket());
@@ -539,6 +542,13 @@ struct CState: public State
 	ss_ get_loopback_port()
 	{
 		return m_loopback_port;
+	}
+
+	void drop_loopback()
+	{
+		m_loopback_relay.reset();
+		m_loopback_port.clear();
+		m_loopback_address.clear();
 	}
 
 	ss_ take_invite()
@@ -1240,7 +1250,9 @@ void CState::setup_packet_handlers()
 				log_w(MODULE, "Loopback relay: %s", cs(error));
 		}
 		if(loopback){
-			if(!m_loopback_relay)
+			if(m_loopback_relay)
+				m_loopback_address = address;
+			else
 				m_loopback_port.clear();
 			return;
 		}
