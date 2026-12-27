@@ -251,7 +251,7 @@ for i in $(seq 300); do
 	sleep 0.2
 done
 [ "$(grep -ac "wv before tunnel: " "$SL")" -ge 2 ] || fail "no second round ($SL, $CL)"
-echo quit > "$C"
+echo quit 1<> "$C"
 kill "$FEED" 2>/dev/null
 wait "$CLI" 2>/dev/null
 kill -INT "$SERVER_PID" 2>/dev/null

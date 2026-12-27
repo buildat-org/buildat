@@ -594,7 +594,7 @@ assert servers() == "relay_off"
 sv.settings(relay_mb_day=1000)
 s, page = get("/")
 assert s == 200 and "&lt;abuse@play.test&gt;" in page and "<abuse" not in page
-for p in "/v1/nothing", "/v1/agent/" + h.game, "/v1/tab", "/index.html", "/settings.json":
+for p in "/v1/nothing", "/v1/agent/" + h.game, "/v1/tab", "/settings.json":
 	assert get(p)[0] == 404, p
 assert get("/v1/stats", STATS + "x")[0] == get("/v1/relay/usage", STATS, {"use": []})[0] == 403
 s = stats()

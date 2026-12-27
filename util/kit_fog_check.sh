@@ -188,7 +188,7 @@ click Button "Don*"' > "$C"
 }
 stop()
 {
-	echo quit > "$C"
+	echo quit 1<> "$C"
 	kill "$FEED" 2>/dev/null
 	wait "$CLI" 2>/dev/null
 	kill -INT "$SERVER_PID" 2>/dev/null
