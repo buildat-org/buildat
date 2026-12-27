@@ -27,5 +27,5 @@ main/client_data/gltf_spider.png
   https://github.com/archfan7411
   Copied from Luanti devtest (games/devtest/mods/gltf)
 
-Urho3D bundled models, particles, skybox, Jack, and materials stay
-under the Urho3D license (MIT).
+Urho3D's bundled models and materials stay under the Urho3D license
+(MIT).

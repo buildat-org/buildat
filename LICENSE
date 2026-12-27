@@ -251,9 +251,10 @@ MIT License:
   Copyright (c) 2008-2017 the Urho3D project
   Full license: 3rdparty/Urho3D/LICENSE
   Urho3D carries further libraries of its own; their licenses are collected
-  in 3rdparty/Urho3D/Source/ThirdParty/LICENSES, and the fonts in its data
-  are under the SIL Open Font License
-  (3rdparty/Urho3D/bin/Data/Fonts/OFL.txt).
+  in 3rdparty/Urho3D/Source/ThirdParty/LICENSES, and of the fonts in its
+  data Anonymous Pro is under the SIL Open Font License
+  (3rdparty/Urho3D/bin/Data/Fonts/OFL.txt) and Blue Highway, which no
+  package has, under Larabie Fonts' own license (read_me.html beside it).
 - 3rdparty/luabind-deboostified
   Copyright (c) 2003 Daniel Wallin and Arvid Norberg
   Full license: 3rdparty/luabind-deboostified/LICENSE

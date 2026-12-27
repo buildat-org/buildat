@@ -560,7 +560,7 @@ static void values_and_tables()
 	Skeleton empty = am.skeleton().as<Skeleton>();
 	log_n(empty.GetRootBone() ? "GetRootBone: a root with no model, bones " :
 			"GetRootBone: none with no model, bones ", (int)empty.GetNumBones());
-	am.model(cache().GetResource("Model", "Models/Jack.mdl").as<Model>());
+	am.model(cache().GetResource("Model", "sandbox_test/res/rig.gltf").as<Model>());
 	Skeleton sk = am.skeleton().as<Skeleton>();
 	Table bone = sk.GetBone(1);
 	log_str("GetBone(1): ", table_get(bone, "name").string);

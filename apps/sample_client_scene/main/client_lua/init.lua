@@ -79,23 +79,10 @@ do
 	end
 end
 
-jack_node = scene:CreateChild("Jack")
-do
-	jack_node.position = magic.Vector3(-5, 0, 2)
-	jack_node:Yaw(40)
-	local model = jack_node:CreateComponent("AnimatedModel")
-	model.model = magic.cache:GetResource("Model", "Models/Jack.mdl")
-	model.material = magic.cache:GetResource("Material", "Materials/Jack.xml")
-	model.castShadows = true
-	local anim = jack_node:CreateComponent("AnimationController")
-	anim:Play("Models/Jack_Walk.ani", 0, true)
-	anim:SetSpeed("Models/Jack_Walk.ani", 0.8)
-end
-
 spider_node = scene:CreateChild("Spider")
 do
-	spider_node.position = magic.Vector3(5, 0.65, 2)
-	spider_node:Yaw(-40)
+	spider_node.position = magic.Vector3(-5, 0.65, 2)
+	spider_node:Yaw(90)
 	local model = spider_node:CreateComponent("AnimatedModel")
 	model.model = magic.cache:GetResource("Model", "main/gltf_spider_animated.gltf")
 	local mat = magic.Material:new()
@@ -230,7 +217,7 @@ do
 
 		flint_sound = magic.cache:GetResource("Sound",
 				"main/fire_flint_and_steel.ogg")
-		flint_src = jack_node:CreateComponent("SoundSource3D")
+		flint_src = spider_node:CreateComponent("SoundSource3D")
 		flint_src.soundType = magic.SOUND_EFFECT
 		flint_src.gain = 0.55
 		flint_src.nearDistance = 2
@@ -250,7 +237,7 @@ title:SetPosition(0, 16)
 local info = magic.ui.root:CreateChild("Text")
 info:SetFont(magic.cache:GetResource("Font", buildat.font_mono), 13)
 info.text = "physics  particles  billboards\n"..
-		"animated model  glTF spider  ribbon trail\n"..
+		"animated glTF spider  ribbon trail\n"..
 		"point light  ambient + 3D audio"
 info.horizontalAlignment = magic.HA_LEFT
 info.verticalAlignment = magic.VA_TOP
@@ -270,9 +257,9 @@ magic.SubscribeToEvent("Update", function(event_type, event_data)
 			7 + math.sin(t_accum * 0.2) * 1.5,
 			math.sin(t_accum * 0.15) * 16)
 	camera_node:LookAt(magic.Vector3(0, 1.5, 0))
-	jack_node:Translate(magic.Vector3(dt * 0.6, 0, 0))
-	if jack_node.position.x > 6 then
-		jack_node.position = magic.Vector3(-6, 0, 2)
+	spider_node:Translate(magic.Vector3(0, 0, dt * 0.6))
+	if spider_node.position.x > 6 then
+		spider_node.position = magic.Vector3(-6, 0.65, 2)
 	end
 	if flint_src and flint_sound then
 		flint_t = flint_t + dt

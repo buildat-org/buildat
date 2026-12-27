@@ -23,10 +23,14 @@ Urho3D 1.7.1 -- 3rdparty/Urho3D
   Civetweb, LZ4, GLEW, MojoShader, Mustache, StanHull, LibCpuId, ik, JO,
   tinygltf -- each under its own permissive license, all of them collected
   in 3rdparty/Urho3D/Source/ThirdParty/LICENSES. Urho3D's bundled data has
-  its own notices: the Anonymous Pro and Blue Highway fonts are under the
-  SIL Open Font License (3rdparty/Urho3D/bin/Data/Fonts/OFL.txt), and the
-  models, textures and UI art come from the Urho3D project under the terms
-  above.
+  its own notices: the Anonymous Pro font is under the SIL Open Font
+  License (3rdparty/Urho3D/bin/Data/Fonts/OFL.txt), and the models,
+  textures and UI art come from the Urho3D project under the terms above.
+  In the source tree only, and in no package or web client (CMakeLists.txt,
+  URHO3D_DATA_LEFT_OUT): the Blue Highway font, by Larabie Fonts under its
+  own license (3rdparty/Urho3D/bin/Data/Fonts/read_me.html), the Jack and
+  mushroom samples, from the realXtend project, and the other samples and
+  DDS textures (3rdparty/Urho3D/Docs/Urho3D.dox says whose they are).
 
 luabind-deboostified -- 3rdparty/luabind-deboostified
   Copyright (c) 2003 Daniel Wallin and Arvid Norberg. MIT.

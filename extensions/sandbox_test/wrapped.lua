@@ -124,10 +124,10 @@ do
 	-- A rig, then another model and the node gone ([SECURITY_RUN_1]): a
 	-- bone is copied out and the skeleton keeps its model, so what the
 	-- script holds stays readable where it read freed memory
-	am.model = magic.cache:GetResource("Model", "Models/Jack.mdl")
+	am.model = magic.cache:GetResource("Model", "sandbox_test/res/rig.gltf")
 	sk = am.skeleton
 	local bone = sk:GetBone(1)
-	assert(bone and bone.name ~= "" and bone.node, "Jack has bones")
+	assert(bone and bone.name ~= "" and bone.node, "the rig has bones")
 	am.model = magic.cache:GetResource("Model", "Models/Box.mdl")
 	n:Remove()
 	assert(bone.name ~= "" and sk:GetNumBones() == 0,

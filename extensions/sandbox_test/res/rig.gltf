@@ -1,0 +1,11 @@
+{
+	"asset": {"version": "2.0", "copyright": "Buildat's own: a triangle on two bones, for the checks"},
+	"scene": 0,
+	"scenes": [{"nodes": [0, 1]}],
+	"nodes": [{"name": "Mesh", "mesh": 0, "skin": 0}, {"name": "Root", "children": [2]}, {"name": "Hand", "translation": [0, 1, 0]}],
+	"meshes": [{"primitives": [{"attributes": {"POSITION": 0, "NORMAL": 1, "JOINTS_0": 2, "WEIGHTS_0": 3}, "indices": 4}]}],
+	"skins": [{"joints": [1, 2], "skeleton": 1, "inverseBindMatrices": 5}],
+	"accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [0.2, 1, 0]}, {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"}, {"bufferView": 2, "componentType": 5123, "count": 3, "type": "VEC4"}, {"bufferView": 3, "componentType": 5126, "count": 3, "type": "VEC4"}, {"bufferView": 4, "componentType": 5123, "count": 3, "type": "SCALAR"}, {"bufferView": 5, "componentType": 5126, "count": 2, "type": "MAT4"}],
+	"bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36, "target": 34962}, {"buffer": 0, "byteOffset": 36, "byteLength": 36, "target": 34962}, {"buffer": 0, "byteOffset": 72, "byteLength": 24, "target": 34962}, {"buffer": 0, "byteOffset": 96, "byteLength": 48, "target": 34962}, {"buffer": 0, "byteOffset": 144, "byteLength": 8, "target": 34963}, {"buffer": 0, "byteOffset": 152, "byteLength": 128}],
+	"buffers": [{"byteLength": 280, "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAzcxMPgAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAABAAIAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAACAPw=="}]
+}

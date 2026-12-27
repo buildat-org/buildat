@@ -70,6 +70,26 @@ if(NOT EXISTS "${URHO3D_HOME}/CMakeLists.txt")
 	message(FATAL_ERROR "Urho3D not found at URHO3D_HOME=${URHO3D_HOME}")
 endif()
 
+# What of Urho3D's bin/Data is not shipped ([WEB_LOAD_TIDY]): left out of the
+# web client's buildat.data and of the packages. Its samples, and the DDS
+# files the client refuses (doc/magic.txt, "Images a server can hand the
+# client"). Wildcards against the path under bin/Data, no spaces ("?"): a *
+# in the web client's reaches past a "/", in the install's it does not.
+# util/shipped_resources_check.sh reads this list, and that nothing shipped
+# names a file of it
+set(URHO3D_DATA_LEFT_OUT
+	"Fonts/*.png"
+	"Fonts/*.sdf"
+	"Fonts/BlueHighway*"
+	"Fonts/read_me.html" # Blue Highway's license
+	"Materials/Jack*"
+	"Models/Jack*"
+	"Textures/*.dds"
+	"Textures/*Logo*"
+	"Textures/Jack*"
+	"Urho2D*"
+)
+
 # SHARED is required for the module interface.
 set(URHO3D_LIB_TYPE SHARED CACHE STRING "Urho3D library type (SHARED required by Buildat modules)")
 set(URHO3D_LUA TRUE CACHE BOOL "Enable Urho3D Lua")
@@ -726,6 +746,9 @@ if(BUILD_CLIENT)
 		foreach(P ${WEB_PRELOAD})
 			list(APPEND WEB_LINK_FLAGS "SHELL:--preload-file ${P}")
 		endforeach()
+		foreach(P ${URHO3D_DATA_LEFT_OUT})
+			list(APPEND WEB_LINK_FLAGS "SHELL:--exclude-file */bin/Data/${P}")
+		endforeach()
 		if(BUILDAT_WEB_THREADS)
 			set_target_properties(${CLIENT_EXE_NAME} PROPERTIES
 				OUTPUT_NAME ${CLIENT_EXE_NAME}_mt)
@@ -1094,7 +1117,12 @@ if(BUILD_SERVER)
 	endif()
 endif()
 install(DIRECTORY "${URHO3D_HOME}/bin/CoreData" DESTINATION "${DST_SHARE}/Urho3D/bin")
-install(DIRECTORY "${URHO3D_HOME}/bin/Data" DESTINATION "${DST_SHARE}/Urho3D/bin")
+set(URHO3D_DATA_EXCLUDES "")
+foreach(P ${URHO3D_DATA_LEFT_OUT})
+	list(APPEND URHO3D_DATA_EXCLUDES PATTERN "Data/${P}" EXCLUDE)
+endforeach()
+install(DIRECTORY "${URHO3D_HOME}/bin/Data" DESTINATION "${DST_SHARE}/Urho3D/bin"
+	${URHO3D_DATA_EXCLUDES})
 
 set(PACKAGE_NAME "${PROJECT_NAME}")
 if(BUILD_CLIENT AND BUILD_SERVER)

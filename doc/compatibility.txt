@@ -34,6 +34,14 @@ client/core/starport's semver_cmp for precedence).
   "accounts:" and "starport:" packets (server_api.txt, "The login page's
   packets") or has the Starport extension's functions that sign its user
   in; accounts.users is {level} only. No app in this repository used them.
+  And one for the download's size, the same release ([WEB_LOAD_TIDY]): of
+  Urho3D's sample files the web client and the packages no longer have
+  Models/Jack.mdl and Jack_Walk.ani, Materials/Jack.xml and
+  JackEnvMap.xml, the Jack and Logo pictures of Textures/, the font Blue
+  Highway, the .sdf fonts, Urho2D/ and the .dds textures (which the client
+  has refused since 0.6.37). GetResource gives nil for one. An app that used
+  one carries it in its client_data. Materials/Stone*.xml stay, on smaller
+  textures.
 - A minor may break: it may raise the protocol minimum, the engine API
   minimum and a save's format.
 - A pre-release (1.2.0-rc.1) is offered as an update only to a client
