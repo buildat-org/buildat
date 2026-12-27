@@ -57,7 +57,7 @@ class Service:
 		self.clock(1)
 		self.p = subprocess.Popen([here + "/Build/bin/buildat_server", "-m", here + "/apps/tab_service",
 			"-A", "127.0.0.1", "-P", str(self.port), "-D", user, "-l", "3", "--sim-clock",
-			"--sim-rate", "1", *args], stdout=open(self.log, "w"), stderr=subprocess.STDOUT, cwd=here)
+			"--sim-rate", "1", "-W", t + "/no_page", *args], stdout=open(self.log, "w"), stderr=subprocess.STDOUT, cwd=here)
 		until(lambda: self.up(), "the service up", 180)
 	def up(self):
 		assert self.p.poll() is None, "the server exited: " + self.log
@@ -646,8 +646,8 @@ with socket.create_server(("127.0.0.1", 0)) as s:
 play = subprocess.Popen([here + "/Build/bin/buildat_server", "-m", here + "/apps/play", "-A", "127.0.0.1",
 	"-P", str(port), "-D", t + "/play", "-l", "3"], stdout=open(t + "/play.log", "w"),
 	stderr=subprocess.STDOUT, cwd=here, env=dict(os.environ, BUILDAT_LUANTI_LIST="http://127.0.0.1:9"))
-until(lambda: "Luanti's list from http://127.0.0.1:9" in open(t + "/play.log", errors="replace").read(),
-	"apps/play up", 180)
+until(lambda: all(l in open(t + "/play.log", errors="replace").read() for l in
+	("Luanti's list from http://127.0.0.1:9", "STATUS Listening")), "apps/play up", 180)
 def cpu():
 	f = open(f"/proc/{play.pid}/stat").read().rsplit(")", 1)[1].split()
 	return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
