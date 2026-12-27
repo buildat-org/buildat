@@ -14,9 +14,9 @@ def until(f, what, secs=20):
 def strs(*l): # cereal's portable binary
 	return b"".join(struct.pack("<Q", len(x)) + x.encode() for x in l)
 class Raw: # a client's connection; xff: over a WebSocket, as a proxy's client there
+	packets = bytes = 0 # read, whole ones
 	def __init__(self, port, xff=None, join=b"main/join.lua", features=()):
 		self.port, self.ids, self.names, self.got = port, {}, {0: ""}, []
-		self.packets = self.bytes = 0 # read, whole ones
 		self.connect(xff)
 		self.packet(2, self.hello(*features))
 		# As a client with every file: the app's join page, then the game

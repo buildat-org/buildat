@@ -687,7 +687,7 @@ fi
 # 4
 if [ -n "${OLD:-}" ]; then
 	old=$(cd "$OLD" && pwd)
-	{ echo "$in_game"; echo "expect_error Disconnected from server"; echo "event resume_old"; echo "wait_log 60000 leave: Left the server"; } > "$t/old.cmds"
+	{ echo "${in_game%keypress F6*}"; echo "expect_error Disconnected from server"; echo "event resume_old"; echo "wait_log 60000 leave: Left the server"; } > "$t/old.cmds"
 	client old_client "$t/old.cmds" "$old"
 	await "$t/old_client.log" 120 "command: event resume_old"
 	n=$(grep -ac "its place is held" "$t/nat.log")
