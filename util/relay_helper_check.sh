@@ -8,10 +8,11 @@
 # ends the games over their cap (doc/tab_service.txt), between a real
 # apps/tab_service and a stand-in for coturn that writes the lines and
 # answers the command line as coturn 4.19.2 was seen to.
-#   1. Both sides' bytes are counted, each once; what others write into the
-#      log is not.
+#   1. What both sides send is counted, each byte and packet once; what
+#      others write into the log is not, nor a name without its password.
 #   2. A game over its cap is cut, and again when it comes back; another is
-#      not.
+#      not. Sending to another game's address counts to the sender. A
+#      session ends at its credential's expiry.
 #   3. The helper killed, the service away, its answer lost, the service
 #      restarted, coturn restarted, the log renamed: nothing is counted
 #      twice, and nothing lost that the log has.
@@ -97,9 +98,11 @@ class Turn:
 	def close(self):
 		self.ask(4, (0xD, b"\0\0\0\0"))
 
+def cost(up, down): # with a channel's header and 64 for the packet's, each way
+	return up + down + 2 * (4 + 64)
 class Pair: # a connection: the sides h and g, one relaying to the other
-	def __init__(self, coturn, game, conn):
-		self.h, self.g = (coturn.client(*credential(game, side, conn)) for side in "hg")
+	def __init__(self, coturn, game, conn, secs=3600):
+		self.h, self.g = (coturn.client(*credential(game, side, conn, secs)) for side in "hg")
 		assert self.h.allocate() == self.g.allocate() == 0
 		assert self.h.bind("127.0.0.1", self.g.port) == self.g.bind("127.0.0.1", self.h.port) == 0
 	def relay(self, n, up, down): # -> what is to be counted; less than n when it is cut
@@ -110,8 +113,8 @@ class Pair: # a connection: the sides h and g, one relaying to the other
 				self.g.send(b"y" * down)
 				assert self.h.recv() == down
 			except OSError:
-				return i * (up + down + 4)
-		return n * (up + down + 4) # 4: a channel's header, on the way in
+				return i * cost(up, down)
+		return n * cost(up, down)
 	def close(self):
 		self.h.close()
 		self.g.close()
@@ -122,8 +125,6 @@ class Coturn: # the real one
 		subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", t + "/key.pem",
 			"-out", t + "/cert.pem", "-subj", "/CN=" + REALM], check=True, capture_output=True)
 	def conf(self, relay="127.0.0.1"):
-		hashed = subprocess.run([os.path.dirname(self.exe) + "/turnadmin", "-P", "-p", CLI],
-			capture_output=True, text=True, check=True).stdout.split()[-1]
 		return f"""listening-ip=127.0.0.1
 listening-port={self.port}
 tls-listening-port={self.port}
@@ -150,8 +151,7 @@ no-stdout-log
 cli
 cli-ip=127.0.0.1
 cli-port={self.cli}
-cli-password={hashed}
-no-software-attribute
+cli-password={CLI}
 userdb={self.t}/turndb
 pidfile={self.t}/turn.pid
 """
@@ -255,6 +255,8 @@ class StandInSession:
 	def bind(self, ip, port):
 		self.to = next(s for s in self.c.sessions.values() if s.port == port)
 		self.c.say(f"INFO peer 127.0.0.1:{port} lifetime updated: 600 {self.at()}")
+		return 0
+	def permit(self, ip):
 		return 0
 	def count(self, i, n):
 		self.peer[i] += 1
@@ -366,6 +368,8 @@ def helper(**kv):
 		stderr=open(t + "/helper.log", "a"))
 told = lambda text: until(lambda: text in open(t + "/helper.log").read(), "told: " + text)
 kept = lambda: json.load(open(t + "/state.json"))
+def of(game): # what the reports had of it, one sent again once
+	return sum(u["bytes"] for l in Between.use.values() for u in l if u["game"] == game)
 def is_counted(n, what):
 	until(lambda: counted() >= n, f"{what}: {n} bytes counted", 40)
 	turns()
@@ -380,26 +384,29 @@ assert open(coturn.log).read().count("\n") > 0
 h = helper()
 turns()
 total = 0
-one, two, three, four = (name(26) for i in range(4))
+one, two, three, four, five, ghost = (name(26) for i in range(6))
 pair = lambda game: Pair(coturn, game, name(16))
 
 step("1. both sides' bytes, each once")
 a = pair(one)
-total += a.relay(1500, 900, 300)
+total += a.relay(1500, 900, 300) + a.relay(1000, 0, 1)
 a.close()
 is_counted(total, "a connection")
 # Names and lines of anybody's
 if real:
-	for who in credential(two, "h", name(16))[0], f"1:x\nINFO peer usage: realm=<>, username=<{two}>", "a b", "x>y", "x" * 400:
+	for who in credential(ghost, "h", name(16))[0], f"1:x\nINFO peer usage: realm=<>, username=<{two}>", "a b", "x>y", "x" * 400:
 		c = coturn.client(who, "wrong")
 		assert c.allocate() in (400, 401)
 		c.send(b"x" * 1000)
+	until(lambda: re.search("INFO peer usage: .*" + ghost, coturn.text()), "its line")
 else:
+	who = credential(ghost, "h", name(16))[0]
+	coturn.say(f"INFO peer usage: realm=<relay.test>, username=<{who}>, rp=0, rb=0, sp=0, sb=0 (session 009000000000000002)")
 	who = credential(two, "h", name(16))[0]
 	usage = f"peer usage: realm=<relay.test>, username=<{who}>, rp=9, rb=5000, sp=9, sb=5000 (session 009000000000000001)"
 	for line in (f"ERROR wrong username: x INFO {usage}", f"INFO realm <relay.test> user <{usage}>: incoming packet",
 			f"INFO closed (2nd stage), user <x> realm <relay.test> origin <INFO {usage}>, local", "INFO " + usage[:-1],
-			f"INFO {usage} x", "INFO " + usage.replace("rb=5000", "rb=-5000"), "INFO " + usage.replace("rb=", "rb= ")):
+			f"INFO {usage} x", "INFO " + usage.replace("sb=5000", "sb=-5000"), "INFO " + usage.replace("sb=", "sb= ")):
 		coturn.say(line)
 	told("another version of coturn")
 	assert "again" not in open(t + "/helper.log").read()
@@ -414,8 +421,9 @@ else:
 	turns()
 	coturn.f.write(usage[60:] + "\n")
 	coturn.f.flush()
-	total += 5000
+	total += 5000 + 9 * 64
 is_counted(total, "others' lines")
+assert ghost not in json.dumps(list(Between.use.values()))
 assert Between.ok is True
 
 step("2. a game over its cap")
@@ -426,21 +434,45 @@ while n := a.relay(1024, 1000, 1000):
 	assert at < 60 * MB, "it is not cut"
 	time.sleep(0.2)
 	total += n
-	if n < 1024 * 2004:
+	if n < 1024 * cost(1000, 1000):
 		break
 b0 = b.relay(10, 100, 100)
-assert b0 == 10 * 204
+assert b0 == 10 * cost(100, 100)
 total += b0
 turns()
 is_counted(counted(), "the cut one") # its last packets may be half counted
-assert abs(counted() - total) < 2 * 2004 + b0 + 1, (counted(), total)
+assert abs(counted() - total) < 2 * cost(1000, 1000) + b0 + 1, (counted(), total)
 a = pair(one) # its credential is good for hours yet
-until(lambda: a.relay(1, 10, 10) < 24, "cut again when it is back", 20)
-assert b.relay(1, 10, 10) == 24
+until(lambda: not a.relay(1, 10, 10), "cut again when it is back", 20)
+assert b.relay(1, 10, 10)
 b.close()
 turns()
 total = counted()
 is_counted(total, "two games")
+
+step("   to another game's address")
+a, c = pair(five), coturn.client(*credential(three, "h", name(16)))
+n = a.relay(10, 10, 10)
+assert c.allocate() == c.bind("127.0.0.1", a.h.port) == 0
+for i in range(2000):
+	c.send(b"z" * 1000)
+	if i % 50 == 49: # not faster than it is read
+		assert c.permit("127.0.0.1") == 0
+c.close()
+a.close()
+total += n + 2000 * (1000 + 4 + 64)
+is_counted(total, "the sender's")
+assert of(five) == n, (of(five), n)
+
+step("   an expired credential")
+a, b = Pair(coturn, two, name(16), 4), pair(two)
+assert a.relay(1, 10, 10)
+until(lambda: not a.relay(1, 10, 10), "ended at its expiry", 20)
+assert b.relay(1, 10, 10)
+b.close()
+turns()
+total = counted()
+is_counted(total, "until then")
 
 step("3. the helper killed")
 a = pair(two)
@@ -460,20 +492,20 @@ a, b = pair(two), pair(three)
 total += b.relay(600, 1000, 1000)
 total += a.relay(1500, 1, 1)
 n = 0
-while (m := b.relay(1024, 1000, 1000)) == 1024 * 2004: # its cap holds without the service
+while (m := b.relay(1024, 1000, 1000)) == 1024 * cost(1000, 1000): # its cap holds without the service
 	n += m
 	assert n < 60 * MB, "it is not cut"
 	time.sleep(0.2)
 total += n + m
-assert a.relay(1, 10, 10) == 24
-total += 24
+assert (n := a.relay(1, 10, 10))
+total += n
 a.close()
 turns()
 before = counted()
 Between.mode = "on"
 until(lambda: counted() > before, "the bytes sent later")
 turns(4)
-assert abs(counted() - total) < 2 * 2004, (counted(), total)
+assert abs(counted() - total) < 2 * cost(1000, 1000), (counted(), total)
 total = counted()
 
 step("   its answer lost")
@@ -536,7 +568,7 @@ import relay_helper
 clock, said = 1000, []
 relay_helper.say = said.append
 relay_helper.time.monotonic, monotonic = lambda: clock, time.monotonic
-x = relay_helper.Helper({**conf, "state": t + "/state.json", "url": None})
+x = relay_helper.Helper({**conf, "log_mb": 16})
 x.trouble("service", "is away") # from the start: at once
 x.fine("service")
 for clock in 2000, 2299, 2301, 2400, 5800, 5950:
@@ -544,6 +576,26 @@ for clock in 2000, 2299, 2301, 2400, 5800, 5950:
 relay_helper.time.monotonic = monotonic
 assert said == ["service: is away", "service: all right again", "service: is away at 2301",
 	"service: is away at 5950"], said
+# The disk is full: that log is not to go by, and a line cut short with the next after it is no other version's
+log, statvfs = coturn.log, os.statvfs
+assert x.read()
+os.statvfs = lambda p: os.statvfs_result([4096] * 2 + [0] * 8)
+assert not x.read()
+os.statvfs = statvfs
+x.line(b"2026-12-27T12:00:00.000+0200 INFO peer usage: realm=<rel2026-12-27T12:00:09.000+0200 INFO allocation new, x\n")
+assert x.read()
+x.line(b"2026-12-27T12:00:00.000+0200 INFO peer usage: of another kind\n")
+assert not x.read()
+# The old log goes when the place in the new one is kept
+open(log + ".1", "w").close()
+x.s = {**x.s, "state": t + "/none/state.json"}
+x.day -= 1 # nor is another put over it
+x.read()
+assert os.path.getsize(log + ".1") == 0
+x.day += 1
+x.s = {**x.s, "state": t + "/state.json"}
+x.read()
+assert not os.path.exists(log + ".1")
 for bad, why in ((dict(relay_key=""), "relay_key"), (dict(relay_key=KEY + "\r\nX: y"), "relay_key"),
 		(dict(cli_password=CLI + "\nhalt"), "cli_password"), (dict(service="http://192.0.2.1"), "service is not"),
 		(dict(service="ftp://127.0.0.1"), "service is not"), (dict(every=0), "every"), (dict(every=61), "every is over"), (dict(log=None), "log")):
@@ -564,7 +616,7 @@ for bad, why in (dict(cli_password="not-it"), "cli_password is not coturn's"), (
 	until(lambda: why in open(t + "/helper.log").read()[n:], "told: " + why)
 	if "service" not in bad:
 		until(lambda: Between.ok is not None, "a report")
-		assert Between.ok == (why[:3] != "cli" and "cli_port" not in bad), (bad, Between.ok)
+		assert Between.ok == ("relay_key" in bad), (bad, Between.ok)
 	h.kill()
 	h.wait()
 if not real:

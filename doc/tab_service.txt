@@ -114,7 +114,11 @@ reported in the server's log and has its default.
   relay_network_mb_day           8192   all games of one host's network
   relay_mb_day                  40960   in all
   relay_mb_month              1048576   in all
-  relay_credential_hours            6
+  relay_credential_hours            6   and the longest a relayed connection
+                                        lasts: the helper ends it then
+  relay_offers_per_address_hour    20   of one host's address: guests let in
+                                        with a relay to fall back on
+  relay_offers_per_network_hour    40   of one host's network
   log_days                          7   0 for no log
 
 A day is a UTC day. The service holds 450 connections besides the hosts';
@@ -158,10 +162,9 @@ The relay needs a public IPv4 address that is on the machine itself. With
     no-multicast-peers
     no-tcp-relay
     user-quota=6
-    total-quota=600
+    total-quota=6000
     max-bps=262144
     unauthorized-ratelimit
-    no-software-attribute
     # What the helper reads, and ends sessions by
     verbose
     log-min-level=info
@@ -170,9 +173,11 @@ The relay needs a public IPv4 address that is on the machine itself. With
     no-stdout-log
     cli
     cli-ip=127.0.0.1
-    cli-password=<what turnadmin -P -p <password> prints>
+    cli-password=<a password for the helper alone>
 
-- The file has secrets: readable by coturn's user alone.
+- The file has secrets: readable by coturn's user alone. The password is there
+  as it is, like the shared secret. turnadmin -P -p <password> makes a hash of
+  it, but shows it to everybody on the machine in the list of processes.
 - Both sides get credentials for the same relay, so a relayed connection goes
   from one's address on it to the other's, inside the machine. Nothing else is
   a peer: not loopback, private, link-local or a cloud's metadata addresses,
@@ -180,20 +185,29 @@ The relay needs a public IPv4 address that is on the machine itself. With
   no list of private networks to keep right. Without the two denied-peer-ip
   lines an address with no rule is allowed. Do not set allow-loopback-peers.
 - What else listens on UDP on 203.0.113.5 is within reach of a player: have
-  nothing there.
+  nothing there. coturn's own port 443 is, and cannot be denied, as the rules
+  are by address: a player can send to it through the relay, which gets them
+  what they get from it directly, and counts to their game.
+- Everybody on the relay can send to anybody else's address on it, once they
+  know its port. The browser drops what is not of its connection, and it
+  counts to the sender's game.
 - The firewall lets in 443/UDP and 443/TCP. The relay's ports (49152 to
   65535/UDP) are reached from the machine itself only.
 - One port takes TURN over UDP, over TCP and over TLS (1.2 and 1.3). The
   service's relay_urls are then turn:<name>:443?transport=udp and
   turns:<name>:443?transport=tcp.
 - user-quota is for one side of one connection, as coturn takes the name after
-  the expiry: the seventh allocation is refused. total-quota is in all, two or
-  more for a player.
+  the expiry: the seventh allocation is refused. A guest let in is two such
+  names, so 12 allocations, held until the credential's expiry. total-quota is
+  in all, and has to be well over what one visitor can hold who hosts and joins
+  games of their own: with the limits above up to 7 hours' offers, 1680 from an
+  address and 3360 from a network. An allocation took 24 KB of memory, a file
+  and a port of the 16384.
 - max-bps is bytes a second, each way, of one allocation; what is over is
   dropped. Leave bps-capacity out: coturn takes the whole max-bps of each
   allocation from it, used or not.
 - A credential that has expired gets no new allocation, and does not end one
-  that runs: a page keeps it as long as it likes. The helper's cut does end it.
+  that runs: a page could keep it as long as it likes. The helper ends it.
 - unauthorized-ratelimit has 10 answers a second over UDP for an address that
   shows no good credential. Each new allocation takes one of them.
 - coturn reads a renewed certificate at a SIGUSR2.
@@ -246,9 +260,9 @@ port 443 when it is not started as root.
   come later, and all of them come. With the 10 s below such a game is cut
   within some 30 s of its cap; one of 60 packets of 1200 bytes a second was
   after 18.
-- What is counted is what the players' browsers send each other, once: the
-  bytes of both sides halved. What a provider bills is that much in and that
-  much out, and 32 bytes or more of headers a packet.
+- What is counted is what each side sends through the relay, and 64 bytes for
+  each packet, as a small one costs its headers. What a provider bills is
+  about that much in and that much out.
 - **The log is the helper's.** It has the players' addresses, and grows with
   what anybody sends. The helper deletes it when it is 16 MB or the UTC day is
   over ("log_mb" sets the size), after reading it to its end. No logrotate may
@@ -262,11 +276,14 @@ port 443 when it is not started as root.
   server's log says so at the change each way, and pages are told that there
   is no relay, as at a cap. Friends who can connect directly still can. The
   next good report brings it back. A report is not good when the helper
-  cannot read coturn's log, does not know its lines, or has no answer from
-  its command line. Its bytes are counted all the same.
-- What is on the relay then stays, uncapped but for max-bps, for as long as
-  the page keeps it, and a credential given before can be used until its
-  relay_credential_hours are over.
+  cannot read coturn's log, does not know its lines, has no answer from its
+  command line, cannot write its state, or the log's disk has under 1 MB
+  left. Its bytes are counted all the same.
+- What is on the relay with the helper stopped stays, uncapped but for max-bps,
+  for as long as the page keeps it, and a credential given before can be used
+  until its relay_credential_hours are over.
+- It ends the sessions whose credential has expired. The clocks of its machine
+  and the service's have to be right.
 - Killed or restarted, it goes on from where it was. A report the service did
   not answer is sent again with the same name and counted once.
 - **When the service does not answer**, the bytes are kept and sent later, and
@@ -405,6 +422,9 @@ and is not counted twice. The answer is
 caps to go on by if the service does not answer. The user name of a
 credential is <expiry>:<game>.<h or g>.<conn>.
 
-Count both sides' allocations, h and g, and halve the sum. The h ones
-alone are not enough, as somebody who hosts and joins a game of their own can
-relay between two allocations of the g credential.
+Count what the allocations of both sides, h and g, send to their peers, and 64
+bytes a packet. The h ones alone are not enough, as somebody who hosts and joins
+a game of their own can relay between two allocations of the g credential. What
+they receive is not to be counted, as anybody on the relay can send to them, and
+a name is only to be believed when it has sent something: coturn logs those
+shown without the password too.

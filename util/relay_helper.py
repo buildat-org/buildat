@@ -31,19 +31,20 @@ import sys
 import time
 import urllib.parse
 
-GAME = rb"[0-9]{1,12}:([A-Z2-7]{26})\.[hg]\.[A-Z2-7]{16}"
+GAME = rb"([0-9]{1,12}):([A-Z2-7]{26})\.[hg]\.[A-Z2-7]{16}"
 HEAD = rb"[0-9T:.+-]+ INFO "
 WHO = rb"realm=<[^<>]*>, username=<(.*)>" # up to the last >: a name may have others
 SESSION = rb" \(session ([0-9]{1,20})\)\n"
 # What anybody writes into a request may be within a line of the log, and
 # never begins one
 USAGE = re.compile(HEAD + rb"peer usage: " + WHO +
-	rb", rp=[0-9]+, rb=([0-9]{1,10}), sp=[0-9]+, sb=([0-9]{1,10})" + SESSION)
+	rb", rp=[0-9]+, rb=[0-9]+, sp=([0-9]{1,10}), sb=([0-9]{1,10})" + SESSION)
 ALLOCATION = re.compile(HEAD + rb"allocation (new|refreshed|delete)[,:] " + WHO +
 	rb"(?:, [ -~]*)?" + SESSION)
 STARTED = re.compile(HEAD + rb"Coturn Version ")
 MAX_GAMES = 5000 # in a report: the service takes 320 KB
 MB = 1 << 20
+PACKET = 64 # bytes counted for a packet besides its data, for the headers
 
 
 class Failed(Exception):
@@ -129,9 +130,9 @@ class Helper:
 		self.pos = 0
 		self.ino = 0
 		self.day = self.today()
-		self.live = {} # by session, its game
-		self.bytes = {} # by game, not in a report yet; those of h and g, so twice
-		self.odd = False # the last usage line was not as it should be
+		self.live = {} # by session, its game and its credential's expiry
+		self.bytes = {} # by game, not in a report yet
+		self.odd = None # when a line was last not as it should be
 		self.report = None # sent until it is answered, as it was: {report, use}
 		self.caps = {"relay_game_mb_day": 2048, "relay_mb_day": 40960}
 		# By what it is about: since when, and when it was last said. What
@@ -183,8 +184,10 @@ class Helper:
 				json.dump(v, f)
 			os.replace(new, self.s["state"])
 			self.fine("state")
+			return True
 		except OSError as e:
 			self.trouble("state", f"not saved, and a restart would count again: {e}", 0)
+			return False
 
 	# ------------------------------------------------------------------
 	# coturn's log
@@ -192,11 +195,14 @@ class Helper:
 	def line(self, line):
 		m = USAGE.fullmatch(line)
 		if m:
-			self.odd = False
-			n = int(m[2]) + int(m[3])
+			self.odd = None
+			# What the session sent to its peers. Not what it received: that
+			# has what anybody sent to its address, let through or not. And
+			# a name with nothing sent may be one shown without its password
+			n = int(m[3]) + PACKET * int(m[2])
 			g = re.fullmatch(GAME, m[1])
-			if g:
-				g = g[1].decode()
+			if g and n:
+				g = g[2].decode()
 				self.bytes[g] = self.bytes.get(g, 0) + n
 			elif n:
 				self.trouble("names", "bytes relayed for a user name that the service did not "
@@ -208,11 +214,13 @@ class Helper:
 			if m[1] == b"delete":
 				self.live.pop(sid, None)
 			elif g:
-				self.live[sid] = g[1].decode()
+				self.live[sid] = [g[2].decode(), int(g[1])]
 		elif STARTED.match(line):
 			self.live = {} # the numbers begin again
 		elif re.match(HEAD + rb"(peer usage|allocation (new|refreshed|delete))", line):
-			self.odd = True
+			if len(re.findall(HEAD, line)) > 1:
+				return # one cut short by a full disk, and the next after it
+			self.odd = time.monotonic()
 			self.trouble("lines", "some are not as they should be: another version of coturn, "
 				"which this does not count right?", 0)
 
@@ -248,13 +256,18 @@ class Helper:
 				self.f = open(path, "rb")
 				self.ino, self.pos = os.fstat(self.f.fileno()).st_ino, 0
 				self.lines()
-			if self.pos >= self.s["log_mb"] * MB or self.day != self.today():
+			if os.path.exists(old):
+				if self.save(): # that it has been read
+					os.unlink(old)
+			elif self.pos >= self.s["log_mb"] * MB or self.day != self.today():
 				os.rename(path, old)
 				self.day = self.today()
-			elif os.path.exists(old):
-				os.unlink(old)
+			v = os.statvfs(path)
+			if v.f_bavail * v.f_frsize < MB:
+				raise Failed("its disk is full: what coturn cannot write is not counted")
 			self.fine("log")
-			return not self.odd
+			# For an hour, as with no relay nothing may come that puts it right
+			return self.odd is None or time.monotonic() - self.odd > 3600
 		except (OSError, Failed) as e:
 			self.trouble("log", str(e), 60)
 			return False
@@ -290,9 +303,7 @@ class Helper:
 		what has gathered since. New relaying is not stopped otherwise: with
 		the service down nobody gets a new credential, and a game that runs
 		has done nothing wrong"""
-		n = {}
-		for g, b in self.bytes.items():
-			n[g] = b // 2
+		n = dict(self.bytes)
 		for u in self.report["use"]:
 			n[u["game"]] = n.get(u["game"], 0) + u["bytes"]
 		if sum(n.values()) >= self.caps["relay_mb_day"] * MB:
@@ -304,9 +315,10 @@ class Helper:
 		try:
 			self.cli.open()
 			for s in ends:
-				self.cli.ask("cs " + s) # its "allocation delete" is in the log
+				self.cli.ask("cs " + s)
 			if ends:
-				say(f"Ended {len(ends)} sessions of " + ", ".join(sorted({self.live[s][:6] for s in ends})[:20]))
+				say(f"Ended {len(ends)} sessions of " + ", ".join(sorted({self.live.pop(s)[0][:6]
+					for s in ends})[:20]))
 			self.fine("coturn")
 			return True
 		except (OSError, Failed) as e:
@@ -322,10 +334,10 @@ class Helper:
 		if not self.report:
 			# With no bytes too, so that the service cuts those that came
 			# back after a cut, or are over by another game of their host's
-			now = list(dict.fromkeys([*self.bytes, *self.live.values()]))[:MAX_GAMES]
+			now = list(dict.fromkeys([*self.bytes, *(g for g, _ in self.live.values())]))[:MAX_GAMES]
 			self.report = {"report": secrets.token_hex(16),
-				"use": [{"game": g, "bytes": self.bytes.pop(g, 0) // 2} for g in now]}
-		self.save()
+				"use": [{"game": g, "bytes": self.bytes.pop(g, 0)} for g in now]}
+		ok = self.save() and ok
 		try:
 			cut = self.post(ok)
 			self.report = None
@@ -335,7 +347,8 @@ class Helper:
 			self.trouble("service", f"{e or type(e).__name__}. What is relayed is counted and "
 				"reported later, and the last caps hold")
 			cut = self.over()
-		ends = [s for s, g in self.live.items() if cut == "all" or g in cut]
+		# coturn itself lets a session go on after its credential's expiry
+		ends = [s for s, (g, until) in self.live.items() if cut == "all" or g in cut or until < time.time()]
 		if ends:
 			self.end(ends)
 

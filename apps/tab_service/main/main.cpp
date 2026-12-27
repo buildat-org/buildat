@@ -161,6 +161,8 @@ static const sm_<ss_, int64_t> CAPS = {
 	{"relay_mb_day", 40 * 1024},
 	{"relay_mb_month", 1024 * 1024},
 	{"relay_credential_hours", 6},
+	{"relay_offers_per_address_hour", 20},
+	{"relay_offers_per_network_hour", 40},
 	{"log_days", 7},
 };
 
@@ -822,7 +824,14 @@ struct Module: public interface::Module
 			return true;
 		a.state = Attempt::ACCEPTED;
 		a.since_us = now_us();
-		const ss_ why = relay_why(a.game);
+		// Each offer is two credentials, with allocations of the relay's
+		// total to hold with them
+		ss_ why = relay_why(a.game);
+		if(why.empty() && (!m_rates.ok("relay", c.key,
+				cap("relay_offers_per_address_hour"), 3600) ||
+				!m_rates.ok("relaynet", c.net,
+				cap("relay_offers_per_network_hour"), 3600)))
+			why = "relay_off";
 		if(why.empty()){
 			m_used[a.game].key = c.key;
 			m_used[a.game].net = c.net;
@@ -1041,7 +1050,8 @@ struct Module: public interface::Module
 				continue;
 			total += bytes;
 			auto g = m_games.find(game);
-			if(!m_used.count(game) && m_used.size() >= MAX_COUNTED)
+			if(!m_used.count(game) && (m_used.size() >= MAX_COUNTED ||
+					(bytes == 0 && g == m_games.end())))
 				continue;
 			Used &u = m_used[game];
 			if(g != m_games.end()){
@@ -1198,7 +1208,16 @@ struct Module: public interface::Module
 			write_day();
 			m_day = wall_s() / 86400;
 			m_relay_day = 0;
-			m_used.clear();
+			// A game that is still relayed keeps whose it is, though its
+			// host may be gone
+			for(auto it = m_used.begin(); it != m_used.end();){
+				if(it->second.bytes == 0){
+					it = m_used.erase(it);
+				} else {
+					it->second.bytes = 0;
+					++it;
+				}
+			}
 			m_used_from.clear();
 			const ss_ month = date(wall_s(), "%Y-%m");
 			if(month != m_month)

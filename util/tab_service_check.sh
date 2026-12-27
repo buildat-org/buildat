@@ -45,7 +45,7 @@ ORIGIN = "https://play.test"
 SECRET, STATS, RELAY = "relay-secret-of-the-check", "stats-key-of-the-check", "relay-key-of-the-check"
 base = dict(origins=[ORIGIN], stats_key=STATS, relay_key=RELAY, relay_secret=SECRET,
 	relay_urls=["stun:relay.test:443", "turn:relay.test:443?transport=udp"],
-	abuse_contact="<abuse@play.test>")
+	abuse_contact="<abuse@play.test>", relay_offers_per_address_hour=1000)
 
 class Service:
 	n, offset, port = 0, 0, 0
@@ -562,6 +562,10 @@ SILENT, AGAIN = "sends no good report", "Relay credentials are given again"
 # None has come yet: nobody would cap the relay
 assert state() == "unreported" and servers() == "relay_off" and sv.text().count(SILENT) == 1
 hosting(new(), token(), relay=False).close()
+# Games that nobody hosts or was offered a relay for, with nothing relayed: not kept, or they are too many
+for i in range(11):
+	get("/v1/relay/usage", RELAY, {"use": [{"game": base64.b32encode(os.urandom(17))[:26].decode(), "bytes": 0}
+		for i in range(5000)], "ok": False})
 assert get("/v1/relay/usage", RELAY, {"use": 5})[0] == get("/v1/relay/usage", RELAY, [1])[0] == 400
 assert get("/v1/relay/usage", RELAY, {"use": [], "ok": False})[0] == 200 # the helper is there, and blind
 assert state() == "unreported" and "report_age" not in stats()["relay"]
@@ -580,6 +584,13 @@ assert json.load(open(data + "/relay.json"))["day_bytes"] == 1061 * MB
 sv.later(86400) # a new day
 until(lambda: stats()["relay"]["day_bytes"] == 0, "the day's bytes over")
 assert stats()["relay"]["month_bytes"] in (0, 1061 * MB) and servers() == ""
+# A game relayed yesterday, its host gone: still of its host's address
+assert use((h3.game, 150 * MB)) == [h3.game] and servers() == "relay_game_cap"
+sv.settings(relay_mb_day=1000, relay_offers_per_address_hour=2)
+sv.later()
+assert [servers() for i in range(3)] == ["", "", "relay_off"]
+sv.later()
+assert servers() == ""
 sv.settings(relay_game_mb_day=100, relay_address_mb_day=150, relay_network_mb_day=120, relay_mb_day=1000)
 a, b, c = (hosting(f"2001:db8:{i}::1", token(), relay=True) for i in ("8:1", "8:2", "9:1"))
 assert use((a.game, 90 * MB)) == [] and use((b.game, 40 * MB), (c.game, 40 * MB)) == [b.game]
@@ -630,6 +641,8 @@ sv.later(8 * 86400)
 until(lambda: not [f for f in logs if os.path.exists(f)], "the old logs removed")
 
 step("7. restarted")
+# Today again: a server that starts may read the day before it has the clock's offset
+sv.later(-sv.offset)
 use((h.game, MB), report="two")
 n = json.load(open(data + "/relay.json"))
 sv.stop()
