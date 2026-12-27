@@ -1666,6 +1666,7 @@ struct Module: public interface::Module, public Interface
 	{
 		drop_per_player([&](const ss_ &k){ return k == by; });
 	}
+	const json::Value& ui_of(const Instance &in);
 	bool ui_visible(uint64_t id, uint64_t player, int depth = 0);
 	void own_voxels();
 	void queue_run(const Run &r);

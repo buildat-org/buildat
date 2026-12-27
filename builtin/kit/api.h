@@ -419,7 +419,10 @@ namespace interface
 //                               prefix: its parameters' names' start, for
 //                               edit mode's drags (kit/arena's "hud_");
 //                               when ([KIT_BOARD_START], kit/table's button):
-//                               a bool parameter's name, no UI while false.
+//                               a bool parameter's name, no UI while false;
+//                               instead ([KIT_TABLE_READY]): another `ui`,
+//                               in its place while the parameter its own
+//                               when names is true.
 //                               It is up for a player while its
 //                               state `shown` (shared) is true, or their
 //                               own in `own` (per_player, {shown}) says
@@ -461,7 +464,8 @@ namespace interface
 //                               shared state `value`, {{title, author,
 //                               scene}...}; a press "kit:ui" "<id> 1|0
 //                               <row>" (from 1), on_ui(c, phase, by, row):
-//                               kit/ui_scene_list
+//                               kit/ui_scene_list. Or a player's own `value`
+//                               in `own`, {title, rows}: kit/table's ready
 //   actions ={{name = "fire", key = "R", label = "Fire"}, ...}
 //                            -- ([KIT_INPUT_ACTIONS]) keys the players
 //                               press (8 at most; each value a string or
@@ -755,6 +759,16 @@ namespace interface
 //   table waits, bots or not (a phone asleep loses no game to them): no time
 //   limit runs, no turn or round begins, no timeout comes, until one of them is
 //   back, or a newcomer takes a seat (late).
+//   [KIT_TABLE_START_WHO] start takes a list of bys (or of seats, as began has
+//   them) with one by in it at least: those alone are seated, the others watch
+//   (late too, till the next start); any other value, {} too: everybody. What is
+//   wrong in it is in the table's log. [KIT_TABLE_READY] ready: between games
+//   each player has a Ready button (their own `own`, at the screen's lower
+//   edge), and whoever is ready a Start, which seats the ready; cleared as a
+//   game begins. start by a bot, or by the app with no person ready, begins
+//   none. A game that draws its own (ready_buttons false) sends the inputs ready, unready (a player's own;
+//   by "app" for the by in the value) and start, and reads the state ready (a list
+//   of bys, shared) or the roster's ready = true; its rules hear ready_list.
 //   The outputs are by "app" (no player) or a player: link them
 //   by id, as a name link is dropped by "app". Hidden moves by per_player
 //   state. types/table.lua's head. [KIT_VIEW_FRAME] The others' boards as
@@ -801,6 +815,12 @@ namespace interface
 //   [KIT_BOARD_OWN_CLOCK] confirm_after: it is confirmed for them so many
 //   seconds after their own last tap or move, each one starting the time anew (up
 //   with the turn's limit: their confirm first, the one move).
+//   [KIT_BOARD_CLOCK_SHOWN] What is left is shown to them alone: the ring of the
+//   tick at the piece empties.
+//   [KIT_BOARD_CONFIRM_BESIDE] confirm_beside: a tap beside the board (no drag, on
+//   no cell, piece or UI) confirms it too; the ground there is tinted while it
+//   would. [KIT_BOARD_DOTS] dots false: the places a picked piece can go to are not
+//   marked (they still can; the cell under a drag is).
 //   [KIT_BOARD_LAID] The rules hear of it before the confirm: `laid` as a piece is
 //   laid, and laid again elsewhere; `unlaid` as it is back unconfirmed (put back by
 //   its player, another laid instead, a turn over, skipped, the move refused at the

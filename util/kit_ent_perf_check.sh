@@ -247,7 +247,7 @@ print("%s %s %.1f %.1f %.1f %.2f %.0f %d %s %d %d" % (kind, n, sum(r[2] for r in
 	max(r[3] for r in w), sum(r[4] for r in w) / len(w), sum(bodies) / len(bodies), rate,
 	past, arrived, hits, units))
 PY
-	echo quit > "$u/c1.cmd"
+	echo quit 1<> "$u/c1.cmd"
 	kill "$FEED" 2>/dev/null
 	wait "$CL" 2>/dev/null
 	kill -INT "$SRV" 2>/dev/null

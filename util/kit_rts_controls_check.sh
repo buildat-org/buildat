@@ -426,7 +426,7 @@ grep -a "kit: rts: the cut" "$CL" | tail -4
 # client gone and back: the fold read from its storage
 say 'click Button "Getting started"
 frames 20'
-echo quit > "$C"
+echo quit 1<> "$C"
 wait "$CLI" 2>/dev/null
 CL=$t/c2.log
 env DISPLAY="$d" WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 BUILDAT_JOIN_NAME=rtsboss \
@@ -447,7 +447,7 @@ event kit_rts_focus 0 0.55 0
 mouse_pos 480 300
 mouse_wheel -3
 frames 600"
-echo quit > "$C"
+echo quit 1<> "$C"
 kill "$FEED" 2>/dev/null
 wait "$CLI" 2>/dev/null
 kill -INT "$SERVER_PID" 2>/dev/null

@@ -227,7 +227,7 @@ for w in guest kitbob; do
 done
 gb=$(tail -c +$((m + 1)) "$SL" | grep -aoP "probe join: guest[0-9]+ at [0-9]+ by \Kplayer:[0-9]+" | head -1)
 grep -aqE "probe join: kitbob at [0-9]+ by $gb," "$SL" && fail "kitbob has the guest's by $gb ($SL)"
-for n in back twin bob; do echo quit > "$t/$n.cmd"; done
+for n in back twin bob; do echo quit 1<> "$t/$n.cmd"; done
 grep -aoE "probe: .*" "$SL" | uniq | head -4
 grep -aq "probe: kitboss in world; own 1, keys 3, next true" "$SL" ||
 	fail "no probe line with kitboss in world, own's entry and the state's three keys ($SL)"
