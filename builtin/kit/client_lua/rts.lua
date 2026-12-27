@@ -511,7 +511,7 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 	if M.over_ui(x, y) then
 		if not held or b ~= magic.MOUSEB_LEFT then
 			return
-		elseif on_window(x, y) then
+		elseif on_window(x, y) and not M.cover() then
 			press_window(x, y)
 		elseif M.ui_press_at and M.ui_press_at(x, y, true) then
 			R.ui_down = {x, y}
@@ -905,8 +905,9 @@ local function window(name, halign, valign)
 	w:SetLayout(magic.LM_VERTICAL, 2, magic.IntRect(6, 6, 6, 6))
 	w:SetAlignment(halign, valign)
 	w.opacity = 0.9
-	-- (under the editor's panels and the menus)
-	w.priority = -2
+	-- (under the editor's panels, the menus and a kit/ui_panel cover, over the
+	-- HUD's panels: ui.lua's make())
+	w.priority = -58
 	w.bringToFront = false
 	return w
 end
@@ -1088,7 +1089,7 @@ local function bars_update(on)
 				b = {back = magic.ui.root:CreateChild("BorderImage")}
 				b.back.blendMode = magic.BLEND_ALPHA
 				b.back.color = magic.Color(0, 0, 0, 0.6)
-				b.back.priority = -3
+				b.back.priority = -59
 				b.fill = b.back:CreateChild("BorderImage")
 				b.fill:SetPosition(1, 1)
 				HB.bars[id] = b

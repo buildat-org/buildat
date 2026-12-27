@@ -81,6 +81,7 @@ local function show()
 	if not bar then
 		bar = magic.ui.root:CreateChild("Text")
 		bar:SetFont(magic.cache:GetResource("Font", buildat.font_mono), 14)
+		bar.priority = -59 -- (as the hit marks', below)
 	end
 	local s = {held == "" and "[hand]" or "hand"}
 	local names = {}
@@ -893,7 +894,8 @@ local function ui_box(col)
 	local b = magic.ui.root:CreateChild("BorderImage")
 	b.blendMode = magic.BLEND_ALPHA
 	b.color = col
-	b.priority = 100
+	-- (over the HUD's panels, under a cover: ui.lua's make())
+	b.priority = -59
 	b.visible = false
 	return b
 end
@@ -983,7 +985,7 @@ magic.SubscribeToEvent("Update", function()
 		if not F.feed then
 			F.feed = magic.ui.root:CreateChild("Text")
 			F.feed:SetFont(magic.cache:GetResource("Font", buildat.font_mono), 14)
-			F.feed.priority = 100
+			F.feed.priority = -59
 		end
 		local s = {}
 		for _, k in ipairs(F.kills) do s[#s + 1] = k.text end

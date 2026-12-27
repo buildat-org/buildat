@@ -2014,7 +2014,7 @@ type kit/ui_input output entered | string
 type kit/ui_input state own | per_player
 type kit/ui_input state shown | shared
 type kit/ui_panel | version 2
-type kit/ui_panel handlers | migrate on_input on_params
+type kit/ui_panel handlers | migrate on_input on_params on_ui
 type kit/ui_panel param anchor | {"choices": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"], "default": "center", "kind": "string"}
 type kit/ui_panel param appear | {"choices": ["none", "fade", "slide"], "default": "none", "kind": "string"}
 type kit/ui_panel param background | {"default": "#000000a0", "kind": "string"}
@@ -2025,10 +2025,11 @@ type kit/ui_panel param height | {"default": 15, "kind": "number", "max": 400, "
 type kit/ui_panel param keyboard | {"choices": ["auto", "on", "off"], "default": "auto", "kind": "string"}
 type kit/ui_panel param layout | {"choices": ["none", "column", "row", "auto"], "default": "none", "kind": "string"}
 type kit/ui_panel param order | {"default": 0, "kind": "number", "max": 40, "min": -40}
-type kit/ui_panel param screen | {"choices": ["none", "full", "over"], "default": "none", "kind": "string"}
+type kit/ui_panel param screen | {"choices": ["none", "full", "over", "cover"], "default": "none", "kind": "string"}
 type kit/ui_panel param shown | {"default": false, "kind": "bool"}
 type kit/ui_panel param size | {"default": 1.7, "kind": "number", "max": 30, "min": 0.5}
 type kit/ui_panel param style | {"choices": ["shapes", "plain"], "default": "shapes", "kind": "string"}
+type kit/ui_panel param tap_closes | {"default": false, "kind": "bool"}
 type kit/ui_panel param title | {"default": "", "kind": "string"}
 type kit/ui_panel param to | {"choices": ["everyone", "player", "team"], "default": "everyone", "kind": "string"}
 type kit/ui_panel param width | {"default": 30, "kind": "number", "max": 400, "min": 0}
@@ -2037,6 +2038,7 @@ type kit/ui_panel param y | {"default": 0, "kind": "number", "max": 400, "min": 
 type kit/ui_panel input hide | none
 type kit/ui_panel input show | none
 type kit/ui_panel input toggle | none
+type kit/ui_panel output pressed | none
 type kit/ui_panel output shown | bool
 type kit/ui_panel state own | per_player
 type kit/ui_panel state shown | shared

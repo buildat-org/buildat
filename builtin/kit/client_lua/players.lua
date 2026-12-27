@@ -725,6 +725,7 @@ local function set_hint(text)
 	if not SP.hint then
 		SP.hint = magic.ui.root:CreateChild("Text")
 		SP.hint:SetFont(magic.cache:GetResource("Font", buildat.font_mono), 15)
+		SP.hint.priority = -59 -- (as hands.lua's)
 	end
 	if text then
 		SP.hint:SetText(text)

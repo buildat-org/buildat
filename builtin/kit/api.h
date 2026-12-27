@@ -464,7 +464,11 @@ namespace interface
 //                               shared state `value`, {{title, author,
 //                               scene}...}; a press "kit:ui" "<id> 1|0
 //                               <row>" (from 1), on_ui(c, phase, by, row):
-//                               kit/ui_scene_list. Or a player's own `value`
+//                               kit/ui_scene_list. [KIT_UI_COVER] A
+//                               "panel"'s screen "none", "full", "over"
+//                               or "cover" (kit/ui_panel); a cover is
+//                               pressed as a button is (on_ui). A list
+//                               may have a player's own `value`
 //                               in `own`, {title, rows}: kit/table's ready
 //   actions ={{name = "fire", key = "R", label = "Fire"}, ...}
 //                            -- ([KIT_INPUT_ACTIONS]) keys the players

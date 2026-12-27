@@ -2216,6 +2216,7 @@ local function update_play(_, data)
 		if not hud then
 			hud = magic.ui.root:CreateChild("Text")
 			hud:SetFont(magic.cache:GetResource("Font", buildat.font_mono), 15)
+			hud.priority = -59 -- (as hands.lua's)
 			hud:SetAlignment(magic.HA_RIGHT, magic.VA_TOP)
 			hud:SetPosition(-12, 50)
 		end

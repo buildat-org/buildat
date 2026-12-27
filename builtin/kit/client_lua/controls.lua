@@ -4069,8 +4069,8 @@ magic.SubscribeToEvent("Update", function(_, data)
 		local wr = E.editing and M.view() == "walk" and M.touch_world and
 				M.touch_world() or nil
 		make_bar(wr)
-		-- ([KIT_LOBBY] none over a full screen)
-		local full = M.full_screen and M.full_screen()
+		-- ([KIT_LOBBY] none over a full screen, [KIT_UI_COVER] nor a cover)
+		local full = M.full_screen and (M.full_screen() or M.cover())
 		C.bar.visible = ((not E.editing and not full) or wr ~= nil) and
 				C.bar:GetNumChildren() > 0
 		C.abar.visible = not E.editing and not full and #M.world_actions() > 0
@@ -4079,7 +4079,7 @@ magic.SubscribeToEvent("Update", function(_, data)
 		-- app's pause menu a Menu button of Kit's own at the bar's corner,
 		-- unless the screen has a button of its own for it
 		local mo = full and not E.editing and E.menu and not E.menu.shown() and
-				not (M.full_screen_menu and M.full_screen_menu()) and true or false
+				not (M.own_menu_button and M.own_menu_button()) and true or false
 		if mo and not C.mbar then
 			C.mbar = button_row({{"Menu", nil, function()
 				if E.menu then

@@ -2488,6 +2488,14 @@ namespace kit {
 				o : d;
 	}
 
+	ss_ Module::ui_kind(const Instance &in)
+	{
+		const json::Value &d = ui_of(in);
+		const ss_ kind = jstr(d, "kind");
+		return kind == "panel" && jstr(look_of(in, d), "screen") == "cover" ?
+				"cover" : kind;
+	}
+
 	// [KIT_UI_COMPONENTS] Whether a UI entity (a type with `ui`) is up for
 	// a player (their entity): its state `shown`, everyone's, under their
 	// own ("own": {"player:<id>": {shown}}), and its panel's (its parent,

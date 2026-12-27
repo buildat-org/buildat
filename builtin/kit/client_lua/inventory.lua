@@ -578,6 +578,10 @@ local function press(x, y, right)
 	if W then
 		return click(x, y, right)
 	end
+	-- ([KIT_UI_COVER] the hotbar under a cover)
+	if M.cover() then
+		return false
+	end
 	local i = hotbar_at(x, y)
 	if not i then
 		return false

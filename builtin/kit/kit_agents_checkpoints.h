@@ -1849,6 +1849,12 @@
 				"client, its text Sound on or Sound off. Action \"pause_menu\" "
 				"opens the menu: while a player on a touch screen can press it "
 				"(shown, nothing over it), Kit's own Menu button is gone.\n"
+				// [KIT_UI_COVER]
+				"- A tap anywhere (Tap to begin, a card to read): a kit/ui_panel "
+				"with screen \"cover\" lies over the whole screen, the game seen "
+				"through its background, and takes every tap and click its own "
+				"buttons do not: its output pressed, and with tap_closes it "
+				"hides. Nothing of the game or the HUD under it gets one.\n"
 				// [KIT_PIECES]
 				"- Boards and pieces (checkers, a hex board, tiles) need no "
 				"code: kit/board on the table's entity (grid square, hex or hex_flat, setup \"1b1b1b1b/"

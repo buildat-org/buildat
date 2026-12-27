@@ -962,8 +962,9 @@
 			for(const Instance &in : e.comps){
 				const Type &t = m_types[in.type];
 				const json::Value &ui = ui_of(in);
-				const ss_ kind = jstr(ui, "kind");
-				if((kind != "button" && kind != "menu" && kind != "list") ||
+				const ss_ kind = ui_kind(in);
+				if((kind != "button" && kind != "menu" && kind != "list" &&
+						kind != "cover") ||
 						!t.handlers.count("on_ui"))
 					continue;
 				ss_ scene;
@@ -987,6 +988,9 @@
 					o.set("action", param("action"));
 				if(kind == "menu")
 					o.set("in", "the pause menu");
+				// (a tap on it, not on its buttons)
+				if(kind == "cover")
+					o.set("cover", true);
 				if(kind == "list"){
 					json::Value rows = json::array();
 					// ([KIT_TABLE_READY] each player's own: {title, rows})

@@ -2157,9 +2157,9 @@
 			comp = i;
 			// [KIT_AIRSHIPS_2] a pause menu's item (kit/pause_menu_action);
 			// [KIT_SCENE_PACKAGES] a list's row
-			const ss_ kind = jstr(ui_of(it->second.comps[i]), "kind");
+			const ss_ kind = ui_kind(it->second.comps[i]);
 			list = kind == "list";
-			button = (kind == "button" || kind == "menu" || list) &&
+			button = (kind == "button" || kind == "menu" || kind == "cover" || list) &&
 					t.handlers.count("on_ui");
 		}
 		if(!button)

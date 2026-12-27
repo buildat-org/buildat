@@ -474,7 +474,7 @@ buildat.sub_packet("kit:effect_arc", function(data)
 	for i = 1, ARC_DOTS do
 		local b = magic.ui.root:CreateChild("BorderImage")
 		b.blendMode = magic.BLEND_ALPHA
-		b.priority = 90
+		b.priority = -59
 		a.dots[i] = b
 	end
 	arcs[#arcs + 1] = a
