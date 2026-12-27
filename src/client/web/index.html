@@ -864,22 +864,20 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			fetch(client + '.wasm').then(function(r){
 				if(!r.ok)
 					throw new Error(client + '.wasm: ' + r.status);
-				var size = r.headers.get('Content-Encoding') ? 0 :
-						+r.headers.get('Content-Length') || 0;
-				var reader = r.body.getReader(), parts = [], have = 0;
-				function read(){
+				var size = +r.headers.get(r.headers.get('Content-Encoding') ?
+						'X-Full-Length' : 'Content-Length') || 0;
+				var reader = r.body.getReader(), have = 0;
+				// ([WEB_LOAD_TIDY] compiled as it comes)
+				return WebAssembly.instantiateStreaming(new Response(
+						new ReadableStream({pull: function(out){
 					return reader.read().then(function(c){
 						if(c.done)
-							return new Blob(parts).arrayBuffer();
-						parts.push(c.value);
+							return out.close();
 						have += c.value.length;
 						coming(client + '.wasm', have, size);
-						return read();
+						out.enqueue(c.value);
 					});
-				}
-				return read();
-			}).then(function(bytes){
-				return WebAssembly.instantiate(bytes, imports);
+				}}), {headers: {'Content-Type': 'application/wasm'}}), imports);
 			}).then(function(r){
 				done(r.instance, r.module);
 			}, function(e){

@@ -1708,9 +1708,11 @@ struct Module: public interface::Module, public network::Interface
 		// The whole file is kept in memory once; each download reads it
 		// as its socket drains (Peer::refill), so a slow reader holds no
 		// copy of its own
+		// [WEB_LOAD_TIDY] X-Full-Length: what the page's bar counts to
 		peer.queue_raw(web::response("200 OK", wf_name->second,
-				body->size(), cache+(deflate ? "Content-Encoding: deflate\r\n" :
-				"")+"Vary: Accept-Encoding\r\n"));
+				body->size(), cache+(deflate ? "Content-Encoding: deflate\r\n"
+				"X-Full-Length: "+itos((int)wf->body->size())+"\r\n" :
+				ss_())+"Vary: Accept-Encoding\r\n"));
 		peer.file = body;
 		peer.file_at = 0;
 		return true;

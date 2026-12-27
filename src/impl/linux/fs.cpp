@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <utime.h>
+#include <ctime>
 
 namespace interface {
 namespace fs {
@@ -22,6 +23,14 @@ uint64_t file_size(const ss_ &path)
 
 bool touch(const ss_ &path)
 {
+#ifdef __EMSCRIPTEN__
+	// [WEB_LOAD_TIDY] A mark of today's is enough for a sweep of days: the
+	// browser's store writes a touched file whole again, each load all of a
+	// game's
+	struct stat st;
+	if(stat(path.c_str(), &st) == 0 && time(nullptr) - st.st_mtime < 86400)
+		return true;
+#endif
 	return utime(path.c_str(), nullptr) == 0;
 }
 

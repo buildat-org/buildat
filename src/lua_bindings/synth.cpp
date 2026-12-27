@@ -866,7 +866,10 @@ void init_synth(lua_State *L)
 	lua_pop(L, 1);
 	lua_pushcfunction(L, guarded<l_buffer>);
 	lua_setglobal(L, "__buildat_synth_buffer");
-	self_check(L);
+	// [WEB_LOAD_TIDY] With a verbose log only (util/synth_check.sh): it is a
+	// quarter of a second of a phone's start
+	if(log_get_max_level() >= CORE_VERBOSE)
+		self_check(L);
 }
 
 } // namespace lua_bindings

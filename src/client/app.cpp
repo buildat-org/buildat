@@ -2702,6 +2702,9 @@ struct CApp: public App, public magic::Application
 		L = m_script->GetState();
 		if(L == nullptr)
 			throw Exception("m_script.GetState() returned null");
+		// [WEB_LOAD_TIDY] Till Urho3D's LuaScript steps it: the load is over
+		// or the heap large
+		lua_gc(L, LUA_GCSTOP, 0);
 		g_watchdog_L = L;
 		interface::debug::watchdog_on_freeze(watchdog_freeze);
 
