@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~2 min (2026-12-27)
+# cost: ~3 min (2026-12-27)
 # covers: src/client/web/tab_host.js src/client/web/index.html apps/tab_service/** builtin/network/network.cpp util/web_drive.js util/build_web_server.sh
 # [TAB_HOST] A Workbench game in a tab with friends in it (doc/tab_host.txt),
 # in headless browsers over loopback, with apps/tab_service and apps/play's
@@ -15,11 +15,18 @@
 #   7. the host's tab loaded again: the game, the link and the friends come back
 #   8. a friend removed is told so, and not back by themselves; the link again lets them in
 #   9. another secret: not answered, and the page says so
-#   10. stopped: the friends are out and told so; on again, the link is the same
+#   10. stopped, once it is asked: the friends are out and told so; the relay
+#       only, where there is none; on again, the link is the same
 #   11. a new link: the old one ends, those in the game stay
 #   12. the relay only, where there is none
-#   13. another tab of the same browser: only one hosts
+#   13. another tab of the same browser: only one hosts, and a copy not by itself
 #   14. what a guest is told of each answer (a made-up service's)
+#   15. another game opened in the tab: friends are let into it once the host
+#       says so, and wait until then
+#   16. a guest's page joins again by itself five times and no more, whatever
+#       the host's server says as it goes
+#   17. a guest's page that asks for more than the one channel, or sends more
+#       than the server takes, is out
 #
 # Screenshots, kept with KEEP_TMP=1: $t/<page>/*.png
 #   KEEP_TMP=1 util/tab_host_check.sh
@@ -124,8 +131,8 @@ class Page: # a browser of its own with one page, held through web_drive.js's "-
 	def says(self, what, secs=20):
 		self.until(f"document.getElementById('tab').innerText.replace(/\\s+/g, ' ').includes({json.dumps(what)})", secs)
 	def press(self, what): # a button of the panel, where it is
-		self.until("[...document.querySelectorAll('#tab button')].some(b => b.textContent === %s)" % json.dumps(what))
-		self.do("wait", 350) # (one pressed as it comes is not taken)
+		# (one that has just come takes no press)
+		self.until("[...document.querySelectorAll('#tab button')].some(b => !b.disabled && b.textContent === %s)" % json.dumps(what))
 		x, y = json.loads(self.js("(function(){ var b = [...document.querySelectorAll('#tab button')].find(b => b.textContent === %s);"
 			" b.scrollIntoView({block: 'nearest'}); var r = b.getBoundingClientRect();"
 			" return JSON.stringify([r.left + r.width / 2, r.top + r.height / 2]); })()" % json.dumps(what)))
@@ -236,15 +243,39 @@ def shared(): # the link, by the browser's share sheet
 	host.click("Button", "Share...")
 	host.until("!!window.SHARED")
 	return host.js("window.SHARED")
-def let_in():
+TICK = "document.querySelector('#tab input[name=relay]')"
+def let_in(relay=False, said="Ready: friends can join by the link."):
 	host.click("Button", "Let friends join...")
-	host.log("tab: host: asked")
+	host.log("tab: host: asked$")
+	host.js(f"{TICK}.checked = {json.dumps(relay)}, 0")
 	host.shot("asked")
 	host.press("Let friends join")
-	host.log("tab: host: Ready: friends can join by the link.")
+	host.log("tab: host: " + said)
 invite_page()
 host.shot("invite_off")
 assert sv.stats()["today"] == {} and sv.stats()["connections"] == 0, sv.stats()
+# The panel's buttons wait for 0.8 s without a press, and asking for it while
+# it is shown leaves it as it is
+host.js("""window.GUARD = null, (async function(){
+	var wait = ms => new Promise(r => setTimeout(r, ms)), tick = () => %s;
+	var off = () => [...document.querySelectorAll('#tab button')].every(b => b.disabled) + '';
+	Module.buildatTabHost('ask');
+	tick().checked = true;
+	var got = [off()];
+	await wait(500);
+	window.dispatchEvent(new PointerEvent('pointerdown'));
+	await wait(500);
+	got.push(off());
+	Module.buildatTabHost('ask');
+	got.push(tick().checked + '');
+	await wait(600);
+	got.push(off());
+	GUARD = got.join();
+})(), 0""" % TICK)
+host.until("GUARD !== null")
+assert host.js("GUARD") == "true,true,true,false", host.value
+host.press("Cancel")
+host.log("tab: host: asked$")
 let_in()
 link = shared()
 assert re.fullmatch(re.escape(URL) + "#tab=[A-Z2-7]{26}\\.[A-HJ-NP-Z2-9]{26}", link), link
@@ -260,6 +291,8 @@ eve = Page("eve", "firefox")
 eve.join(link, "eve")
 boxes(eve)
 eve.in_game()
+# (a guest's name is not the one this browser's own games are played by)
+assert bob.js("localStorage.getItem('buildat_guest_name') + ' ' + localStorage.getItem('buildat_local_name')") == "bob null", bob.value
 assert sv.stats()["today"]["joined"] == 2, sv.stats()
 
 step("3. a move of the host's and one of a friend's, seen by all three")
@@ -334,12 +367,21 @@ eve.shot("wrong")
 
 step("10. stopped: the friends are out and told so; on again, the link is the same")
 host.click("Button", "Stop")
+host.says("in the game. They are out when you stop.")
+host.shot("stop")
+assert json.loads(host.js("Module.buildatTabHost('state')"))["on"]
+host.press("Stop")
 gone(bob, "The host does not share the game any more")
 bob.shot("stopped")
 host.until("!JSON.parse(Module.buildatTabHost('state')).on")
 host.do("frames", 5)
 host.shot("stopped")
 until(lambda: sv.stats()["games"] == 0, "the game taken from the service")
+let_in(True, "Nobody can join now: you chose the relay only, and the relay is not available.")
+host.do("frames", 5)
+host.shot("relay_only")
+host.click("Button", "Stop") # (nobody is in: not asked)
+host.log("tab: host: off")
 again(bob)
 bob.says("The host's game is not open right now.", 60)
 let_in()
@@ -369,7 +411,12 @@ eve.shot("no_relay")
 step("13. another tab of the same browser: only one hosts")
 host.js("window.open(location.href), 0")
 host.do("window", 1)
-host.log("tab: host: A game is open to friends in another tab", 120)
+host.log("workbench: the mode settled: play", 240)
+assert not json.loads(host.js("Module.buildatTabHost('state')"))["on"] and host.text() == "", host.text()
+host.js("Module.buildatTabHost('ask'), 0")
+host.press("Let friends join")
+host.log("tab: host: A game is open to friends in another tab", 30)
+host.js("setTimeout(() => window.close(), 100), 0")
 host.do("window", 0)
 assert json.loads(host.js("Module.buildatTabHost('state')"))["ready"] and sv.stats()["games"] == 1
 
@@ -403,6 +450,68 @@ for answer, text in [
 	eve.says(text, 40)
 	eve.shot("told_" + answer.get("why", answer["code"]))
 	press = "Trying" not in text and "Try again"
+
+step("15. another game opened in the tab: friends are let into it once the host says so")
+host.js("setTimeout(() => location.reload(), 0)") # (its window is in front again)
+host.log("tab: host: Ready", 120)
+host.log("workbench: the mode settled: play", 120)
+stranger(bob, link, "kim") # (whose link was the one before)
+bob.in_game()
+host.do("key", "Escape")
+host.log("pause: the menu shown")
+host.click("Button", "Games...")
+host.log("world_menu: the list shown, 1 worlds")
+host.click("Button", "New game...")
+host.log("world_menu: the name screen shown")
+host.do("frames", 5)
+host.do("type", "other")
+host.click("Button", "Create")
+host.log("tab: host: asked by itself", 120)
+host.says('Friends were in "game". Let them into this one too?')
+host.shot("another_game")
+bob.says("The host's game is not open right now.", 60)
+assert not json.loads(host.js("Module.buildatTabHost('state')"))["on"] and sv.stats()["games"] == 0, sv.stats()
+host.press("Let friends join")
+host.log("tab: host: Ready")
+bob.in_game()
+
+step("16. a guest's page joins again by itself five times and no more")
+bob.js("(function(){ var k = 'buildat_tab_guest', v = JSON.parse(sessionStorage.getItem(k)); v.n = 4;"
+	" sessionStorage.setItem(k, JSON.stringify(v)); setTimeout(() => location.reload(), 0); })()")
+bob.in_game()
+bob.js("Module.onDisconnected('The server restarts', true), 0")
+bob.log("tab: guest: joining again, 5")
+bob.in_game()
+bob.js("window.STAYS = 1, Module.onDisconnected('The server restarts', true), 0")
+gone(bob, "The server restarts")
+bob.shot("no_more")
+bob.do("wait", 900)
+assert bob.js("window.STAYS === 1 && document.querySelector('#status button').textContent === 'Reconnect'"), "bob's page goes on"
+
+step("17. a guest's page that asks for more than its one channel, or sends too much, is out")
+OWN = "var P = RTCPeerConnection.prototype, make = P.createDataChannel, offer = P.createOffer;"
+for js, said in [
+	("P.createOffer = function(){ this.addTransceiver('audio'); return offer.apply(this, arguments); }",
+		"a guest's connection: .*more than a data channel is offered"),
+	("P.createDataChannel = function(n, o){ var c = make.call(this, n, o); make.call(this, n, o); return c; }",
+		"a guest's channel is gone: it opened another channel"),
+	("P.createDataChannel = function(n, o){ return window.DC = make.call(this, n, o); }", None),
+]:
+	eve.js("sessionStorage.clear(), 0")
+	eve.do("nav", "about:blank")
+	eve.do("nav", link)
+	eve.log("tab: guest: asked", 60)
+	eve.js(f"(function(){{ {OWN} {js}; }})(), 0")
+	eve.do("type", "zoe")
+	eve.press("Join")
+	if said:
+		host.log("tab: host: " + said, 60)
+	if said and "another channel" in said:
+		eve.log("tab: guest: joining again") # (what the page keeps for that is written)
+eve.in_game()
+eve.js("(function(){ for(var i = 0; i < 40000; i++) DC.send(new ArrayBuffer(1)); })(), 0")
+host.log("tab: host: a guest's channel is gone: it sent too much", 30)
+assert json.loads(host.js("Module.buildatTabHost('state')"))["ready"]
 
 for p in Page.all:
 	p.p.stdin.close()

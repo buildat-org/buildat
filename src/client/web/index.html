@@ -74,6 +74,8 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh;
 	margin-right: 8px; color: #ddd; background: #333340;
 	border: 1px solid #667; border-radius: 3px; }
 #tab button[type=submit] { background: #1f5f7a; border-color: #26d9ff; color: #fff; }
+/* (not pressable yet: a press there is the panel's, tab_host.js's guarded()) */
+#tab button:disabled { opacity: 0.4; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -345,7 +347,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		else if(rm && !server)
 			run = rm[1];
 		else
-			console.log('Not taken from the address: ' + location.hash);
+			console.log('Not taken from the address: ' +
+					(/^#tab/i.test(location.hash) ? '#tab' : location.hash));
 	}
 	// The query's key=value pairs ([COMPAT_BREAK_07] 8i): ?log=4 for a
 	// verbose log, scale=<UI scale>, pref=<key>=<value> (any number).
@@ -898,6 +901,15 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 			reason = reason || 'the connection was lost';
 			if(tab_guest && tab_guest.lost(reason, restarting))
 				return;
+			// (how often a guest's page is loaded again is lost()'s to say,
+			// whatever the host's server says)
+			if(tab_guest)
+				restarting = false;
+			// [TAB_HOST] The page's own client dropped with friends let in
+			// (a tab long hidden): the tab loaded again brings all back. Not
+			// one dropped as it came
+			else if(!restarting && tab_host && performance.now() > 60000)
+				restarting = JSON.parse(tab_host('state')).on;
 			status.innerHTML = '';
 			status.appendChild(document.createTextNode(
 				'Disconnected: ' + reason + '.\n\n'));
@@ -959,7 +971,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				timer = setTimeout(poll, limit > 60 ? 3000 : 0);
 			};
 			// (the page's own server restarting saves first, then reloads)
-			if(restarting && Module.buildatPipe && Module.buildatPipe.restart)
+			if(tab_guest || restarting && Module.buildatPipe &&
+					Module.buildatPipe.restart)
 				rejoin = null;
 			else if(restarting)
 				rejoin(300);
@@ -1259,13 +1272,18 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		BuildatTab.configure(tab_service && tab_service.CONNECT,
 				tab_service && tab_service.PRIVACY);
 	if(tab){
-		var tab_name = '';
-		try { tab_name = localStorage.getItem(NAME_KEY) || ''; } catch(e){}
+		// (a key of its own: the other names the player of this browser's own
+		// games, their admin)
+		var tab_name = '', GUEST_KEY = 'buildat_guest_name';
+		try {
+			tab_name = localStorage.getItem(GUEST_KEY) ||
+					localStorage.getItem(NAME_KEY) || '';
+		} catch(e){}
 		tab_guest = BuildatTab.guest(location.hash, {
 			name: tab_name,
 			name_ok: NAME_RE,
 			named: function(n){
-				try { localStorage.setItem(NAME_KEY, n); } catch(e){}
+				try { localStorage.setItem(GUEST_KEY, n); } catch(e){}
 				Module.ENV.BUILDAT_TAB_NAME = n;
 			},
 			joined: function(){

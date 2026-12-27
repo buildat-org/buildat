@@ -101,6 +101,7 @@ struct Module: public interface::Module, public Interface
 	ss_ m_name;
 	PeerId m_local = 0;
 	bool m_page_named = false;
+	ss_ m_game_name;
 	sm_<PeerId, Peer> m_peers;
 	int m_last_guest = 0;
 
@@ -376,6 +377,7 @@ struct Module: public interface::Module, public Interface
 		v.set("token", token);
 		v.set("game", game_of_token(token));
 		v.set("secret", invite_secret());
+		v.set("name", m_game_name);
 		network::access(m_server, [&](network::Interface *inetwork){
 			inetwork->let_guests(token.empty() ? ss_() : v.stringify());
 		});
@@ -421,7 +423,12 @@ struct Module: public interface::Module, public Interface
 	bool launched(){ return true; }
 	// A page's server is never opened to the LAN
 	bool lan_open(){ return false; }
-	void set_lan_name(const ss_ &name, bool account){}
+	// (the game's, which the page hosts by: another game is asked about anew)
+	void set_lan_name(const ss_ &name, bool account)
+	{
+		m_game_name = name;
+		say_link();
+	}
 	void kick(PeerId peer, const ss_ &why)
 	{
 		log_i(MODULE, "%s kicked: %s", cs(name_of(peer)), cs(why));

@@ -225,9 +225,15 @@ window.BuildatTab = (function(){
 					o.send(box);
 			}).catch(fail);
 		}
+		// By the relay only, the relay's address is all that is said
 		pc.onicecandidate = function(e){
-			if(e.candidate && e.candidate.candidate)
-				signal({candidate: e.candidate.toJSON()});
+			var c = e.candidate && e.candidate.candidate && e.candidate.toJSON();
+			if(!c || o.relay && !/ typ relay( |$)/.test(c.candidate))
+				return;
+			if(o.relay)
+				c.candidate = c.candidate.replace(/ raddr \S+ rport \d+/,
+						' raddr 0.0.0.0 rport 9');
+			signal({candidate: c});
 		};
 		// Said before it is set: the candidates come after that
 		async function say(sdp){
@@ -245,6 +251,8 @@ window.BuildatTab = (function(){
 						return;
 					var v = await open(o.keys[theirs], theirs, o.game, box, n);
 					if(typeof v.sdp === 'string'){
+						if(/^m=(?!application )/m.test(v.sdp))
+							throw new Error('more than a data channel is offered');
 						await pc.setRemoteDescription({type: o.side === 'host' ?
 								'offer' : 'answer', sdp: v.sdp});
 						if(o.side === 'host')
@@ -263,9 +271,20 @@ window.BuildatTab = (function(){
 	}
 
 	// ---- A data channel as a stream of bytes
-	// on: {open(), data(Uint8Array), room(), gone(why)}
-	function stream(pc, dc, on){
+	// on: {open(), data(Uint8Array), room(), gone(why)}; counted: what comes
+	// is held to the rates that the server holds a guest to (network_web.cpp)
+	var RATES = [[2000, 20000], [1 << 20, 16 << 20]]; // [a second, burst]
+	function stream(pc, dc, on, counted){
 		var q = [], queued = 0, over = false, closing = 0, away = 0;
+		var left = [RATES[0][1], RATES[1][1]], left_at = Date.now();
+		function too_much(bytes){
+			var now = Date.now(), s = Math.max(0, now - left_at) / 1000;
+			left_at = now;
+			return [1, bytes].filter(function(n, i){
+				left[i] = Math.min(RATES[i][1], left[i] + s * RATES[i][0]) - n;
+				return left[i] < 0;
+			}).length > 0;
+		}
 		dc.binaryType = 'arraybuffer';
 		dc.bufferedAmountLowThreshold = LOW;
 		function end(why){
@@ -303,6 +322,8 @@ window.BuildatTab = (function(){
 				return;
 			if(!(e.data instanceof ArrayBuffer) || e.data.byteLength > CHUNK)
 				return end('it sent what is no part of a game');
+			if(counted && too_much(e.data.byteLength))
+				return end('it sent too much');
 			on.data(new Uint8Array(e.data));
 		};
 		pc.onconnectionstatechange = function(){
@@ -330,6 +351,7 @@ window.BuildatTab = (function(){
 				closing = setTimeout(end, 5000, 'closed');
 				pump();
 			},
+			end: end,
 		};
 	}
 
@@ -359,7 +381,25 @@ window.BuildatTab = (function(){
 	// ---- The panel (index.html's #tab)
 	// what: [text | {tag, text, ...}], each a paragraph; buttons: [[text, f]],
 	// the first the form's own (Enter)
-	var form = document.getElementById('tab'), shown_at = 0;
+	var form = document.getElementById('tab'), guard = 0;
+	// **A press meant for the game under it** is not taken: a panel's buttons
+	// work once it has been seen for GUARD ms with nothing pressed
+	var GUARD = 800;
+	function guarded(on){
+		clearTimeout(guard);
+		guard = on && setTimeout(function(){
+			guard = 0;
+			form.querySelectorAll('button').forEach(function(b){
+				b.disabled = false;
+			});
+		}, GUARD);
+	}
+	['pointerdown', 'keydown', 'visibilitychange'].forEach(function(e){
+		window.addEventListener(e, function(){
+			if(guard)
+				guarded(true);
+		}, true);
+	});
 	// The keys are the panel's while they go to it (SDL hears the window's)
 	['keydown', 'keyup', 'keypress'].forEach(function(e){
 		window.addEventListener(e, function(ev){
@@ -385,27 +425,28 @@ window.BuildatTab = (function(){
 			var e = document.createElement('button');
 			e.type = i ? 'button' : 'submit';
 			e.textContent = b[0];
+			e.disabled = true;
 			if(i)
 				e.onclick = b[1];
 			row.appendChild(e);
 		});
 		form.onsubmit = function(){
-			// (a press meant for what was here before it came)
-			if(buttons && buttons.length && Date.now() - shown_at > 300)
+			if(buttons && buttons.length && !guard)
 				buttons[0][1]();
 			return false;
 		};
 		if(row.firstChild)
 			form.appendChild(row);
-		if(form.style.display !== 'block')
-			shown_at = Date.now();
+		guarded(!!row.firstChild);
 		form.style.display = 'block';
 	}
 	function hide(){
+		guarded(false);
 		form.style.display = 'none';
 		form.textContent = '';
 		document.getElementById('canvas').focus({preventScroll: true});
 	}
+	function shown(){ return form.style.display === 'block'; }
 	function title(t){
 		var e = document.createElement('b');
 		e.textContent = t;
@@ -425,7 +466,9 @@ window.BuildatTab = (function(){
 		s.textContent = service_name + (service_name === 'connect.buildat.org' ?
 				', run by the Buildat project,' : '') + ' introduces the two ' +
 				'browsers to each other. It sees their IP addresses and when ' +
-				'they connect. It does not see the game. ';
+				'they connect. It does not see the game. Where the two cannot ' +
+				'connect directly, and with "relay only", a relay run by the ' +
+				'same passes the game on, encrypted: it cannot read it. ';
 		if(privacy){
 			var a = document.createElement('a');
 			a.href = privacy;
@@ -450,9 +493,11 @@ window.BuildatTab = (function(){
 	// page. What gives op(what), the client's word (accounts.lua's invite
 	// page), which answers how it stands, as JSON:
 	//   {on, ready, text, base, share}   base: the link's start
-	// what: "state"; "ask", the panel shown; "stop"; "share", the browser's
-	// share sheet with the link
+	// what: "state"; "ask", the panel shown; "stop", asked in the panel too
+	// while friends are in; "share", the browser's share sheet with the link
 	function host(p){
+		// {relay, name: the game's, left: when a page that hosted was left},
+		// for the page after it (resume())
 		var KEY = 'buildat_tab_host';
 		var S = {on: false, ready: false, text: '', relay: false};
 		var link = null, k0 = null, ws = null, tries = 0, retry = null, retry_at = 0;
@@ -484,9 +529,12 @@ window.BuildatTab = (function(){
 				if(!conns[id].open)
 					drop(id);
 		}
+		function keep(left){
+			kept(KEY, S.on ? {relay: S.relay, name: S.name, left: left} : null);
+		}
 		function off(text){
 			S.on = false;
-			kept(KEY, null);
+			keep();
 			drop_ws();
 			say(text || '');
 			log('host: off');
@@ -551,6 +599,19 @@ window.BuildatTab = (function(){
 			if(m.op === 'hosting'){
 				tries = 0;
 				var caps = m.caps || {};
+				if(S.relay && (m.relay === false || caps.relay_mb_left <= 0)){
+					// (asked again each minute: it does not say so by itself)
+					retry_at = Date.now() + 60000;
+					retry = setTimeout(function(){
+						drop_ws();
+						connect();
+					}, 60000);
+					return say('Nobody can join now: you chose the relay only, and ' +
+							(m.relay === false ? 'the relay is not available' :
+							'today\'s free relay is used up for this game') +
+							'. To let in those who can connect directly, press ' +
+							'Stop, and let friends join with that tick off.');
+				}
 				say('Ready: friends can join by the link.' + (m.relay === false ?
 						' The relay is not available now, so only those who can ' +
 						'connect directly can.' : caps.relay_mb_left <= 0 ?
@@ -597,10 +658,12 @@ window.BuildatTab = (function(){
 				log('host: a guest did not get through');
 				drop(m.conn);
 			}, OPEN_S * 1000);
-			var v, ng, nh = random(16);
+			var v, k, ng, nh = random(16), box;
+			// (a promise: a new link made meanwhile has its own)
+			k0 = k0 || knock_key(game, secret);
 			try {
-				v = await open(k0 || (k0 = await knock_key(game, secret)), 'knock',
-						game, m.box);
+				k = await k0;
+				v = await open(k, 'knock', game, m.box);
 				ng = nonce(v.n);
 			} catch(e){
 				// Not answered: it has another secret than this link's
@@ -608,9 +671,14 @@ window.BuildatTab = (function(){
 				log('host: a knock with another secret');
 				return drop(m.conn);
 			}
-			c.keys = await signal_keys(game, secret, ng, nh);
 			c.game = game;
-			var box = await seal(k0, 'accept', game, {n: b64(nh), ng: v.n});
+			try {
+				c.keys = await signal_keys(game, secret, ng, nh);
+				box = await seal(k, 'accept', game, {n: b64(nh), ng: v.n});
+			} catch(e){
+				log('host: a knock\'s answer: ' + e);
+				return drop(m.conn);
+			}
 			if(conns[m.conn] !== c || ws !== me)
 				return;
 			log('host: a guest is let in');
@@ -632,8 +700,10 @@ window.BuildatTab = (function(){
 				return drop(id);
 			}
 			c.a.pc.ondatachannel = function(e){
-				if(ch || e.channel.label !== 'buildat' || !e.channel.ordered)
-					return e.channel.close();
+				if(ch)
+					return ch.end('it opened another channel');
+				if(e.channel.label !== 'buildat' || !e.channel.ordered)
+					return drop(id);
 				var opened = function(){
 					if(c.open || conns[id] !== c)
 						return;
@@ -660,17 +730,16 @@ window.BuildatTab = (function(){
 							g.room();
 					},
 					gone: function(why){
-						if(c.open){
+						if(c.open)
 							in_game--;
-							log('host: a guest\'s channel is gone');
-						}
+						log('host: a guest\'s channel is gone: ' + why);
 						if(g)
 							g.close();
 						if(conns[id] === c)
 							drop(id);
 						wake();
 					},
-				});
+				}, true);
 				if(e.channel.readyState === 'open')
 					opened();
 			};
@@ -679,6 +748,16 @@ window.BuildatTab = (function(){
 		p.on_host = function(l){
 			if(typeof l === 'string')
 				l = JSON.parse(l);
+			if(l && l.name && S.on && S.name && S.name !== l.name)
+				// (a switch: this page is about to be loaded again, and the
+				// next one asks by the name of the game that was opened)
+				l = null;
+			if(l && l.name){
+				S.name = String(l.name);
+				if(S.on)
+					keep();
+				resume();
+			}
 			if(l && link && l.token === link.token && l.secret === link.secret)
 				return;
 			link = l && new RegExp('^' + GAME + '$').test(l.game) &&
@@ -695,7 +774,7 @@ window.BuildatTab = (function(){
 		function start(relay){
 			S.on = true;
 			S.relay = relay;
-			kept(KEY, {relay: relay});
+			keep();
 			tries = 0;
 			say('Connecting to the introduction service...');
 			var asked = 0;
@@ -722,7 +801,8 @@ window.BuildatTab = (function(){
 				});
 			})();
 		}
-		function show(){
+		// before: the game that friends were in, when it is asked by itself
+		function show(before){
 			var no = impossible();
 			if(no)
 				return panel([title('Let friends join'), no], [['Close', hide]]);
@@ -731,6 +811,9 @@ window.BuildatTab = (function(){
 					'game may be slower.', S.relay);
 			panel([title('Let friends join'),
 				S.text && !S.on ? S.text : '',
+				before === undefined ? '' : before === S.name ? 'Friends were in ' +
+				'this game. Let them in again?' : 'Friends were in ' +
+				(before ? '"' + before + '"' : 'the game before') + '. Let them into this one too?',
 				'Friends open a link and play in this game, with a name alone. ' +
 				'The game runs in this tab: keep it open and in front. When it ' +
 				'is closed, the game ends for everybody.',
@@ -744,24 +827,63 @@ window.BuildatTab = (function(){
 					hide();
 					start(r);
 				}], ['Cancel', hide]]);
-			log('host: asked');
+			log('host: asked' + (before === undefined ? '' : ' by itself'));
 		}
-		// On again after a reload of the tab, and only then: another tab, or
-		// the browser opened again, begins with it off
-		var was = kept(KEY);
-		if(was && !impossible())
-			start(!!was.relay);
+		// **On by itself only after a reload of this tab with the same game in
+		// it.** Another game's makers did not ask for it, nor did a tab that is
+		// a copy or that the browser brought back: there the panel asks, but
+		// not where the tab before is there and hosts. Once the game's name is
+		// known
+		var was = impossible() ? null : kept(KEY);
+		var nav = (performance.getEntriesByType('navigation') || [])[0];
+		var reload = !!was && Date.now() - was.left < 60000 && !!nav &&
+				nav.type === 'reload';
+		if(was)
+			kept(KEY, {relay: was.relay, name: was.name});
+		window.addEventListener('pagehide', function(){
+			if(S.on)
+				keep(Date.now());
+		});
+		function resume(){
+			var w = was;
+			was = null;
+			if(!w || S.on)
+				return;
+			if(reload && w.name === S.name)
+				return start(!!w.relay);
+			kept(KEY, null);
+			S.relay = !!w.relay;
+			var ask = function(l){
+				if(l && !S.on && !shown())
+					show(String(w.name || ''));
+			};
+			if(navigator.locks)
+				navigator.locks.request('buildat-tab-host', {ifAvailable: true}, ask);
+			else
+				ask(true);
+		}
+		function stop(){
+			off();
+			// Those in the game out, and the server let to answer
+			// "Invite friends" as before
+			p.host(false);
+			p.host(true);
+		}
 		p.host(true);
 		return function(what){
-			if(what === 'ask' && !S.on)
+			if(what === 'ask' && !S.on && !shown())
 				show();
-			else if(what === 'stop' && S.on){
-				off();
-				// Those in the game out, and the server let to answer
-				// "Invite friends" as before
-				p.host(false);
-				p.host(true);
-			} else if(what === 'share' && link && navigator.share)
+			else if(what === 'stop' && S.on && !in_game)
+				stop();
+			else if(what === 'stop' && S.on && !shown())
+				panel([title('Stop?'), (in_game > 1 ? in_game + ' friends are' :
+					'A friend is') + ' in the game. They are out when you stop. ' +
+					'The link works again when you let friends join again.'],
+					[['Stop', function(){
+						hide();
+						stop();
+					}], ['Cancel', hide]]);
+			else if(what === 'share' && link && navigator.share)
 				navigator.share({title: document.title, text: 'Join my game',
 						url: location.origin + location.pathname + '#tab=' +
 						link.game + '.' + link.secret}).catch(function(){});
@@ -857,7 +979,9 @@ window.BuildatTab = (function(){
 					return m.why === 'full' ? fail('The game is full.') :
 							fail('The host lets nobody in right now.');
 				case 'no_answer':
-					return back ? later('The host\'s tab is asleep.', wait()) :
+					return back ? later('The host\'s tab is asleep' + (since &&
+							Date.now() - since > 120000 ? ', or this link has been ' +
+							'replaced: ask for a new one.' : '.'), wait()) :
 							fail(ASLEEP + 'Ask for a new link.');
 				case 'old_version':
 					stop();
