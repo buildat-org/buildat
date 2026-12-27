@@ -1045,7 +1045,8 @@ local function draw_marks(e)
 		local r = (b:info(name) or {}).x and 0.40 or 0.54
 		round_mark(name, r, r + 0.07, 0.014, PICK)
 	end
-	for name in pairs(lit(e) or {}) do
+	-- (dots: the one under a drag still marked, by e.hover)
+	for name in pairs(e.params.dots ~= false and lit(e) or {}) do
 		local x, z, _, s = spot_at(e, name)
 		if x then
 			if not b:info(name).x or b.on[name] and #b.on[name] > 0 then
