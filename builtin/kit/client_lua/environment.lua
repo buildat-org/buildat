@@ -884,7 +884,7 @@ local function lamps_update(dt)
 		s.at, s.last, s.still, s.from = at, at, 0, buildat.get_time_us()
 		s.x, s.found, s.names = -LAMP_R, {}, s.names or {}
 	end
-	M.wake()
+	M.wake(nil, "sky")
 	-- A slice of x a frame ([KIT_FAST_PHYSICAL]: four, 612 cells looked up
 	-- in Lua, were the frame's spikes under physical: p90 30 to 47 ms)
 	local c = s.at
@@ -1116,7 +1116,7 @@ local function gate_update(dt)
 		end
 	end
 	if GATE.seen ~= GATE.want then
-		M.wake()
+		M.wake(nil, "sky")
 		local k = math.min(1, dt * 2)
 		GATE.seen = math.abs(GATE.want - GATE.seen) < 0.01 and GATE.want or
 				GATE.seen + (GATE.want - GATE.seen) * math.max(k, 0.05)
@@ -1129,7 +1129,7 @@ local function fade_update(dt)
 	if FADE.dur <= 0 then
 		return
 	end
-	M.wake()
+	M.wake(nil, "sky")
 	FADE.t = FADE.t + dt
 	local k = math.min(1, FADE.t / FADE.dur)
 	for _, key in ipairs(FADE_KEYS) do
@@ -1191,7 +1191,7 @@ local function env_update(dt)
 			env.t = 0
 			env_light()
 		end
-		M.wake(1 - env.t)
+		M.wake(1 - env.t, "sky")
 	end
 	-- What moves slowly is drawn ten times a second: the clouds' drift
 	-- (under a pixel of a phone's a frame) where the view reaches over the
@@ -1202,7 +1202,7 @@ local function env_update(dt)
 	if M.physical() or v and v.wind > 0 and v.cover > 0 and cam and not ortho and
 			math.deg(math.asin(math.max(-1, math.min(1, vn.worldDirection.y)))) +
 			cam.fov / 2 > 0 then
-		M.wake(0.1)
+		M.wake(0.1, "sky")
 	end
 	local p = camera_pos()
 	if not p then
@@ -1233,7 +1233,7 @@ local function env_update(dt)
 	if not w or not weather.set then
 		return
 	end
-	M.wake()
+	M.wake(nil, "sky")
 	for i = 0, weather.n - 1 do
 		local q = weather.drops[i]
 		q[4] = q[4] + dt

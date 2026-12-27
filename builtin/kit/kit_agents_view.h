@@ -649,7 +649,8 @@
 					put_player_u(c->peer, c->x, c->y, c->z, c->yaw);
 			}
 		}
-		if(!m_play.id.empty() && now > m_play.deadline)
+		if(!m_play.id.empty() && now > m_play.deadline &&
+				m_play.k < m_play.steps.size())
 			play_finish("its input had not ended in time");
 		// [KIT_REPORT_1123] a wait step's end; the run's, its steps all done
 		if(!m_play.id.empty() && m_play.until && now >= m_play.until){
@@ -657,7 +658,8 @@
 			m_play.k++;
 			play_go();
 		}
-		if(!m_play.id.empty() && m_play.k >= m_play.steps.size())
+		if(!m_play.id.empty() && m_play.k >= m_play.steps.size() &&
+				play_drawn(now))
 			play_finish(m_play.note, !m_play.note.empty());
 		if(m_hold.agent)
 			play_retry();
@@ -1725,7 +1727,8 @@
 				{"actions", 'k'}, {"seconds", 'k'}, {"yaw", 'k'}, {"pitch", 'k'},
 				{"jump", 'k'}, {"use", 'k'}, {"press", 'p'}, {"row", 'p'},
 				{"try_input", 't'}, {"wait", 'w'}, {"picture", 'i'},
-				{"tap", 'a'}, {"drag", 'a'}, {"width", 0}, {"height", 0}};
+				{"tap", 'a'}, {"drag", 'a'}, {"chat", 'c'}, {"width", 0},
+				{"height", 0}};
 		char kind = 0;
 		bool wh = false;
 		for(json::Iterator it(s); s.is_object() && it; ++it){
@@ -1740,15 +1743,15 @@
 			if(it.key() == "seconds" && !s.get("drag").is_undefined())
 				continue;
 			if(kind && kind != f->second)
-				return "one of keys, press, try_input, wait, picture, tap or drag "
-						"a step ("+it.key()+" with another's fields)";
+				return "one of keys, press, try_input, wait, picture, tap, drag or "
+						"chat a step ("+it.key()+" with another's fields)";
 			kind = f->second;
 		}
 		if(!kind || (wh && kind != 'i' && kind != 'a'))
 			return "a step: {keys, seconds, ...}, {press, row}, {try_input: {id, "
 					"input, value}}, {wait: s}, {picture: true, width, height}, "
-					"{tap: [x, y], width, height} or {drag: [x0, y0, x1, y1], "
-					"seconds, width, height}";
+					"{tap: [x, y], width, height}, {drag: [x0, y0, x1, y1], "
+					"seconds, width, height} or {chat: a line}";
 		st.kind = kind;
 		if(kind == 'k')
 			return play_keys(s, st, sid);
@@ -1777,6 +1780,14 @@
 			ss_ why;
 			try_input(p, peer, st.arg, [&](const ss_ &w){ why = w; }, true);
 			return why.empty() ? why : "try_input: "+why;
+		}
+		if(kind == 'c'){
+			// [KIT_AGENT_CHAT] (its length, a mute, the rate: builtin/chat's)
+			st.arg = s.get("chat");
+			if(!st.arg.is_string())
+				return "chat: a line of text";
+			return m_server->has_module("chat") ? "" :
+					"chat: this server has no chat";
 		}
 		if(kind == 'w'){
 			const json::Value &wv = s.get("wait");
@@ -1827,6 +1838,7 @@
 			PlayWait &w = m_play;
 			const PlayStep &st = w.steps[w.k];
 			const size_t cam = m_cam.peer;
+			w.began.push_back(interface::os::time_us());
 			if(st.kind == 'k'){
 				for(const ss_ &n : st.actions)
 					on_action(network::Packet(cam, "kit:action", n+" 1"));
@@ -1902,6 +1914,15 @@
 				log_i(MODULE, "play_input pressed %s%s", cs(itos(id)), row ?
 						cs(" row "+itos(row)) : "");
 			}
+			if(st.kind == 'c'){
+				ss_ why = "this server has no chat";
+				chat::access(m_server, [&](chat::Interface *c){
+					why = c->say_as(m_cam.play, body_name(m_cam.body),
+							st.arg.as_string());
+				});
+				if(!why.empty())
+					return "chat: "+why;
+			}
 			if(st.kind == 't'){
 				SessionScope sc(*this, session_of_peer(w.agent));
 				auto pi = m_peers.find(w.agent);
@@ -1915,7 +1936,77 @@
 			}
 			w.k++;
 		}
+		m_play.ended = interface::os::time_us();
 		return "";
+	}
+
+	// The steps over: the actions held let go, nothing recorded after, the
+	// body as it is now (what its answer says: play_drawn() waits yet)
+	void Module::play_over()
+	{
+		if(m_play.over)
+			return;
+		m_play.over = true;
+		m_cam.rec = false;
+		sv_<ss_> held = m_play.actions;
+		if(m_play.k < m_play.steps.size())
+			held.insert(held.end(), m_play.steps[m_play.k].actions.begin(),
+					m_play.steps[m_play.k].actions.end());
+		for(const ss_ &n : held)
+			on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
+		m_play.body = play_body();
+	}
+
+	// [KIT_AGENT_DRAWN] A run's steps over: its camera's client asked what it
+	// drew in each that took time (client_lua/module.lua's kit_drawn, by the
+	// clock, the machine's own for both); true once it is told, or 0.5 s
+	// went without (the answer then has no drawn)
+	bool Module::play_drawn(int64_t now)
+	{
+		PlayWait &w = m_play;
+		play_over();
+		if(w.asked && !w.told && now - w.asked > 500000){
+			log_w(MODULE, "The server's camera did not say what it drew in 0.5 s");
+			return true;
+		}
+		if(w.asked)
+			return w.told;
+		ss_ at;
+		w.drawn = json::array();
+		for(size_t k = 0; k < w.began.size() && k < w.steps.size(); k++){
+			if(!strchr("kwia", w.steps[k].kind))
+				continue;
+			at += " "+itos(w.began[k]);
+			json::Value o = json::object();
+			o.set("step", (int64_t)k);
+			w.drawn.append(o);
+		}
+		if(at.empty())
+			return true;
+		w.asked = now;
+		camera_say("cmd event kit_drawn "+w.id+at+" "+itos(w.ended ? w.ended : now));
+		return false;
+	}
+
+	// Its answer, [{frames, by: {who: frames}}, ...], 8 at most in a by (a
+	// builder's client part could forge one: counts and short words alone)
+	void Module::on_play_drawn(const json::Value &a)
+	{
+		PlayWait &w = m_play;
+		if(!w.asked || w.told || !a.is_array() || a.size() != w.drawn.size())
+			return;
+		for(unsigned i = 0; i < a.size(); i++){
+			const json::Value &f = a.at(i).get("frames"), &by = a.at(i).get("by");
+			json::Value &o = w.drawn[i];
+			o.set("frames", f.is_integer() ? f.as_integer() : 0);
+			json::Value b = json::object();
+			for(json::Iterator it(by); by.is_object() && it && b.size() < 8; ++it)
+				if(it.value().is_integer())
+					b.set(cut_utf8(it.key(), 64), it.value().as_integer());
+			if(b.size())
+				o.set("by", b);
+		}
+		w.told = true;
 	}
 
 	// A picture step: the server's camera's own view, the player's screen,
@@ -2025,6 +2116,10 @@
 		const bool lay = m_play.lay[0] != 0;
 		const ss_ key = m_play.id+"_"+(lay ? ss_("lay") : itos(m_play.k));
 		const ss_ &d = packet.data;
+		const ss_ drawn = m_play.id+"_drawn ";
+		if(packet.sender == m_cam.peer && m_play.asked && d.size() < 16384 &&
+				d.compare(0, drawn.size(), drawn) == 0)
+			return on_play_drawn(json::load_string(d.c_str() + drawn.size()));
 		if(packet.sender != m_cam.peer || m_play.id.empty() ||
 				m_play.k >= m_play.steps.size() || d.compare(0, key.size(), key) ||
 				(d.size() > key.size() && d[key.size()] != ' '))
@@ -2083,19 +2178,15 @@
 	}
 
 	// play_input's end: its actions let go, its answer and its pictures
-	void Module::play_finish(const ss_ &note, bool failed)
+	// (note by value: m_play's own, cleared here)
+	void Module::play_finish(ss_ note, bool failed)
 	{
+		play_over();
 		const PlayWait w = m_play;
 		m_play = PlayWait();
-		m_cam.rec = false;
 		if(!w.view.empty())
 			m_view_waits.erase(w.view);
-		if(w.k < w.steps.size())
-			for(const ss_ &n : w.steps[w.k].actions)
-				on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
-		for(const ss_ &n : w.actions)
-			on_action(network::Packet(m_cam.peer, "kit:action", n+" 0"));
-		json::Value r = play_body();
+		json::Value r = w.body;
 		double d = 0;
 		for(unsigned k = 0; k < 3 && r.get("pos").is_array(); k++)
 			d += std::pow(r.get("pos").at(k).as_number() - w.from[k], 2);
@@ -2135,6 +2226,8 @@
 			r.set("pictures", pl);
 		if(w.taps.size())
 			r.set("taps", w.taps);
+		if(w.told)
+			r.set("drawn", w.drawn);
 		const ss_ secs = json::Value(w.secs).stringify();
 		ss_ text = (w.flat ? "Played "+secs+" s" : "Played "+itos(w.steps.size())+
 				" steps in "+secs+" s of keys and waits")+(note.empty() ? ss_() :

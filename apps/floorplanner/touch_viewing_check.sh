@@ -772,5 +772,5 @@ send("quit")
 PY
 	wait
 done
-echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, Structure's palette read-only, the ... menu's tap not through to a run under it, read-only Circuits, the corner button's context, 3D's move"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*/*.png"; fi
+echo "PASS: viewing on a touchscreen: the bar, a tap's chip, the Details sheet moved off J1, scrolled, read-only and closed by X, a swipe down and a tap on the world, the View sheet's own options and the plan's again, kept over a rotation, the Filter sheet's Walls, Structure's palette read-only, the ... menu's tap not through to a run under it, read-only Circuits, the corner button's context, 3D's move"

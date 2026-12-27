@@ -391,12 +391,12 @@
 	// picture of its screen ([KIT_PLAY_PICTURE_UI] its UI drawn over it)
 	struct PlayStep
 	{
-		char kind = 'k'; // keys, press, try_input (t), wait, picture (i), tap (a)
+		char kind = 'k'; // keys, press, try_input (t), wait, picture (i), tap (a), chat
 		sv_<ss_> cmds, actions; // keys': its drive commands, actions held
 		double secs = 0; // keys', wait's or drag's
 		double xy[2] = {0, 0}; // tap's, in its screen's wh (the last laid out's unless given)
 		double to[2] = {0, 0}; // [KIT_PART_DRAG] a drag's end: a tap (a) with secs
-		json::Value arg; // press's id or label; try_input's arguments
+		json::Value arg; // press's id or label; try_input's arguments; chat's line
 		int64_t row = 0;
 		int wh[2] = {512, 384};
 		bool settle = false; // (the flat picture: once its loading settled)
@@ -427,6 +427,15 @@
 		// [KIT_AGENT_PICTURE_SIZE] the first picture's or tap's screen size,
 		// new: the camera's UI laid out at it before step 0 (0: none, done)
 		int lay[2] = {0, 0};
+		// [KIT_AGENT_DRAWN] each step's start and the last one's end; when
+		// the camera's client was asked what it drew, and its answer
+		sv_<int64_t> began;
+		int64_t ended = 0, asked = 0;
+		bool told = false;
+		json::Value drawn;
+		// Its steps over (play_over()): its body then, as answered
+		bool over = false;
+		json::Value body;
 		// [KIT_AGENT_SECOND_PLAYER] its body's just now: its steps start as
 		// the camera's client has it (on_camera_ready())
 		bool held = false;
@@ -497,7 +506,10 @@
 	void play_fired(const Entity &e, const ss_ &output, const json::Value &value,
 			const ss_ &by);
 	void on_play_done(const network::Packet &packet);
-	void play_finish(const ss_ &note, bool failed = false);
+	void play_over();
+	bool play_drawn(int64_t now);
+	void on_play_drawn(const json::Value &a);
+	void play_finish(ss_ note, bool failed = false);
 	void play_wait_end(const ss_ &why);
 	void play_end(const ss_ &why);
 	ss_ agent_state(const Peer &p, const json::Value &a, bool &failed);

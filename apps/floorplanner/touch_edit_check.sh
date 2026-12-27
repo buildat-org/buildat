@@ -676,5 +676,5 @@ send("quit")
 PY
 	wait
 done
-echo "PASS: the corner button in place, the divider's drag cheap and the grip's bar, Start editing on what is looked at, drags on the selection only, the edit line and its Undo, the count, a swipe on a check box, a run's middle handle seen and dragged"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*/viewing.png editing.png bar.png"; fi
+echo "PASS: the corner button in place, the divider's drag cheap and the grip's bar, Start editing on what is looked at, drags on the selection only, the edit line and its Undo, the count, a swipe on a check box, a run's middle handle seen and dragged"

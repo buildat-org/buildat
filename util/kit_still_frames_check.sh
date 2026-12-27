@@ -347,6 +347,6 @@ python3 -I "$t/p.py" "$t" "$CL" "$SL" "$t/pal.log" $BOSS 3>&3 ||
 	fail "the steps ($CL, $SL)"
 exec 3>&-
 wait $BOSS 2>/dev/null
-echo "PASS: Kit's frames: a few in 5 s at rest (in play without a body, the editor, the pause menu), each change drawn (a part's tween, another player's, a clock's tenths, a door), input at once, every frame for an old part and a body"
 if [ -n "${KEEP_TMP:-}" ]; then echo "shots: $t/*.png"; fi
+echo "PASS: Kit's frames: a few in 5 s at rest (in play without a body, the editor, the pause menu), each change drawn (a part's tween, another player's, a clock's tenths, a door), input at once, every frame for an old part and a body"
 # vim: set noet ts=4 sw=4:
