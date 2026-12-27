@@ -774,17 +774,25 @@ The client connects again by itself and goes on where it was cut, both
 ways, nothing lost or twice: "network:client_back" (NewClient, its address
 perhaps another). Or its time is out, over 1 MB waits for it, it is
 disconnected (a kick, a ban, the account logged in elsewhere): then
-"network:client_disconnected" as ever. A module takes one that is away
-for a player who stands still: it lets go of what is held (Kit does). At
-most 32 are held, 8 of one address, 32 MB in all; none for one who has not
-logged in, an agent's client or the page's own server. Under it:
-let_resume(peer) gives the client its token, and each return is asked of
-who let it by "network:resume_ask" (ResumeAsk: peer, connection), answered
-with resume_answer(connection.id, ok, why). disconnect(peer, why) says why
-to the client, one that is away once it asks. Between them the packets
-network:resume_token, network:got, network:resume, network:resumed and
-network:leaving (src/interface/protocol.h). BUILDAT_RESUME_HOLD_S: the
-time in seconds, for a check; 0: off.
+"network:client_disconnected" as ever. A client that leaves says so
+(network:leaving; a web page as it closes or loads anew, not as it is left
+by a link: Back may bring it back): a WebSocket's close alone, 1001 too,
+is a lost connection, as a browser closes one of a page it freezes. A
+module takes one that is away for a player who stands still: it lets go of
+what is held (Kit does). It is counted as here (the health page's players,
+max_players), but on a full server the one longest away, over a minute,
+makes room for a newcomer. At most 32 are held, 8 of one address, 32 MB in
+all; none for one who has not logged in, an agent's client or the page's
+own server; one that came back under a second ago is not let back again
+yet. Under it: let_resume(peer) gives the client its token, and each
+return is asked of who let it by "network:resume_ask" (ResumeAsk: peer,
+connection), answered with resume_answer(connection.id, ok, why).
+disconnect(peer, why) says why to the client, one that is away once it
+asks. Between them the packets network:resume_token, network:got,
+network:resume, network:resumed, network:leaving and network:probe
+(src/interface/protocol.h). For a check: BUILDAT_RESUME_HOLD_S, the time
+in seconds (0: off), BUILDAT_AWAY_S, the minute, and
+BUILDAT_RESUME_GAP_MS, the second.
 
 builtin/client_file/api.h -- client_file::Interface: add_file_content(name,
 content) and add_file_path(name, path) put a file in the namespace the
@@ -1161,7 +1169,7 @@ interface/module_info.h: ModuleDependency, ModuleMeta, ModuleInfo
 interface/mutex.h: Mutex, lock, unlock, MutexScope
 interface/noise.h: lattice, ease, value3, value2, fbm2, fbm3, fbm2_abs, fbm3_abs, NoiseParams, noise2, noise3, fill2, fill3
 interface/os.h: time_us, wall_us, set_wall_offset_us, game_us, game_rate, set_game_tick, utc_tm, tm, sleep_us, unconfined_by_env, aitta_cpp_sdk, aitta_sdk_emsdk, windows_sandbox_off_by_env, die_with_parent_if_asked, get_current_exe_path, get_sibling_exe_path, memory_bytes, free_bytes
-interface/packet_stream.h: InputBuffer, size, empty, begin, clear, append, PacketType, UnknownPacketReceived, OutgoingPacketTypeRegistry, set, get, get_name, IncomingPacketTypeRegistry, get_type, PacketStream, Fragments, input, in_flight, output, FragmentSequence, begin_fragments, fragment, send_new_types, ReceivedPackets, take, drop_partial, SentPackets, add, next, kept_bytes, waiting_bytes, given, limit, forget, confirm, resume, Kept
+interface/packet_stream.h: InputBuffer, size, empty, begin, clear, append, PacketType, UnknownPacketReceived, OutgoingPacketTypeRegistry, set, get, get_name, IncomingPacketTypeRegistry, get_type, PacketStream, Fragments, incoming_bytes, input, in_flight, output, FragmentSequence, begin_fragments, fragment, send_new_types, ReceivedPackets, take, drop_partial, SentPackets, add, next, kept_bytes, waiting_bytes, given, limit, forget, confirm, resume, Kept
 interface/polyvox_cereal.h: save, load
 interface/polyvox_numeric.h: container_coord, container_coord16
 interface/polyvox_std.h: operator, dump, os

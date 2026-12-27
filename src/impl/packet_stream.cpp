@@ -202,10 +202,7 @@ size_t PacketStream::input(InputBuffer &socket_buffer,
 			f.bytes += data.size() - 11;
 			// All the unfinished ones together: eight of them each under
 			// the limit held eight times it ([SECURITY_RUN_5])
-			size_t all = 0;
-			for(const auto &pair : m_incoming_fragments)
-				all += pair.second.bytes;
-			if(all > m_max_packet_bytes){
+			if(incoming_bytes() > m_max_packet_bytes){
 				m_incoming_fragments.erase(id);
 				throw UnknownPacketReceived("A fragmented "+fname+
 						" over the "+itos((int64_t)m_max_packet_bytes)+

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~8 min (2026-12-27)
-# covers: src/impl/packet_stream.cpp src/interface/packet_stream.h src/interface/protocol.h src/client/state.cpp src/client/app.cpp client/core/urho3d/overlay.lua builtin/network/network.cpp builtin/accounts/accounts.cpp util/raw_client.py
+# covers: src/impl/packet_stream.cpp src/interface/packet_stream.h src/interface/protocol.h src/client/state.cpp src/client/app.cpp client/core/urho3d/overlay.lua builtin/network/network.cpp builtin/accounts/accounts.cpp builtin/accounts/invite_link.h util/raw_client.py
 # [CLIENT_RESUME] A client that lost its connection comes back as the peer
 # it was, in Workbench. (The count of packets alone, a stream cut at every
 # byte: PacketStream's self_check(), which each server runs.)
@@ -16,16 +16,21 @@
 #      one that left, held for nobody; the confirmed password is not
 #      confirmed after; a second login while away takes the place unasked;
 #      9 of one address; a client with no "resume". A kit/table is told
-#      away after BUILDAT_TABLE_AWAY_S, and back.
+#      away after BUILDAT_AWAY_S, and back. On a full server the one longest
+#      away makes room; one that came back this second is not let back again
+#      yet.
 #   2. The native client through a proxy that cuts (proxy.py): 200 cuts at
 #      random places while 45 edits go and another's 20 chat lines come;
 #      then cut off with a key held, and for 10 s with a text half typed;
 #      then a connection that says nothing any more; then the refusal of
-#      the server started again.
+#      the server started again. One in the launcher, back by itself on a
+#      server that said it restarts, comes back after a cut there as well.
 #   3. The web client at a phone's size the same way, 60 cuts, the page not
-#      loaded again; a cut while it is hidden; "Stop waiting".
-# Needs web/ from util/build_web.sh for 3, else without it.
-#   [SEED=<n>] [OLD=<an older Build/, for 4>] util/client_resume_check.sh
+#      loaded again; a cut while it is hidden, and while it is frozen, as
+#      Chrome does with one left behind; "Stop waiting".
+# Needs web/ from util/build_web.sh for 3, and OLD for 4: without, its last
+# line says what was left out, and with ALL=1 (a release's run) it fails.
+#   [SEED=<n>] [OLD=<an older Build/, for 4>] [ALL=1] util/client_resume_check.sh
 #   4. with OLD: its client with this server and the reverse, as before.
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -34,26 +39,39 @@ if check_pgrep buildat_server >/dev/null || check_pgrep buildat >/dev/null; then
 	skip "a buildat server or client is already running"
 fi
 [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || skip "no display"
+left_out=
+if ! command -v "${CHROME:-google-chrome}" > /dev/null || [ ! -f "$here/web/buildat.wasm" ]; then
+	left_out="the web client (no Chrome, or no web/ from util/build_web.sh)"
+fi
+web=${left_out:+no}
+[ -n "${OLD:-}" ] || left_out="${left_out:+$left_out, }the older version (no OLD=)"
+[ -z "${ALL:-}" ] || [ -z "$left_out" ] || fail "ALL is set, and this leaves out $left_out"
 seed=${SEED:-$RANDOM}
 echo "seed $seed"
 check_tmp client_resume; t=$CHECK_TMP
 export BUILDAT_WORKBENCH_PROJECT=world BUILDAT_JOIN_PASSWORD=checkpass12
+export BUILDAT_RESUME_GAP_MS=0 # (cuts one after another)
 cd "$here/Build"
-serve() # <name> [env...]
+serve() # <name> [env...] [-- option...]
 {
-	local n=$1
+	local n=$1 vars=()
 	shift
+	while [ $# -gt 0 ] && [ "$1" != -- ]; do
+		vars+=("$1")
+		shift
+	done
+	[ $# = 0 ] || shift
 	mkdir -p "$t/$n"
 	echo "name adm checkpass12" > "$t/$n/first_admin"
-	start_server "$t/$n.log" "Listening at" 600 auto env "$@" "${BIN:-bin}/buildat_server" \
-		-m ../apps/workbench -D "$t/$n" -W ../web -l 3 ||
+	start_server "$t/$n.log" "Listening at" 600 auto env "${vars[@]}" bin/buildat_server \
+		-m ../apps/workbench -D "$t/$n" -W ../web -l 3 "$@" ||
 		fail "the server did not start ($t/$n.log)"
 	CHECK_PIDS+=($SERVER_PID)
 }
 
 # 1
 cat > "$t/raw.py" <<'P'
-import hashlib, hmac, json, random, re, select, socket, struct, sys
+import hashlib, hmac, json, random, re, select, socket, struct, sys, time
 sys.path.insert(0, sys.argv[1])
 from raw_client import Raw, strs, until
 port, log, seed, hold = int(sys.argv[2]), sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
@@ -305,9 +323,23 @@ drops(e)
 e = new("left")
 e.send("network:leaving")
 drops(e)
+for i in range(5): # (one with much unread, whose connection ends in a reset)
+	e = new(f"unread{i}")
+	request(e)
+	e.send("network:leaving")
+	drops(e)
 e = new("page", xff="203.0.113.10")
-e.s.sendall(b"\x88\x82\0\0\0\0\x03\xe9") # a page that went: close, 1001
-drops(e)
+e.s.sendall(b"\x88\x82\0\0\0\0\x03\xe9") # 1001: a page frozen, as one that went
+e.cut().away()
+assert e.back() is None
+e = new("parts")
+e.ask(0)
+for i in range(20): # (a packet of 100 parts, half come)
+	e.packet(1, struct.pack("<IHHHB", 1, i, 100, e.ids["accounts:agent:req"], 0) +
+		b"x" * 65536)
+e.cut()
+until(lambda: f"Client {e.peer} from 127.0.0.1 lost its connection; not kept" in text(),
+	"over 1 MB half come")
 e = new("much")
 for i in range(80):
 	e.ask("x" * 60000) # (an answer has its request's id)
@@ -322,8 +354,8 @@ many[8].cut()
 until(lambda: f"Client {many[8].peer} from 203.0.113.11 lost its connection; not kept" in
 	text(), "the ninth of an address")
 assert many[0].back() is None
-print("ok: nothing held for one not logged in, one with no \"resume\", one that left, a page "
-	"that went, over 1 MB, the ninth of an address")
+print("ok: nothing held for one not logged in, one with no \"resume\", one that left, "
+	"over 1 MB, the ninth of an address")
 until(lambda: f"Client {late.peer} from 127.0.0.1 did not come back in time" in text(),
 	"late's time out", hold + 20)
 late.gone("")
@@ -331,21 +363,63 @@ assert not [l for l in text().splitlines() if late.token.hex() in l]
 print("ok: not after its time")
 P
 hold=${HOLD:-40}
-serve raw BUILDAT_RESUME_HOLD_S=$hold BUILDAT_TABLE_AWAY_S=1
+serve raw BUILDAT_RESUME_HOLD_S=$hold BUILDAT_AWAY_S=1
 python3 -I "$t/raw.py" "$here/util" "$SERVER_PORT" "$t/raw.log" "$seed" "$hold" 2> "$t/raw.err" ||
 	fail "bare connections: $(tail -1 "$t/raw.err") ($t/raw.err, $t/raw.log)"
+kill -INT $SERVER_PID; wait $SERVER_PID 2>/dev/null
+
+# A full server, of three, and the second between two returns
+sed '/^adm = Raw/,$d' "$t/raw.py" > "$t/full.py"
+cat >> "$t/full.py" <<'P'
+adm = Raw(port)
+adm.login("adm", "checkpass12")
+assert adm.result()[0] == ""
+a, b = new("a"), new("b")
+for n in "c", "d":
+	admin("add", n, "checkpass12", ok="was added")
+full = "The server is full (3 players)"
+Client().join("c", full)
+b.cut().away()
+b2 = Client().join("b").held() # (one's own place)
+b.gone("Logged in from another client")
+a.cut().away()
+Client().join("c", full)
+c = Client()
+def let():
+	c.login("c", "checkpass12")
+	r = c.result()[0]
+	assert r in ("", full), r
+	return not r
+until(let, "room for c")
+a.gone("The server is full, and another player took your place while you were away")
+Client().join("d", full)
+b2.cut().away()
+assert b2.back() is None
+b2.cut().away()
+try:
+	assert False, b2.back()
+except (AssertionError, OSError) as e:
+	assert str(e) == "disconnected" or isinstance(e, OSError), e
+time.sleep(1)
+assert b2.back() is None
+print("ok: full: the one longest away makes room, one's own place is one's own; back once a "
+	"second")
+P
+serve full BUILDAT_AWAY_S=3 BUILDAT_RESUME_GAP_MS= -- --max-players 3
+python3 -I "$t/full.py" "$here/util" "$SERVER_PORT" "$t/full.log" "$seed" 300 2> "$t/full.err" ||
+	fail "a full server: $(tail -1 "$t/full.err") ($t/full.err, $t/full.log)"
 kill -INT $SERVER_PID; wait $SERVER_PID 2>/dev/null
 
 # 2, 3
 cat > "$t/proxy.py" <<'P'
 # On its standard input: "auto <cuts> <most bytes>": so many cuts, each after
 # a random number of bytes, both ways counted; "down": cut, and the next
-# connections refused, until "up"; "mute": what is connected says nothing
+# connections refused, until "up"; "shut": that without the cut; "mute": what is connected says nothing
 # more and is not closed; "to <port>"
 import asyncio, random, socket, struct, sys
 listen, to, seed = map(int, sys.argv[1:4])
 rng = random.Random(seed)
-auto, most, left, down, cuts = 0, 1, None, False, 0
+auto, most, left, cuts = 0, 1, None, 0
 conns, muted = set(), set()
 def say(*a):
 	print(*a, flush=True)
@@ -392,16 +466,16 @@ async def pump(r, w, c):
 			x.close()
 async def client(r, w):
 	try:
-		assert not down
 		r2, w2 = await asyncio.open_connection("127.0.0.1", to)
-	except (AssertionError, OSError):
+	except OSError:
 		return w.transport.abort()
 	c = w, w2
 	conns.add(c)
 	await asyncio.gather(pump(r, w2, c), pump(r2, w, c))
 async def main():
-	global auto, most, down, to
-	srv = await asyncio.start_server(client, "127.0.0.1", listen)
+	global auto, most, to
+	serve = lambda: asyncio.start_server(client, "127.0.0.1", listen)
+	srv = await serve()
 	lines = asyncio.StreamReader()
 	await asyncio.get_running_loop().connect_read_pipe(
 		lambda: asyncio.StreamReaderProtocol(lines), sys.stdin)
@@ -414,9 +488,11 @@ async def main():
 			to = int(l[1])
 		elif l[0] == "mute":
 			muted.update(conns)
+		elif l[0] == "up":
+			srv = await serve()
 		else:
-			down = l[0] == "down"
-			if down:
+			srv.close()
+			if l[0] == "down":
 				cut()
 		say("did", *l)
 asyncio.run(main())
@@ -563,10 +639,10 @@ series() # <log>: pal's 20 lines, each once and in order
 	grep -aoP 'chat: <pal> n \K[0-9]+' "$1" | cmp -s - <(seq 20) ||
 		fail "pal's lines are not 1 to 20 in $1"
 }
-same_peer() # <server log> <times>: the one peer back so many times at least
+same_peer() # <server log> <times> [from line]: the one peer back so many times at least
 {
 	local n
-	n=$(grep -aoP 'Client \K[0-9]+(?= is back from)' "$1" | sort | uniq -c)
+	n=$(tail -n +${3:-1} "$1" | grep -aoP 'Client \K[0-9]+(?= is back from)' | sort | uniq -c)
 	[ "$(echo "$n" | wc -l)" = 1 ] && [ "$(echo $n | cut -d' ' -f1)" -ge "$2" ] ||
 		fail "back: not one client $2 times: $n ($1)"
 }
@@ -609,11 +685,55 @@ grep -aq "The server does not take this client back" "$t/native.log" ||
 echo "ok: native: 45 edits and 20 lines whole over 200 cuts, a held key let go and a" \
 	"half typed line kept over 10 s, a connection that went quiet left, a restarted" \
 	"server's refusal"
+# From the launcher, back by itself on a server that restarts, and cut there
+{
+	cat <<'C'
+wait_log_any 30000 Join by address: shown
+click LineEdit "localhost:29500"
+delay 300
+keypress End
+keypress Backspace
+keypress Backspace
+keypress Backspace
+keypress Backspace
+keypress Backspace
+C
+	echo "text $PROXY_PORT"
+	cat <<'C'
+delay 300
+click Button "Join"
+wait_log_any 60000 player physics enabled
+expect_error Disconnected from server: The server is restarting
+event resume_joined
+wait_log 120000 reconnect: joined
+wait_log 60000 player physics enabled
+sync 5000
+event resume_rejoined
+wait_log 30000 Back on the server
+quit
+C
+} > "$t/rejoin.cmds"
+( BUILDAT_JOIN_NAME=adm run_client 90 "$t/rejoin.log" timeout 400 bin/buildat \
+	-C "$t/client_cache" -D "$t/cu_rejoin" -o launch_ui=launch_menu \
+	-a extension/launch_menu/connect -w 800x600 -l 3 -c @"$t/rejoin.cmds" ) &
+cpid=$!
+CHECK_PIDS+=($cpid)
+await "$t/rejoin.log" 120 "command: event resume_joined"
+tell shut # (else it finds the proxy, and nothing behind)
+touch "$t/nat/apps/workbench/shutdown_reason"
+kill -INT $SERVER_PID
+wait $SERVER_PID 2>/dev/null
+serve nat BUILDAT_WORKBENCH_TYPES="$t/nat/apps/workbench/check_types"
+tell to $SERVER_PORT
+tell up
+await "$t/rejoin.log" 120 "command: event resume_rejoined"
+tell down
+tell up
+wait $cpid || fail "not back after a rejoin ($t/rejoin.log)"
+echo "ok: native: back after a cut on a server it rejoined"
 
 # 3
-if ! command -v "${CHROME:-google-chrome}" > /dev/null || [ ! -f "$here/web/buildat.wasm" ]; then
-	echo "without the web client: no Chrome, or no web/ (util/build_web.sh)"
-else
+if [ -z "$web" ]; then
 cat > "$t/web.json" <<J
 [
  ["nav", "\${URL}"],
@@ -637,6 +757,12 @@ $(web_login_steps webbo)
  ["wait", 1000],
  ["front"],
  ["waitlog", "Back on the server", 20],
+ ["behind"],
+ ["lifecycle", "frozen"],
+ ["wait", 3000],
+ ["lifecycle", "active"],
+ ["front"],
+ ["waitlog", "Back on the server", 20],
  ["sync", 5000],
  ["eval", "'same page: ' + window.same_page"],
  ["eval", "'down for good'"],
@@ -650,7 +776,7 @@ said() # <eval's text>
 {
 	await "$t/drive.txt" 200 "^eval: \"$1\""
 }
-cp "$t/nat.log" "$t/nat2.log"
+from=$(($(wc -l < "$t/nat.log") + 1))
 WEB_DRIVE_URL=http://127.0.0.1:$PROXY_PORT/ WEB_DRIVE_VIEWPORT=390x844@3 TOUCH=1 \
 	timeout 500 "$here/util/web_drive.sh" chrome workbench "$t/web.json" \
 	"$t/web" > "$t/drive.txt" 2>&1 &
@@ -673,14 +799,18 @@ tell up
 said hidden
 tell down
 tell up
+# (Chrome 145 leaves a frozen page's connection open; a later one closes it)
+await "$t/drive.txt" 200 "^lifecycle: frozen"
+tell down
+tell up
 said "down for good"
 tell down
 wait $drive || fail "the drive: $(tail -3 "$t/drive.txt") ($t/web, $t/nat.log)"
 grep -q '^eval: "same page: true"' "$t/drive.txt" || fail "the page was loaded again"
 series "$t/web/page.log"
-same_peer "$t/nat.log" 30
+same_peer "$t/nat.log" 30 $from
 echo "ok: web: 20 lines whole over 60 cuts on the same page, a half typed line kept, a cut" \
-	"while hidden, Stop waiting"
+	"while hidden, frozen, Stop waiting"
 tell up
 fi
 
@@ -709,5 +839,5 @@ if [ -n "${OLD:-}" ]; then
 	echo "ok: an older client, and an older server: a lost connection is one"
 fi
 echo "PASS: a client that lost its connection comes back as the peer it was, with nothing" \
-	"lost or twice; refused where it should be (seed $seed)"
+	"lost or twice; refused where it should be (seed $seed)${left_out:+. LEFT OUT: $left_out}"
 # vim: set noet ts=4 sw=4:

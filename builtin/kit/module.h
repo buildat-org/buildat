@@ -177,6 +177,9 @@ struct Module: public interface::Module, public Interface
 	// The peers on this machine (a loopback address): the Aitta they name
 	// may be on its loopback too
 	std::set<size_t> m_local_peers;
+	// [CLIENT_RESUME] The peers whose client has no connection, since when
+	// (time_us): here, as a Peer is made anew at each scene and session
+	std::map<size_t, int64_t> m_away;
 	sm_<ss_, json::Value> m_package_types;
 	// [KIT_CUSTOM_TYPES] The project's own types, {"source", "client",
 	// "by"} by local/<name>: Kit's store's type:<name> rows

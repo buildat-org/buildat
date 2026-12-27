@@ -2343,8 +2343,9 @@
 		const int64_t now = now_us();
 		for(auto &pp : m_peers){
 			Peer &pe = pp.second;
-			if(pe.away_us != 0 && !pe.away_told && interface::os::time_us() -
-					pe.away_us >= table_away_us()){
+			auto ai = m_away.find(pp.first);
+			if(ai != m_away.end() && !pe.away_told && m_session.running &&
+					interface::os::time_us() - ai->second >= table_away_us()){
 				pe.away_told = true;
 				table_runs(pe, "on_away");
 			}
@@ -2379,12 +2380,14 @@
 	void Module::on_client_away(const network::OldClient &old)
 	{
 		const size_t peer = old.info.id;
+		m_away[peer] = interface::os::time_us();
 		SessionScope sc(*this, session_of_peer(peer));
 		auto pi = m_peers.find(peer);
 		if(pi == m_peers.end())
 			return;
 		Peer &pe = pi->second;
-		pe.away_us = interface::os::time_us();
+		const double tokens = pe.action_tokens;
+		const int64_t tokens_at = pe.action_at;
 		pe.action_tokens = ACTION_BURST; // (a release is refused without)
 		const auto held = pe.held;
 		for(auto &h : held)
@@ -2392,6 +2395,8 @@
 		const auto ui_held = pe.ui_held;
 		for(uint64_t id : ui_held)
 			on_ui_press_u(network::Packet(peer, "kit:ui", itos(id)+" 0"));
+		pe.action_tokens = tokens;
+		pe.action_at = tokens_at;
 		auto bi = m_bodies.find(peer);
 		if(bi != m_bodies.end()){
 			bi->second.inputs.clear();
@@ -2404,17 +2409,17 @@
 
 	void Module::on_client_back(const network::NewClient &nc)
 	{
+		m_away.erase(nc.info.id);
+		m_local_peers.erase(nc.info.id);
+		on_joined(nc); // where they are now
 		SessionScope sc(*this, session_of_peer(nc.info.id));
 		auto pi = m_peers.find(nc.info.id);
 		if(pi == m_peers.end())
 			return;
 		Peer &pe = pi->second;
-		pe.away_us = 0;
 		if(pe.away_told)
 			table_runs(pe, "on_join");
 		pe.away_told = false;
-		m_local_peers.erase(nc.info.id);
-		on_joined(nc); // where they are now
 		recheck_rights();
 	}
 
@@ -2464,6 +2469,7 @@
 			m_cam.play_agent = 0;
 		}
 		m_local_peers.erase(old.info.id);
+		m_away.erase(old.info.id);
 		m_part_fails.erase(old.info.id);
 		m_peer_logs.erase(old.info.id);
 		m_edit_tokens.erase(old.info.id);

@@ -134,6 +134,12 @@ namespace interface
 			size_t bytes = 0;
 		};
 		sm_<uint32_t, Fragments> m_incoming_fragments;
+		size_t incoming_bytes() const {
+			size_t n = 0;
+			for(const auto &pair : m_incoming_fragments)
+				n += pair.second.bytes;
+			return n;
+		}
 
 		// [u16 type][u8 flags][u32 size], then the payload. No flag is
 		// defined; a reader refuses one it does not know.

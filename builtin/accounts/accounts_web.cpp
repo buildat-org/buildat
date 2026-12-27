@@ -91,6 +91,9 @@ struct Peer
 	// Always empty here: no logins, agents or camera
 	ss_ here_name, agent_id;
 	bool camera = false;
+	// (and nobody away)
+	int64_t away_us = 0;
+	bool let_go = false;
 };
 
 struct Module: public interface::Module, public Interface

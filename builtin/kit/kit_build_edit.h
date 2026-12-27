@@ -324,7 +324,7 @@
 					r.set("name", n);
 					r.set("admin", o_admin);
 					r.set("builder", is_builder(n));
-					r.set("away", o.second.away_us != 0);
+					r.set("away", m_away.count(o.first) != 0);
 					accounts::access(m_server, [&](accounts::Interface *i){
 						r.set("guest", i->is_guest(o.first));
 					});

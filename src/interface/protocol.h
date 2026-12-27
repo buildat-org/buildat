@@ -55,7 +55,11 @@ namespace interface
 	//                               before, so that a proof is good once
 	//   network:resumed       s->c  packets got, bytes got
 	// or network:goodbye with why not, and nothing more.
-	//   network:leaving       c->s  empty: the client leaves for good
+	//   network:leaving       c->s  empty: the client leaves for good. Its
+	//                               connection's end alone, a page's close
+	//                               1001 too, is a lost one
+	//   network:probe         c->s  empty: a network:keepalive is the answer,
+	//                               whatever the server's modules are at
 	static const char *const RESUMING = "resuming";
 	static const size_t RESUME_TOKEN_BYTES = 32;
 	static const size_t RESUME_GOT_BYTES = 64 * 1024;

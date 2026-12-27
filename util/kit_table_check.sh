@@ -204,7 +204,7 @@ framed() # <log> <offset> <entity>
 # (a cut off guest's place is held, [CLIENT_RESUME]: away to the table after 2 s,
 # gone for good after 6)
 start_server "$SL" "Listening at" 300 auto \
-	env BUILDAT_TABLE_AWAY_S=2 BUILDAT_RESUME_HOLD_S=6 \
+	env BUILDAT_AWAY_S=2 BUILDAT_RESUME_HOLD_S=6 \
 	bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 ||
 	fail "the server did not come up ($SL)"
 CHECK_PIDS+=($SERVER_PID)

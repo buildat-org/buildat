@@ -317,7 +317,7 @@
 				theirs = i->find_peers(account);
 			});
 		for(size_t c : theirs){
-			if(c == peer || agent_of(c))
+			if(c == peer || agent_of(c) || m_away.count(c))
 				continue;
 			const uint64_t csid = session_of_peer(c);
 			ss_ sc_name;

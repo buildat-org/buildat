@@ -394,6 +394,7 @@ struct CState: public State
 		m_link_got = interface::ReceivedPackets();
 		m_link_sent = interface::SentPackets();
 		m_link_sent.keep = true;
+		m_goodbye.clear();
 		m_connect_result.store(0);
 		m_connect_error = "";
 		m_lan_relay.reset();
@@ -475,11 +476,12 @@ struct CState: public State
 					itos(silence / 1000000)+" s");
 		// [CLIENT_RESUME] **Asleep a while** (a phone's page behind
 		// another app): a connection the network has since forgotten looks
-		// open, so the server is asked for an answer
+		// open, so the server is asked for an answer: its network module's
+		// own, as its other modules may be busy
 		if(!m_token.empty()){
 			if(m_last_update_us != 0 && now - m_last_update_us > ASK_AGAIN_US){
 				m_probe_us = now;
-				send_packet("network:sync", itos(m_synced));
+				send_packet("network:probe", "");
 			} else if(m_last_data_us < m_probe_us &&
 					now - m_probe_us >= ASK_AGAIN_US)
 				return link_lost("no answer from the server");
@@ -627,9 +629,10 @@ struct CState: public State
 				m_link_sent.waiting_bytes() > RESUME_UNSENT_BYTES)
 			return give_up();
 		if(!m_attempt){
-			if(now >= m_next_try_us)
-				attempt_start();
-			return;
+			if(now < m_next_try_us)
+				return;
+			// (the web's asks in this turn: a hidden page has one a minute)
+			attempt_start();
 		}
 		sp_<Attempt> a = m_attempt;
 		ss_ why; // this one failed
@@ -640,6 +643,7 @@ struct CState: public State
 		} else if(result > 0){
 			if(!a->asked){
 				a->asked = true;
+				a->start_us = now;
 				attempt_ask(*a);
 			}
 			ss_ got;
@@ -772,7 +776,7 @@ struct CState: public State
 					"network:sync", "core:request_files",
 					"core:all_files_transferred", "accounts:owner_token",
 					"launch:untrusted", "accounts:agent_token",
-					"network:got", "network:leaving"})
+					"network:got", "network:leaving", "network:probe"})
 				m_packet_stream.m_outgoing_types.get(name);
 		} else {
 			log_i(MODULE, "client::State: Connect failed (%s:%s)",
@@ -1494,9 +1498,7 @@ void CState::setup_packet_handlers()
 	m_packet_handlers["network:sync"] =
 			[this](const ss_ &packet_name, const ss_ &data)
 	{
-		// (update()'s own repeats the last)
-		m_synced = std::max<int64_t>(m_synced,
-				atoll(data.substr(0, 20).c_str()));
+		m_synced = atoll(data.substr(0, 20).c_str());
 	};
 
 	m_packet_handlers["network:goodbye"] =

@@ -34,10 +34,10 @@ static const int64_t TICK_SLICES = 4;
 static const size_t MAX_TYPE_ACTIONS = 8, MAX_ACTIONS = 16;
 static const double ACTION_RATE = 20, ACTION_BURST = 40;
 // [CLIENT_RESUME] A player with no connection is away to a kit/table after
-// this long (time_us): a minute, or BUILDAT_TABLE_AWAY_S (a check's)
+// this long (time_us): a minute, or BUILDAT_AWAY_S (a check's)
 static int64_t table_away_us()
 {
-	static const char *s = getenv("BUILDAT_TABLE_AWAY_S");
+	static const char *s = getenv("BUILDAT_AWAY_S");
 	return (s && *s ? atoi(s) : 60) * (int64_t)1000000;
 }
 // [KIT_REPORT] kit.report's value's bytes at most (as JSON)
@@ -632,9 +632,8 @@ struct Peer
 	// [KIT_INPUT_ACTIONS] The actions they hold: when pressed and when
 	// "held" last came (game_us); their allowance of acts (time_us)
 	std::map<ss_, std::pair<int64_t, int64_t>> held;
-	// [CLIENT_RESUME] Since when their client has had no connection
-	// (time_us; 0: it has one), and whether the tables here were told
-	int64_t away_us = 0;
+	// [CLIENT_RESUME] Whether the tables here were told that they are away
+	// (m_away)
 	bool away_told = false;
 	double action_tokens = ACTION_BURST;
 	int64_t action_at = 0;

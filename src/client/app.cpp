@@ -915,6 +915,18 @@ public:
 	}
 };
 
+#ifdef __EMSCRIPTEN__
+// The page's connection, for buildat_leave()
+static client::State *g_page_state = nullptr;
+// [CLIENT_RESUME] The page goes for good (index.html's pagehide): a close
+// alone is a lost connection, and the server would hold the place
+extern "C" EMSCRIPTEN_KEEPALIVE void buildat_leave()
+{
+	if(g_page_state)
+		g_page_state->leave();
+}
+#endif
+
 struct CApp: public App, public magic::Application
 {
 	sp_<client::State> m_state;
@@ -1415,6 +1427,9 @@ struct CApp: public App, public magic::Application
 	void set_state(sp_<client::State> state)
 	{
 		m_state = state;
+#ifdef __EMSCRIPTEN__
+		g_page_state = state.get();
+#endif
 		m_joined_noted = false;
 		m_router->set_client(state);
 	}

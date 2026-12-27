@@ -861,6 +861,7 @@
 		const ss_ name = pi->second.name, scene = pi->second.scene;
 		const uint64_t pid = ensure_player(name);
 		pi->second.joining = true; // [KIT_RTS]
+		pi->second.away_told = false; // (on_join tells of them anew)
 		bool keep_inventory = false, keep_position = false;
 		between_plays(keep_inventory, keep_position);
 		if(m_session.round.insert(name).second){

@@ -553,8 +553,11 @@ struct Peer
 	// confirm: its first code is taken here only (on_totp())
 	ss_ totp_begun;
 	// [CLIENT_RESUME] Its connection is gone and its client may come back
-	// to it (let_resume()): only while the account has the password it had
-	bool away = false;
+	// to it (let_resume()): only while the account has the password it had.
+	// Since when, or 0; and whether its place went to another since
+	// (server_full())
+	int64_t away_us = 0;
+	bool let_go = false;
 	ss_ resume_hash;
 
 	// What was asked again counts for the connection it was asked on
@@ -899,7 +902,7 @@ struct Module: public interface::Module, public Interface
 		auto it = m_peers.find(client.info.id);
 		if(it == m_peers.end())
 			return;
-		it->second.away = true;
+		it->second.away_us = interface::os::time_us();
 		it->second.confirms_end();
 	}
 
@@ -908,7 +911,7 @@ struct Module: public interface::Module, public Interface
 		auto it = m_peers.find(client.info.id);
 		if(it == m_peers.end())
 			return;
-		it->second.away = false;
+		it->second.away_us = 0;
 		it->second.confirms_end();
 	}
 
@@ -928,6 +931,9 @@ struct Module: public interface::Module, public Interface
 			if(why.empty() && !peer.guest && (!get_account(peer.name, account) ||
 					account.hash != peer.resume_hash))
 				why = "The login is no longer valid: log in again";
+			if(why.empty() && !peer.guest && !account.has("admin") &&
+					level(peer.name) < LV_MODERATOR && id_blocked(peer.name))
+				why = "Banned by a blocklist this server follows";
 			// (one that would now be taken for the launcher's own user)
 			if(why.empty() && is_local(ask.peer))
 				why = "Log in again";
@@ -942,7 +948,7 @@ struct Module: public interface::Module, public Interface
 	bool all_away(const ss_ &name)
 	{
 		for(PeerId id : find_peers(name))
-			if(!m_peers[id].away)
+			if(!m_peers[id].away_us)
 				return false;
 		return true;
 	}
@@ -2333,18 +2339,12 @@ struct Module: public interface::Module, public Interface
 		// [SERVER_CAPS]: the operator's --max-players; an admin, a
 		// moderator and the local user join over it, to do something
 		// about it
-		const int max_players = atoi(m_server->get_config().get<ss_>(
-				"max_players").c_str());
-		if(max_players > 0 && !local && !account.has("admin") &&
-				level(name) < LV_MODERATOR){
-			int joined = 0;
-			for(auto &it : m_peers)
-				joined += !it.second.name.empty() && !it.second.camera;
-			if(joined >= max_players){
+		if(!local && !account.has("admin") && level(name) < LV_MODERATOR){
+			const ss_ full = server_full(name);
+			if(!full.empty()){
 				log_i(MODULE, "Login of %s refused: the server is full",
 						cs(name));
-				return reply("The server is full ("+itos(max_players)+
-						" players)");
+				return reply(full);
 			}
 		}
 		ss_ link_note;
@@ -2521,16 +2521,9 @@ struct Module: public interface::Module, public Interface
 					cs(why));
 			return reply(why);
 		}
-		const int max_players = atoi(m_server->get_config().get<ss_>(
-				"max_players").c_str());
-		if(max_players > 0){
-			int joined = 0;
-			for(auto &it : m_peers)
-				joined += !it.second.name.empty() && !it.second.camera;
-			if(joined >= max_players)
-				return reply("The server is full ("+itos(max_players)+
-						" players)");
-		}
+		const ss_ full = server_full();
+		if(!full.empty())
+			return reply(full);
 		join_guest(packet.sender, peer, "");
 	}
 
@@ -2632,16 +2625,8 @@ struct Module: public interface::Module, public Interface
 		if(why.empty() && find_peer(name) && !m_multiple_logins)
 			why = name+" is already here: an agent's client can log in only "
 					"while its builder's own client is not";
-		const int max_players = atoi(m_server->get_config().get<ss_>(
-				"max_players").c_str());
-		if(why.empty() && max_players > 0 && !is_admin(name) &&
-				level(name) < LV_MODERATOR){
-			int joined = 0;
-			for(auto &it : m_peers)
-				joined += !it.second.name.empty() && !it.second.camera;
-			if(joined >= max_players)
-				why = "The server is full ("+itos(max_players)+" players)";
-		}
+		if(why.empty() && !is_admin(name) && level(name) < LV_MODERATOR)
+			why = server_full(name);
 		if(!why.empty()){
 			if(guess){
 				peer.failures++;
