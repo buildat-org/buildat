@@ -660,6 +660,9 @@ int main(int argc, char *argv[])
 				log_i(MODULE, "The page asked the server to stop; shutting "
 						"down");
 				shutdown_reason = "Stopped by the page";
+				// A Workbench switch's reloads asked for just before it: the
+				// next start opens what they leave as the one that ran last
+				state->handle_events();
 				break;
 			}
 #endif
