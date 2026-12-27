@@ -1291,6 +1291,25 @@ struct Module: public interface::Module, public Interface
 		}
 		m_owners.insert(packet.sender);
 		log_i(MODULE, "Peer %i is this server's owner", (int)packet.sender);
+		if(m_store && !m_store->list("agent/").empty())
+			open_loopback(packet.sender);
+	}
+
+	// [MCP_LOCAL_WINDOWS] **An address for an agent's tool on this
+	// machine**: a server boxed on Windows is joined by a pipe and loopback
+	// does not reach it, so the client that started it listens on 127.0.0.1
+	// at its port and relays each connection by a pipe of its own (the
+	// client's core:lan_relay, which does nothing where the server listens
+	// itself). Asked for when the owner opens "Connect an agent...", and at
+	// its join when there are agent tokens. The whole port is relayed, as
+	// loopback reaches all of it elsewhere, under the same rules: a relayed
+	// peer is 127.0.0.1 with no owner token. Never without a token, when
+	// is_local() would take that address for the owner.
+	void open_loopback(PeerId owner)
+	{
+		if(!m_owner_token.empty() && is_local(owner) && agents_on())
+			send(owner, "core:lan_relay", "127.0.0.1 "+
+					m_server->get_config().get<ss_>("network_port"));
 	}
 
 	bool launched()

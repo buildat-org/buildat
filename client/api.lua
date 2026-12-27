@@ -2404,8 +2404,10 @@ buildat.safe.stop_local_server = function(force)
 	end
 	return true
 end
--- local_server_state() -> port or nil, status: the port once it
--- answers, and the last status line of its log
+-- local_server_state() -> port or nil, status, loopback port or nil: the
+-- port once it answers, and the last status line of its log; where it is
+-- joined by a pipe (Windows), the port this client listens at for it on
+-- 127.0.0.1 ([MCP_LOCAL_WINDOWS]), once its server asked for that
 -- lan_address() -> "a.b.c.d" or nil: this machine's address on the LAN,
 -- only while connected to the server this client started (the pause
 -- menu's "Open to LAN" says it)
@@ -2419,7 +2421,9 @@ buildat.safe.lan_servers = __buildat_lan_servers
 buildat.safe.local_server_state = function()
 	local port = __buildat_local_server_ready() and
 			__buildat_local_server_port() or nil
-	return port, __buildat_local_server_status()
+	local loopback = __buildat_local_server_loopback_port()
+	return port, __buildat_local_server_status(),
+			loopback ~= "" and loopback or nil
 end
 
 -- The one preference a game may set ([BOX_FIXES] b): the player's ear.
