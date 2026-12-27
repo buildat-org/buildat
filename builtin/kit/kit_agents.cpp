@@ -822,7 +822,9 @@ namespace kit {
 				"source": {"type": "string", "description":
 					"The type's file, 64 KiB at most"},
 				"client": {"type": "string", "description":
-					"Its client part, 32 KiB at most (left out: kept as it is; \"\": none)"}},
+					"Its client part, 32 KiB at most (left out: kept as it is; \"\": none)"},
+				"check": {"type": "boolean", "description":
+					"Only tried (syntax, load), nothing changed or saved"}},
 				"required": ["name", "source"]})J", ""},
 			// [KIT_AGENT_FEEDBACK_1117] 1 (type_edits())
 			{"edit_type", "type_edit", "Changes a custom type in place: each "
@@ -840,7 +842,9 @@ namespace kit {
 					"replace": {"type": "string"},
 					"client": {"type": "boolean", "description":
 						"In its client part (the source unless given)"}},
-					"required": ["find", "replace"]}}},
+					"required": ["find", "replace"]}},
+				"check": {"type": "boolean", "description":
+					"Only tried (syntax, load), nothing changed or saved"}},
 				"required": ["name", "edits"]})J", ""},
 			{"delete_type", "type_delete", "Deletes a custom type nothing uses "
 				"(no entity, prefab or round's start has it). One undo; not in a "
@@ -1653,8 +1657,9 @@ namespace kit {
 					return "Refused: "+why+"; nothing changed";
 			}
 			m_edit_what.clear();
+			// [KIT_DRAFT_TYPES] check: the editor's Check
 			failed = !put_local(p, name, op == "type_delete", source, client,
-					what, why);
+					what, why, op != "type_delete" && a.get("check").is_true());
 			return failed ? "Refused: "+why : what;
 		}
 		// [KIT_AGENT_VISUALS] a texture as a client's "kit:texture" uploads
