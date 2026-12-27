@@ -8,7 +8,7 @@
 // never sees a game, a name or the key of a box.
 //
 //   WebSocket /v1/tab     hosts and guests: one JSON object a message
-//   GET  /v1/health       whether it is up
+//   GET  /v1/health       whether it is up, and the relay's state
 //   GET  /v1/stats        counts, with the stats_key
 //   POST /v1/relay/usage  what the relay carried, from the helper beside
 //                         it, with the relay_key; answers whom to cut
@@ -67,6 +67,10 @@ static const int64_t ANSWER_US = 15 * S;
 static const int64_t CONNECT_US = 30 * S;
 static const int64_t PING_US = 25 * S;
 static const int64_t SILENCE_US = 75 * S;
+// The relay without a good report of its helper's, which caps it; and the
+// first one after the start
+static const int64_t REPORT_US = 180 * S;
+static const int64_t FIRST_REPORT_US = 30 * S;
 // Of the 900 the network module takes: hosts, everybody else, and the rest
 // for HTTP and those just refused
 static const size_t MAX_GAMES = 400;
@@ -157,6 +161,8 @@ static const sm_<ss_, int64_t> CAPS = {
 	{"relay_mb_day", 40 * 1024},
 	{"relay_mb_month", 1024 * 1024},
 	{"relay_credential_hours", 6},
+	{"relay_offers_per_address_hour", 60},
+	{"relay_offers_per_network_hour", 120},
 	{"log_days", 7},
 };
 
@@ -244,10 +250,13 @@ struct Module: public interface::Module
 	ss_ m_month;
 	sm_<ss_, int64_t> m_counts;
 	int64_t m_relay_day = 0, m_relay_month = 0; // bytes
-	struct Used { ss_ key, net; int64_t bytes = 0; };
+	struct Used { ss_ key, net; int64_t bytes = 0, offered_s = 0; };
 	sm_<ss_, Used> m_used; // by game, today
 	sm_<ss_, int64_t> m_used_from; // by the host's address and network, today
-	int64_t m_report_s = 0;
+	int64_t m_start_us = 0;
+	int64_t m_report_us = 0; // the last good one
+	bool m_unreported = false; // as last logged
+	ss_ m_report; // the last one counted
 	std::ofstream m_log; // the day's
 	int64_t m_failed_s = 0; // when a failed event was last logged
 
@@ -296,6 +305,7 @@ struct Module: public interface::Module
 			i->claim_http_path("/v1/");
 			i->set_page_title("Tab service", false);
 		});
+		m_start_us = now_us();
 		m_day = wall_s() / 86400;
 		m_month = date(wall_s(), "%Y-%m");
 		const ss_ path = m_dir+"/relay.json";
@@ -311,6 +321,8 @@ struct Module: public interface::Module
 			m_relay_day = std::max((int64_t)0, jint(v, "day_bytes"));
 		if(v.is_object() && jstr(v, "month") == m_month)
 			m_relay_month = std::max((int64_t)0, jint(v, "month_bytes"));
+		if(v.is_object())
+			m_report = jstr(v, "report");
 		read_settings();
 	}
 
@@ -388,6 +400,9 @@ struct Module: public interface::Module
 			if(n > 0 && n < 16)
 				log_w(MODULE, "%s is shorter than 16 characters: not used", k);
 		}
+		if(!m_turn.empty() && s.get("relay_key").is_undefined())
+			log_w(MODULE, "There is no relay_key: nothing counts or caps what "
+					"the relay carries");
 		const sv_<ss_> origins = strings("origins");
 		network::access(m_server, [&](network::Interface *i){
 			i->set_ws_origins("tab_service", origins);
@@ -733,7 +748,7 @@ struct Module: public interface::Module
 
 		json::Value r = op("hosting");
 		r.set("game", game);
-		r.set("relay", json::Value(relay_why(game).empty()));
+		r.set("relay", json::Value(relay_why(c).empty()));
 		json::Value caps = json::object();
 		caps.set("joining", cap("joins_per_game"));
 		caps.set("relay_mb", cap("relay_game_mb_day"));
@@ -809,10 +824,13 @@ struct Module: public interface::Module
 			return true;
 		a.state = Attempt::ACCEPTED;
 		a.since_us = now_us();
-		const ss_ why = relay_why(a.game);
+		const ss_ why = relay_why(c);
 		if(why.empty()){
-			m_used[a.game].key = c.key;
-			m_used[a.game].net = c.net;
+			offers_left(c, true);
+			Used &u = m_used[a.game];
+			u.key = c.key;
+			u.net = c.net;
+			u.offered_s = wall_s();
 			m_counts["relay_offered"]++;
 		}
 		json::Value ice = op("ice"), accepted = op("accepted");
@@ -950,13 +968,41 @@ struct Module: public interface::Module
 				m_relay_month >= cap("relay_mb_month") << 20;
 	}
 
-	// Why the game gets no relay; "" when it does
-	ss_ relay_why(const ss_ &game)
+	// Whether a helper is to cap the relay and has not been heard of. A
+	// relay_key that will not do is one too: its reports are refused
+	bool unreported()
 	{
-		if(m_turn.empty() || m_relay != "on" || relay_spent() ||
+		return !m_turn.empty() && !m_settings.get("relay_key").is_undefined() &&
+				now_us() >= (m_report_us ? m_report_us + REPORT_US :
+				m_start_us + FIRST_REPORT_US);
+	}
+
+	ss_ relay_state()
+	{
+		return m_turn.empty() ? "none" : m_relay != "on" ? m_relay :
+				unreported() ? "unreported" : "on";
+	}
+
+	// Each offer is two credentials, with allocations of the relay's total to
+	// hold with them
+	bool offers_left(const Conn &host, bool count)
+	{
+		return m_rates.ok("relay", host.key,
+				cap("relay_offers_per_address_hour"), 3600, count) &&
+				m_rates.ok("relaynet", host.net,
+				cap("relay_offers_per_network_hour"), 3600, count);
+	}
+
+	// Why the host's game gets no relay; "" when it does
+	ss_ relay_why(const Conn &host)
+	{
+		const ss_ &game = host.game;
+		if(relay_state() != "on" || relay_spent() ||
 				(m_used.size() >= MAX_COUNTED && !m_used.count(game)))
 			return "relay_off";
-		return relay_left(game) > 0 ? "" : "relay_game_cap";
+		if(relay_left(game) == 0)
+			return "relay_game_cap";
+		return offers_left(host, false) ? "" : "relay_off";
 	}
 
 	void set_servers(json::Value &v, const ss_ &game, const char *side,
@@ -992,23 +1038,29 @@ struct Module: public interface::Module
 		v.set("servers", servers);
 	}
 
-	// {relay, use: [{game, bytes}]}: bytes since the report before. The
-	// answer: the games to cut, or "all", and the caps to go on by when
-	// this does not answer
+	// {report, use: [{game, bytes}], ok}: bytes since the report before.
+	// One whose answer was lost comes again, with the same name, and is not
+	// counted twice. ok: false when the helper cannot count or cut now,
+	// which is as no report for the relay's state. The answer: the games
+	// to cut, or "all", and the caps to go on by when this does not answer
 	json::Value relay_usage(const json::Value &m)
 	{
 		const json::Value &use = m.get("use");
 		json::Value cut = json::array();
+		const ss_ report = jstr(m, "report");
+		const bool again = !report.empty() && report == m_report;
+		m_report = report;
 		int64_t total = 0;
 		for(unsigned i = 0; use.is_array() && i < use.size(); i++){
 			const ss_ game = jstr(use.at(i), "game");
-			const int64_t bytes = std::min(std::max(jint(use.at(i), "bytes"),
-					(int64_t)0), (int64_t)1 << 40);
+			const int64_t bytes = again ? 0 : std::min(std::max(
+					jint(use.at(i), "bytes"), (int64_t)0), (int64_t)1 << 40);
 			if(!is_game(game))
 				continue;
 			total += bytes;
 			auto g = m_games.find(game);
-			if(!m_used.count(game) && m_used.size() >= MAX_COUNTED)
+			if(!m_used.count(game) && (m_used.size() >= MAX_COUNTED ||
+					(bytes == 0 && g == m_games.end())))
 				continue;
 			Used &u = m_used[game];
 			if(g != m_games.end()){
@@ -1028,7 +1080,9 @@ struct Module: public interface::Module
 		m_relay_day += total;
 		m_relay_month += total;
 		m_counts["relay_bytes"] += total;
-		m_report_s = wall_s();
+		const json::Value &ok = m.get("ok");
+		if(ok.is_undefined() || ok.is_true())
+			m_report_us = now_us();
 		if(total > 0)
 			save_relay();
 		json::Value caps = json::object();
@@ -1049,6 +1103,7 @@ struct Module: public interface::Module
 		v.set("day_bytes", m_relay_day);
 		v.set("month", m_month);
 		v.set("month_bytes", m_relay_month);
+		v.set("report", m_report);
 		if(!interface::fs::write_file(m_dir+"/relay.json", v.stringify()+"\n"))
 			log_w(MODULE, "Could not write %s/relay.json", cs(m_dir));
 	}
@@ -1064,7 +1119,7 @@ struct Module: public interface::Module
 			type = "text/html; charset=utf-8";
 			body = page();
 		} else if(r.method == "GET" && r.path == "/v1/health"){
-			body = "{\"ok\":true}\n";
+			body = "{\"ok\":true,\"relay\":\""+relay_state()+"\"}\n";
 		} else if(r.method == "GET" && r.path == "/v1/stats"){
 			if(has_key(r, "stats_key"))
 				body = stats().stringify()+"\n";
@@ -1074,7 +1129,7 @@ struct Module: public interface::Module
 			const bool may = has_key(r, "relay_key");
 			const json::Value m = may ? json::load_string(r.body.c_str()) :
 					json::Value();
-			if(!m.is_object())
+			if(!m.is_object() || !m.get("use").is_array())
 				status = may ? 400 : 403;
 			else
 				body = relay_usage(m).stringify()+"\n";
@@ -1109,12 +1164,12 @@ struct Module: public interface::Module
 		for(auto &c : m_counts)
 			today.set(c.first, c.second);
 		json::Value relay = json::object();
-		relay.set("state", m_turn.empty() ? ss_("none") : m_relay);
+		relay.set("state", relay_state());
 		relay.set("day_bytes", m_relay_day);
 		relay.set("month_bytes", m_relay_month);
-		// Seconds since the helper's last report
-		if(m_report_s)
-			relay.set("report_age", wall_s() - m_report_s);
+		// Seconds since the helper's last good report
+		if(m_report_us)
+			relay.set("report_age", (now_us() - m_report_us) / S);
 		json::Value v = json::object();
 		v.set("games", (int64_t)m_games.size());
 		v.set("joining", (int64_t)m_attempts.size());
@@ -1150,11 +1205,29 @@ struct Module: public interface::Module
 			m_settings_next_us = now + 5 * S;
 			read_settings();
 		}
+		if(unreported() != m_unreported){
+			m_unreported = !m_unreported;
+			if(m_unreported)
+				log_w(MODULE, "The relay's helper sends no good report: no new "
+						"relay credentials until one comes");
+			else
+				log_i(MODULE, "Relay credentials are given again");
+		}
 		if(wall_s() / 86400 != m_day){
 			write_day();
 			m_day = wall_s() / 86400;
 			m_relay_day = 0;
-			m_used.clear();
+			// A game that is still relayed, or has a credential to be,
+			// keeps whose it is, though its host may be gone
+			const int64_t old = wall_s() - cap("relay_credential_hours") * 3600;
+			for(auto it = m_used.begin(); it != m_used.end();){
+				if(it->second.bytes == 0 && it->second.offered_s < old){
+					it = m_used.erase(it);
+				} else {
+					it->second.bytes = 0;
+					++it;
+				}
+			}
 			m_used_from.clear();
 			const ss_ month = date(wall_s(), "%Y-%m");
 			if(month != m_month)
