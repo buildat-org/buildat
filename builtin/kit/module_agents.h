@@ -137,7 +137,8 @@
 	// on an undo stack of their own whose changes are merged into one; one
 	// refused: those before it taken back as an undo does, nothing kept and
 	// nothing in the history. Its writes are capped as one call's: cells as
-	// one edit_voxels writes, samples as one edit_terrain
+	// one edit_voxels writes, samples as one edit_terrain. A batch of one op
+	// is any tool called by itself ([MCP_NEW_TOOLS], m_mcp.call's)
 	static const size_t MAX_BATCH = 64;
 	ss_ agent_batch(bool scatter, Peer &p, size_t peer, const json::Value &a,
 			bool &failed);
@@ -660,6 +661,7 @@
 	static bool has_view();
 	static ss_ agent_music();
 	ss_ agent_visuals();
+	ss_ agent_tools_text(size_t peer, const ss_ &one, bool &failed);
 	ss_ agent_guide(const ss_ &who, bool full);
 	ss_ type_line(const ss_ &t);
 	void type_guide(json::Value &out);

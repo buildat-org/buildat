@@ -4020,13 +4020,18 @@ function NT.publish_checked(what, go)
 	if #list == 0 then
 		return go()
 	end
+	NT.publish_ask("Publish " .. what .. "? " .. #list .. " goal warnings:",
+			list, "with goal warnings", go)
+end
+-- title and the lines under it, go() if published anyway (how: the log's)
+function NT.publish_ask(title, list, how, go)
 	if W.goal_dialog then
 		W.goal_dialog:Remove()
 	end
 	local d = window(magic.HA_CENTER, magic.VA_CENTER, 0, 0)
 	W.goal_dialog = d
 	d.priority = 10
-	text(d, "Publish " .. what .. "? " .. #list .. " goal warnings:")
+	text(d, title)
 	for _, line in ipairs(list) do
 		log:info("kit editor: at publish: " .. line)
 		NT.warn_text(d, line)
@@ -4038,7 +4043,7 @@ function NT.publish_checked(what, go)
 	local r = row(d)
 	button(r, "Publish anyway", function()
 		close()
-		log:info("kit editor: published with goal warnings")
+		log:info("kit editor: published " .. how)
 		go()
 	end)
 	button(r, "Cancel", function()
@@ -4046,6 +4051,16 @@ function NT.publish_checked(what, go)
 		log:info("kit editor: publish cancelled")
 	end)
 end
+
+-- [KIT_DRAFT_TYPES] A draft's Publish not done: custom types it changed were
+-- changed in the game meanwhile (["local/x (changed by bob)"...])
+buildat.sub_packet("kit:publish_clash", function(data)
+	local list = network.parse_json(data)
+	NT.publish_ask("Changed in the game too since your draft changed it:",
+			type(list) == "table" and list or {}, "over the game's types", function()
+		send({op = "publish", anyway = true})
+	end)
+end)
 
 -- ---- [KIT_SYMMETRY] stage 3, the editor's view of kit/symmetry (the server's
 -- state.symmetry: kit.cpp's sym_state)
@@ -7548,6 +7563,9 @@ function NT.type_window()
 	text(w, f.readonly and f.name .. ", to read" or f.existing and
 			"The game's type " .. f.name or
 			"A type of this game's own, local/<name>: Lua that runs in Kit's box")
+	if not f.readonly and (E.session or {}).kind == "draft" then
+		text(w, "Saved in this draft only, until you publish it")
+	end
 	if not f.readonly then
 		local r = row(w)
 		label(r, "Name:")

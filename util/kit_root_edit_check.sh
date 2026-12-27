@@ -29,8 +29,8 @@
 #      unlink, rename, set_comments, add_component, remove_component,
 #      set_parent into moon and back, delete, a batch of them); get_state's
 #      filters (scene "" the root's);
-#   5. a draft refuses put_type, edit_type, delete_type, new_scene and
-#      delete_scene, saying why; outside it they work;
+#   5. a draft refuses new_scene and delete_scene, saying why;
+#      ([KIT_DRAFT_TYPES]) edit_type and delete_type change the draft only;
 #   6. delete_scene: refused with kitboss on moon, then done; the agent's
 #      own scene removed takes its edits to the first.
 #   [KIT_SIDE_SCENERY] (1) kit/environment in a game of two scenes: by
@@ -369,16 +369,13 @@ elif phase == "tools":
     assert Y not in {e["id"] for e in state()["entities"]}
     call("switch_scene", {"name": main})
 elif phase == "draft":
-    # (5) custom types and scenes are the game's
+    # (5) scenes are the game's, custom types the draft's own
     EDIT = {"name": "gadget", "edits": [{"find": "A gadget", "replace": "B gadget"}]}
     call("put_type", {"name": "gadget", "source": GADGET})
     call("draft")
     assert state()["session"]["kind"] == "draft"
-    WHY = "in a draft: custom types are the game's, a change goes live at once; leave the draft first"
-    for name, args in (("put_type", {"name": "gadget", "source": GADGET}),
-            ("edit_type", EDIT), ("delete_type", {"name": "gadget"})):
-        r = refused(name, args)
-        assert WHY in r, (name, r)
+    assert "in this draft only" in call("edit_type", EDIT)
+    assert "in this draft only" in call("delete_type", {"name": "gadget"})
     SWHY = "in a draft: scenes are the game's, a scene made or removed is the main round's at once; leave the draft first"
     assert SWHY in refused("new_scene", {"name": "nope"})
     assert SWHY in refused("delete_scene", {"name": "moon"})
@@ -458,7 +455,7 @@ echo "ok: the editor lists the root's entities, moves $EP (with $UT in it) onto 
 for p in play tools draft; do
 	mcp $p
 done
-echo "ok: a pick on the root's list entered moon's run by name; a root entity's tools from another scene; a draft refuses types and scenes"
+echo "ok: a pick on the root's list entered moon's run by name; a root entity's tools from another scene; a draft takes types, refuses scenes"
 
 # 6. delete_scene, refused with kitboss on moon, then done
 sstep 20 "workbench: kitboss to scene moon" "frames 3" 'event kit_edit {"op": "scene", "name": "moon"}'
@@ -472,4 +469,4 @@ exec 3>&-
 wait $CLIENT 2>/dev/null
 CLIENT=$SERVER_PID
 grep -rqaF "${tok#bat_}" "$t"/*.log && fail "the token in a log"
-echo "PASS: the app root by MCP and in the editor: a lobby and its screens moved onto the root with their links, entered by name, a pick entering the picked scene's run; each entity tool on a root entity from another scene; get_state's marks and filters; types and scenes refused in a draft; delete_scene; the editor's Game-wide list, a move onto the root and back, a place on it"
+echo "PASS: the app root by MCP and in the editor: a lobby and its screens moved onto the root with their links, entered by name, a pick entering the picked scene's run; each entity tool on a root entity from another scene; get_state's marks and filters; types changed in a draft only, scenes refused there; delete_scene; the editor's Game-wide list, a move onto the root and back, a place on it"

@@ -329,6 +329,15 @@ static const std::set<ss_> ENTITY_KEYS = {"id", "parent", "name", "kind",
 static const std::set<ss_> COMPONENT_KEYS = {"type", "version", "params",
 		"old_params", "overrides", "links"};
 
+// [KIT_DRAFT_TYPES] Whether two custom types' rows have the same files (not
+// an object: no type)
+static inline bool same_type(const json::Value &a, const json::Value &b)
+{
+	return a.is_object() == b.is_object() &&
+			jstr(a, "source") == jstr(b, "source") &&
+			jstr(a, "client") == jstr(b, "client");
+}
+
 struct Type
 {
 	json::Value decl;
@@ -747,6 +756,9 @@ struct Change
 	// and its row before (not an object: there was none)
 	ss_ local_type;
 	json::Value local_before;
+	// [KIT_DRAFT_TYPES] a publish's custom types, in the same undo as its
+	// entities: each one's row before it (not an object: none)
+	sv_<std::pair<ss_, json::Value>> types;
 	// [CRAG_BEST_RESET] a clear_kept's instance (kept_id 0: none) and its
 	// kept state before
 	uint64_t kept_id = 0;

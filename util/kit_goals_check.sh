@@ -152,7 +152,7 @@ goal() # <x, y, z> <text> <label>: the next id's
 }
 inspect() # <id> <shot>
 {
-	printf 'event kit_select %s\nwait_log 5000 kit editor: the inspector\nframes 5\nscreenshot %s\n' "$1" "$t/$2.png"
+	printf 'event kit_select %s\nwait_log_any 5000 kit editor: the inspector\nframes 10\nscreenshot %s\n' "$1" "$t/$2.png"
 }
 # A walk +z, as a player does: held, let go (a band is three cells deep)
 walk() { printf 'keydown W\ndelay %s\nkeyup W\nframes 5\n' "$1"; }

@@ -349,10 +349,10 @@ struct Module: public interface::Module, public Interface
 	// [KIT_GENERATORS] a build's call under way (box_call(): its budget)
 	bool m_building = false;
 	// [KIT_BUILD_SLICED] a sliced build's units left of its BUILD_CAP (0:
-	// one call's), and the box's count (start_box(): a new box knows no
-	// build under way)
+	// one call's), and the box's number (start_box(), m_box_last the last
+	// one's: a new box knows no build under way)
 	int64_t m_build_left = 0;
-	uint64_t m_box_n = 0;
+	uint64_t m_box_n = 0, m_box_last = 0;
 	// Those that did not load (logged once), and those loading now (a
 	// prefab naming itself is none)
 	std::set<ss_> m_bad_prefabs, m_prefab_loading;
@@ -1020,12 +1020,14 @@ struct Module: public interface::Module, public Interface
 		return s.find('/') == ss_::npos ? "local/"+s.substr(0, 80) :
 				s.substr(0, 80);
 	}
-	ss_ local_refusal(const ss_ &name, const ss_ &source, const ss_ &client);
+	ss_ local_refusal(const ss_ &name, const ss_ &source, const ss_ &client,
+			bool cap = true);
 	ss_ tools_rights(size_t peer);
 	ss_ local_rights(size_t peer);
 	ss_ types_session();
 	bool get_local(const ss_ &name, json::Value &out, ss_ &why);
-	ss_ local_used(const ss_ &name);
+	typedef sv_<std::pair<uint64_t, json::Value>> EntityRows;
+	ss_ local_used(const ss_ &name, const EntityRows &change = EntityRows());
 	ss_ install_local(const ss_ &name, const json::Value &row, ss_ &what,
 			bool strict = false, bool check = false);
 	ss_ swap_local(const ss_ &name, const json::Value &row, bool strict,
@@ -1038,7 +1040,22 @@ struct Module: public interface::Module, public Interface
 			const ss_ &client, ss_ &what, ss_ &why, bool check = false,
 			bool *code = nullptr);
 	sm_<ss_, int64_t> m_type_slow;
+	// [KIT_DRAFT_TYPES] when an account's next draft may get types of its own,
+	// and what the last put cost in the drafts that follow the game's
+	sm_<ss_, int64_t> m_own_box_next;
+	int64_t m_follow_us = 0;
 	bool undo_local(const Change &c, Peer &p, ss_ &why);
+	typedef sv_<std::pair<ss_, json::Value>> TypeRows;
+	bool types_in(const TypeRows &types, const EntityRows &change, TypeRows &was,
+			ss_ &why);
+	ss_ types_out(const TypeRows &types, TypeRows &was);
+	// (held: local_swapped()'s rows wait for write_types())
+	TypeRows m_type_writes;
+	bool m_type_writes_held = false;
+	void write_types(bool composition);
+	std::map<uint64_t, json::Value> rows_on(const std::set<ss_> &types);
+	void undo_rows(const std::map<uint64_t, json::Value> &was,
+			const std::set<ss_> &types, EntityRows &before);
 	void on_type(const network::Packet &packet);
 	void load_packages();
 	void add_package(const ss_ &name, const json::Value &r);
@@ -3673,6 +3690,27 @@ struct Module: public interface::Module, public Interface
 	};
 	void swap_ctx(Ctx &c);
 
+	// [KIT_DRAFT_TYPES] What a session's types are: the game's, or a draft's
+	// own from its first type edit on (GameSession::own_types). The table at
+	// hand is in the members, as the round's are; each has a box of its own
+	struct TypeTable
+	{
+		sm_<ss_, ss_> sources;
+		sm_<ss_, Type> types;
+		sm_<ss_, json::Value> local_types;
+		std::set<ss_> palette;
+		sv_<ss_> player_types;
+		TypesSent types_sent;
+		uint64_t types_gen = 0;
+		up_<interface::WasmBox> box;
+		uint64_t box_n = 0;
+		// (not a member's, here at all times) The custom types a draft
+		// changed: the game's row as it was then (not an object: none).
+		// The others follow the game's (local_swapped())
+		sm_<ss_, json::Value> base;
+	};
+	void swap_types(TypeTable &t);
+
 	struct GameSession
 	{
 		uint64_t id = 0;
@@ -3683,6 +3721,7 @@ struct Module: public interface::Module, public Interface
 		size_t maker_comp = 0;
 		Ctx ctx;
 		up_<OverlayStore> store;
+		up_<TypeTable> own_types; // null: the game's
 		// A draft's: the entities its edits changed (Publish's)
 		std::set<uint64_t> touched;
 		// The app's scenes made for it, by their names
@@ -3719,6 +3758,12 @@ struct Module: public interface::Module, public Interface
 	// The default round's members while a session is entered
 	Ctx m_default_ctx;
 	uint64_t m_active = 0;
+	// The game's types while a draft's own are in the members (m_types_of's)
+	TypeTable m_game_types;
+	uint64_t m_types_of = 0;
+	// The custom types a peer on their way out of a draft has the client
+	// parts of (joined())
+	std::map<size_t, std::set<ss_>> m_draft_parts;
 	uint64_t m_next_session = 1;
 	// The peers in a session (none: the default)
 	std::map<size_t, uint64_t> m_peer_session;
@@ -3781,6 +3826,12 @@ struct Module: public interface::Module, public Interface
 		~SessionScope(){ m.enter_session(was); }
 	};
 	void each_session(const std::function<void()> &f);
+	void each_type_session(const std::function<void()> &f);
+	void each_other_types(const std::function<void()> &f);
+	bool own_types_make(ss_ &why);
+	void own_types_drop();
+	sv_<ss_> type_changes(const GameSession &gs);
+	json::Value type_clashes(const GameSession &gs);
 	void send_state_all();
 
 	uint64_t session_of_peer(size_t peer)
@@ -3857,7 +3908,8 @@ struct Module: public interface::Module, public Interface
 	int64_t m_rc_at = 0;
 	void round_controls_tick();
 	void remove_bot(uint64_t bid);
-	void publish(Peer &p, const std::function<void(const ss_&)> &refuse);
+	void publish(Peer &p, bool anyway,
+			const std::function<void(const ss_&)> &refuse);
 };
 
 }

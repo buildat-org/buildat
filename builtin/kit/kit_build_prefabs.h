@@ -697,6 +697,8 @@
 		const json::Value j = json::load_string(src.c_str());
 		ss_ why;
 		m_prefab_loading.insert(name);
+		// [KIT_DRAFT_TYPES] (kept for every session, so on the game's types)
+		SessionScope sc(*this, m_types_of ? 0 : m_active);
 		const bool ok = check_prefab(j, why);
 		m_prefab_loading.erase(name);
 		if(!ok){
@@ -2250,6 +2252,18 @@
 					"voxels_version", "published"}));
 		if(!check_prefab(pf, why))
 			return false;
+		// [KIT_DRAFT_TYPES] The prefab is the game's at once, its types not
+		// simplified: a type's name as a string anywhere counts (local_used())
+		if(m_types_of){
+			const ss_ text = pf.stringify();
+			for(const ss_ &t : type_changes(*active_session()))
+				if(text.find("\""+t+"\"") != ss_::npos){
+					why = "it uses "+t+", which is changed in this draft only, "
+							"and a prefab is the whole game's at once: publish "
+							"the draft first";
+					return false;
+				}
+		}
 		// The copies that will follow, at their most
 		size_t follow = 0;
 		for(auto &x : m_entities)
@@ -3005,6 +3019,7 @@
 	// The box's coroutine of b gone
 	void Module::build_drop_box(SlicedBuild &b)
 	{
+		SessionScope sc(*this, b.session); // (its box, [KIT_DRAFT_TYPES])
 		if(m_box && b.box == m_box_n){
 			ss_ a, e;
 			box_call("X"+itos(b.n), a, e);

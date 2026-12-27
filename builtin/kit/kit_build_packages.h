@@ -1062,6 +1062,7 @@
 			}
 			if(!why.empty())
 				return "its type "+t+": "+why;
+			send_state_all();
 			added++;
 		}
 		// Its rows, loaded

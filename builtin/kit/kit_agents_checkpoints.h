@@ -369,8 +369,10 @@
 				return;
 			ss_ on;
 			auto look = [&](const Entity &e){
+				// [KIT_DRAFT_TYPES] (one it changed stays as it has it)
 				for(const Instance &in : e.comps)
-					if(on.empty() && named.count(in.type))
+					if(on.empty() && named.count(in.type) && !(g->own_types &&
+							g->own_types->base.count(in.type)))
 						on = in.type;
 			};
 			for(auto &e : m_entities)
@@ -934,6 +936,14 @@
 				start = authored_json();
 			}
 			diff_entities(start, authored_json(), d);
+			// [KIT_DRAFT_TYPES]
+			for(const ss_ &t : type_changes(*gs)){
+				json::Value h = json::object();
+				h.set("name", t);
+				h.set("change", !m_local_types.count(t) ? "removed" :
+						gs->own_types->base[t].is_object() ? "changed" : "added");
+				d.add("types", h);
+			}
 			// The cells its edits and play wrote that differ from the start's
 			voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
 				for(auto &sec : m_marks){
@@ -1681,7 +1691,7 @@
 
 	ss_ Module::agent_guide(const ss_ &who, bool full)
 	{
-		static const size_t MAX_INSTRUCTIONS = 4000;
+		static const size_t MAX_INSTRUCTIONS = 4060; // (of 4096)
 		// [SERVER_VERSION_SHOWN] the version first
 		ss_ s = ss_("Buildat ")+BUILDAT_VERSION+" server. Kit runs on it: a game "
 			"(the composition) its builders build together, live. You edit "
@@ -1696,7 +1706,7 @@
 			"choices; each input and output and what it does).\n"
 			"- Links carry signals: as an output fires, "
 			"every input linked to it gets its value; their value types must "
-			"agree (none, number, string...). "
+			"agree. "
 			"get_links lists them, unlink removes one. "
 			"to_name links by name, in the scene of whoever set it off (a "
 			"root entity's signal reaches each scene's own).\n"
@@ -1728,13 +1738,16 @@
 			"template's local/crag_bike). State with kept = true (best "
 			"times) outlives Stop and restarts (a game session's its own); "
 			"clear_kept clears it (with key one player's entry).\n"
-			"- Work in small steps and read back: get_state (or list_types), "
-			"then place, set_param, link, start, try_input, get_events, "
-			"get_log, stop, fix, again. An edit's arguments are 4 KB at "
-			"most. A refusal is a tool error saying why.\n"
+			"- Work in small steps and read back: get_state, place, "
+			"set_param, link, start, try_input, get_events, get_log, stop, "
+			"again. An edit's arguments are 4 KB at most.\n"
+			// [MCP_NEW_TOOLS]
+			"- The server may have got tools since you connected: get_guide "
+			"topic \"tools\" lists them, and batch with one op calls any, "
+			"one not in your own list too.\n"
 			// [KIT_AGENT_NEXT_1] 2, 3b
-			"- Make big changes in a draft (your own copy; publish or "
-			"leave_draft), after a checkpoint of the start; playtest runs "
+			"- Make big changes in a draft (your own copy, types too; publish "
+			"or leave_draft), after a checkpoint of the start; playtest runs "
 			"bots through it. get_session: how the builders played it "
 			"(their marks first).\n"
 			// [KIT_AGENT_VISUALS]
@@ -1746,12 +1759,12 @@
 			// (user, 2026-11-18: an agent linked the tag decided much better)
 			// simplified: VERSION names the last cut, so a server built
 			// between cuts is a little newer than its tag
-			"- Buildat's source, for what the tools and this guide leave out "
-			"(how a type or tool behaves, a limit, a refusal's reason): "
+			"- Buildat's source, for what this leaves out (how a type or "
+			"tool behaves, a limit, a refusal's reason): "
 			"https://github.com/buildat-org/buildat/tree/v"+BUILDAT_VERSION+
 			" (in builtin/kit: api.h the type API, types Kit's types, kit.cpp "
 			"the server, client_lua the client).\n";
-		// [KIT_SCENE_TREE] (get_guide's: the instructions are cut at 4000)
+		// [KIT_SCENE_TREE] (get_guide's: the instructions are cut)
 		if(full)
 			// [KIT_API_1] (items 11 and 12, api.h's)
 			s += "- Kit API 1: a game made with it keeps loading and playing "
@@ -1953,7 +1966,11 @@
 				"session says where you are. diff lists what you changed against "
 				"the start; publish writes it into the start (refused with goal "
 				"warnings unless anyway); leave_draft drops it. It ends after 5 "
-				"minutes without a call of yours. checkpoint keeps the start "
+				"minutes without a call of yours. put_type, edit_type and "
+				"delete_type there change the draft only (its rules and its "
+				"client parts) until publish puts them in the game with the "
+				"entities, so test new rules there; put_type with check: "
+				"true only tries that a file loads. checkpoint keeps the start "
 				"under a name (at most 16 and 32 MiB a game) with the game's own "
 				"types, prefabs, items, sounds and voxel types, so rules and "
 				"layout go back together; list_checkpoints lists "

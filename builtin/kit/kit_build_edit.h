@@ -464,7 +464,7 @@
 		if(op == "draft")
 			return make_draft(p, peer, refuse);
 		if(op == "publish")
-			return publish(p, refuse);
+			return publish(p, j.get("anyway").is_true(), refuse);
 		if(op == "leave_draft"){
 			if(!gs)
 				return refuse("not in a draft");
@@ -778,6 +778,12 @@
 				m_undo[p.name].push_back(c);
 				return refuse("the undo takes a scene away: "+why);
 			}
+			// [KIT_DRAFT_TYPES] a publish's types: back before the entities
+			TypeRows ignore;
+			if(!types_in(c.types, c.before, ignore, why)){
+				m_undo[p.name].push_back(c);
+				return refuse(why);
+			}
 			// [KIT_PREFAB_VOXELS] a prefab's place: its voxels too
 			if(c.stroke == -3)
 				undo_terrain(c, p);
@@ -788,8 +794,14 @@
 			commit(c.before, nullptr);
 			log_i(MODULE, "An undo by %s: %zu entities put back (%zu more "
 					"to undo)", cs(p.name), c.before.size(), u.size());
-			m_edit_what = "Undone: "+itos(c.before.size())+" entities put back, "+
-					itos(u.size())+" more to undo";
+			const ss_ kept = types_out(c.types, ignore);
+			if(!kept.empty())
+				tell(peer, kept);
+			if(!c.types.empty())
+				send_state_all();
+			m_edit_what = "Undone: "+itos(c.before.size())+" entities "+
+					(c.types.empty() ? "" : "and "+itos(c.types.size())+" custom "
+					"types ")+"put back, "+itos(u.size())+" more to undo";
 			world_check(p.name);
 			return;
 		}
