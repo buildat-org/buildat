@@ -162,8 +162,16 @@ struct Module: public interface::Module, public Interface
 
 	void set_places(const sv_<Place> &places)
 	{
+		// Those gone left out: on_disconnected() may have been before Kit's
+		// own hears of it
+		std::set<size_t> here;
+		network::access(m_server, [&](network::Interface *i){
+			for(const Place &p : places)
+				if(p.peer && i->has_peer(p.peer))
+					here.insert(p.peer);
+		});
 		for(const Place &p : places){
-			if(!p.peer)
+			if(!here.count(p.peer))
 				continue;
 			m_places[p.peer] = p;
 			if(p.on && m_started.insert(p.peer).second)

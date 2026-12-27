@@ -72,8 +72,6 @@ static const int GUEST_IN_FLIGHT = 100;
 static const size_t GUEST_IN_FLIGHT_BYTES = 4 * 1024 * 1024;
 // Come from it and not read: over this it is dropped
 static const size_t GUEST_MAX_UNREAD = 4 * 1024 * 1024;
-// What a message costs above its bytes: a guest may send them empty
-static const size_t GUEST_MESSAGE_COST = 64;
 // A guest's turn at most, and the pause after one that left something
 static const int64_t GUEST_TURN_US = 1000;
 static const size_t GUEST_TURN_PACKETS = 200;
@@ -85,10 +83,15 @@ static const int64_t GUEST_TURN_PAUSE_US = 10 * 1000;
 static const double GUEST_PACKETS_S = 2000, GUEST_PACKETS_BURST = 20000;
 static const double GUEST_BYTES_S = 1024 * 1024,
 		GUEST_BYTES_BURST = 16 * 1024 * 1024;
+// Its address is let in again this long after it was dropped for sending over
+// that or over GUEST_MAX_UNREAD, or a new connection would have a burst of
+// its own at once. simplified: a player behind that address who comes in the
+// meantime is refused too; those in play on
+static const int64_t GUEST_FLOODED_US = 10 * 1000000LL;
 static const int64_t GUEST_HELLO_US = 10 * 1000000LL;
 // To join, from when what it was sent has come (its client's files, over a
-// slow link), and in all
-static const int64_t GUEST_LOGIN_US = 60 * 1000000LL;
+// slow link; somebody then thinks of a name), and in all
+static const int64_t GUEST_LOGIN_US = 180 * 1000000LL;
 static const int64_t GUEST_LOGIN_ALL_US = 300 * 1000000LL;
 static const int64_t GUEST_SILENCE_US = 60 * 1000000LL;
 // The ticks this far apart: the server did not run (a page in the
@@ -131,6 +134,9 @@ struct GuestIn {
 	int64_t pause_until_us = 0;
 };
 static sm_<int, GuestIn> g_guests;
+// The tags no guest is let in from, until when (GUEST_FLOODED_US). A few: one
+// comes of a guest dropped, and those that are over go as it does
+static sm_<ss_, int64_t> g_flooded;
 // What goes to the page, taken by the worker's thread
 static ss_ g_out;
 static bool g_out_close = false;
@@ -195,6 +201,16 @@ extern "C" EMSCRIPTEN_KEEPALIVE void buildat_page_hosts(int on)
 
 static void stream_out_tell();
 
+// A guest's tag as the page gives it, or "unknown"
+static ss_ tag_of(const char *data, int size)
+{
+	const ss_ tag(data, std::min(size, 100));
+	return !tag.empty() && tag.size() <= 32 &&
+			tag.find_first_not_of("abcdefghijklmnopqrstuvwxyz"
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ss_::npos ?
+			tag : "unknown";
+}
+
 // A guest's stream: op 0 bytes, 1 open (the data its tag), 2 close. slot is
 // the page's number for it, 1 and up, never given twice
 extern "C" EMSCRIPTEN_KEEPALIVE void buildat_guest_in(int slot, int op,
@@ -205,12 +221,15 @@ extern "C" EMSCRIPTEN_KEEPALIVE void buildat_guest_in(int slot, int op,
 	std::lock_guard<std::mutex> lock(g_mutex);
 	auto it = g_guests.find(slot);
 	if(op == IN_OPEN){
-		const ss_ from(data, std::min(size, 100));
+		const ss_ from = tag_of(data, size);
+		auto flooded = g_flooded.find(from);
 		size_t same = 0;
 		for(auto &pair : g_guests)
 			same += pair.second.from == from;
 		if(!g_hosting || it != g_guests.end() ||
-				g_guests.size() >= MAX_GUESTS || same >= MAX_GUESTS_FROM){
+				g_guests.size() >= MAX_GUESTS || same >= MAX_GUESTS_FROM ||
+				(flooded != g_flooded.end() &&
+				interface::os::time_us() < flooded->second)){
 			g_guest_out.push_back(GuestOut{slot, ss_(), true});
 			stream_out_tell();
 			return;
@@ -222,15 +241,14 @@ extern "C" EMSCRIPTEN_KEEPALIVE void buildat_guest_in(int slot, int op,
 	if(it == g_guests.end() || it->second.closed || it->second.over)
 		return; // dropped already
 	GuestIn &g = it->second;
-	const size_t cost = size + GUEST_MESSAGE_COST;
 	if(op == IN_CLOSE)
 		g.closed = true;
-	else if(g.unread + cost > GUEST_MAX_UNREAD)
+	else if(g.unread + size > GUEST_MAX_UNREAD)
 		g.over = true;
 	else try {
 		g.data.append(data, size);
 		g.messages++;
-		g.unread += cost;
+		g.unread += size;
 	} catch(std::exception &e){ // (no memory for it)
 		g.over = true;
 	}
@@ -389,6 +407,7 @@ struct Peer
 	// What it has sent over the rate it may, until now
 	double packets_over = 0, bytes_over = 0;
 	int64_t rate_us = 0;
+	bool flooded = false; // see GUEST_FLOODED_US
 	int most_in_flight = 0; // since the last log line
 	// Why it is to go at the next tick: it could not be sent to
 	ss_ failed;
@@ -548,6 +567,12 @@ struct Module: public interface::Module, public network::Interface
 	void drop_for(PeerInfo::Id id, const ss_ &why)
 	{
 		log_w(MODULE, "Client %zu: %s; dropping it", id, cs(why));
+		// (one refused was told its own)
+		auto it = m_peers.find(id);
+		if(it != m_peers.end() && it->second->slot != 0 &&
+				it->second->hello_sent && why != "refused")
+			send_u(*it->second, "network:goodbye",
+					"0The game dropped this client: "+why);
 		disconnect(id);
 	}
 
@@ -576,7 +601,7 @@ struct Module: public interface::Module, public network::Interface
 				p.fed_us = now;
 			if(now - std::max(p.hello_us, p.fed_us) >= GUEST_LOGIN_US ||
 					now - p.hello_us >= GUEST_LOGIN_ALL_US)
-				return "it has not joined";
+				return "it has not joined in time";
 		}
 		if(p.in_page() > 0 && now - p.progress_us >= GUEST_STALL_US)
 			return "it has taken nothing in "+
@@ -686,9 +711,11 @@ struct Module: public interface::Module, public network::Interface
 			return;
 		if(in.closed)
 			return drop(p->id);
-		if(in.over)
+		if(in.over){
+			p->flooded = true;
 			return drop_for(p->id, "over "+itos(GUEST_MAX_UNREAD)+
 					" bytes from it not read yet");
+		}
 		// (never back, and no more than it was given)
 		const uint64_t gone = std::min(in.gone, p->handed);
 		if(gone > p->gone){
@@ -701,7 +728,6 @@ struct Module: public interface::Module, public network::Interface
 			p->last_recv_us = interface::os::time_us();
 		const ss_ why = guarded([&]{
 			p->buffer.append(in.data);
-			read(*p, in.messages * GUEST_MESSAGE_COST);
 			ss_ why = rated(*p, in.messages, in.data.size());
 			return why.empty() && !p->buffer.empty() ? input(*p) : why;
 		});
@@ -719,9 +745,9 @@ struct Module: public interface::Module, public network::Interface
 		p.packets_over = std::max(0.0, p.packets_over -
 				s * GUEST_PACKETS_S) + n;
 		p.bytes_over = std::max(0.0, p.bytes_over - s * GUEST_BYTES_S) + bytes;
-		return p.packets_over > GUEST_PACKETS_BURST ||
-				p.bytes_over > GUEST_BYTES_BURST ?
-				"it sends more than a guest may" : "";
+		p.flooded = p.packets_over > GUEST_PACKETS_BURST ||
+				p.bytes_over > GUEST_BYTES_BURST;
+		return p.flooded ? "it sends more than a guest may" : "";
 	}
 
 	void open(int slot, const ss_ &tag)
@@ -732,10 +758,7 @@ struct Module: public interface::Module, public network::Interface
 		p->address = "page";
 		p->opened_us = p->last_recv_us = interface::os::time_us();
 		if(slot != 0){
-			const bool ok = !tag.empty() && tag.size() <= 32 &&
-					tag.find_first_not_of("abcdefghijklmnopqrstuvwxyz"
-					"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ss_::npos;
-			p->address = "tab-"+(ok ? tag : ss_("unknown"));
+			p->address = "tab-"+tag;
 			p->stream.m_max_packet_bytes = GUEST_MAX_PACKET;
 			log_i(MODULE, "Client %zu: a guest's stream opened, %s", p->id,
 					cs(p->address));
@@ -881,6 +904,12 @@ struct Module: public interface::Module, public network::Interface
 				p->slot == 0 ? "the page" : cs(p->address));
 		if(p->slot != 0){
 			std::lock_guard<std::mutex> lock(g_mutex);
+			if(p->flooded){
+				const int64_t now = interface::os::time_us();
+				for(auto it = g_flooded.begin(); it != g_flooded.end();)
+					it = it->second <= now ? g_flooded.erase(it) : std::next(it);
+				g_flooded[g_guests[p->slot].from] = now + GUEST_FLOODED_US;
+			}
 			g_guests.erase(p->slot);
 		}
 		if(p->hello_seen)
@@ -1061,7 +1090,8 @@ struct Module: public interface::Module, public network::Interface
 		return false;
 	}
 	void claim_http_path(const ss_ &prefix){}
-	void claim_ws_path(const ss_ &prefix){}
+	void claim_ws_path(const ss_ &prefix, size_t max_message,
+			size_t max_per_address){}
 	void set_page_has_no_game(){}
 	void ws_send(PeerInfo::Id peer, const ss_ &data){}
 	void ws_close(PeerInfo::Id peer, const ss_ &reason){}

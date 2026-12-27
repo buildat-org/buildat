@@ -338,7 +338,8 @@ namespace network
 		// (add_local_peer()). A module that keeps something of a peer it is
 		// told of by another (a player put in, a name in the chat) asks
 		// this first: the peer's network:client_disconnected may have come
-		// to it before, and does not come again. True here, it comes after.
+		// to it before, and does not come again. True here, it comes after
+		// (but of a module's own, whose removal is no event).
 		virtual bool has_peer(PeerInfo::Id peer) = 0;
 		// How many bytes wait in front of a peer's socket, and behind it in
 		// a client that has read them and not handled them yet
@@ -393,7 +394,14 @@ namespace network
 		// "network:ws_message" (a Packet, name ""), and "network:ws_closed"
 		// (an OldClient). ws_send() sends one binary message; disconnect()
 		// closes it. Origin is checked as for a game's WebSocket.
-		virtual void claim_ws_path(const ss_ &prefix) = 0;
+		// max_message: a longer message drops its peer before it is taken
+		// in (0: 16 MiB). max_per_address: how many WebSockets, on all
+		// claimed paths together, one address (address_key()) may have
+		// when it asks for this one, one more being answered 503; 0 for no
+		// limit but the server's own, which does not count loopback or a
+		// trusted proxy's clients, as this does. A call again changes them
+		virtual void claim_ws_path(const ss_ &prefix, size_t max_message = 0,
+				size_t max_per_address = 0) = 0;
 		// [PLAY_OOTB] the page served at / starts on the launch menu
 		// instead of joining this server: for a server with no game of
 		// its own (apps/play)
@@ -468,7 +476,7 @@ namespace network
 		// (JSON), or "" for none
 		virtual void let_guests(const ss_ &link){}
 		// The guest has joined, by a name: until then it is heard only as
-		// far as a join takes, and dropped after a minute
+		// far as a join takes, and dropped after some minutes
 		virtual void guest_named(PeerInfo::Id peer){}
 
 		// [KIT_AGENT_OPEN_GAME] The requests for `path` (exactly) not
