@@ -1750,14 +1750,21 @@ struct Module: public interface::Module, public network::Interface
 			const bool link = k[0] == 'P';
 			const char *v = getenv(link ? "BUILDAT_CONNECT_PRIVACY" :
 					"BUILDAT_CONNECT_DEFAULT");
-			const ss_ s = v ? v : "";
+			ss_ s = v ? v : "";
+			while(!link && !s.empty() && s.back() == '/')
+				s.pop_back();
 			const size_t host = s.find("://") + 3;
 			if((s.rfind("https://", 0) != 0 && s.rfind("http://", 0) != 0) ||
 					s.size() <= host || s.find_first_not_of(
 					ss_("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 					"0123456789.-[]:")+(link ? "/_?=&#%~" : ""), host) !=
-					ss_::npos)
+					ss_::npos){
+				if(!s.empty())
+					log_w(MODULE, "BUILDAT_CONNECT_%s is not %s: left out", link ?
+							"PRIVACY" : "DEFAULT", link ? "a link" : "an origin, "
+							"https://host[:port]");
 				continue;
+			}
 			r += (r.empty() ? "{" : ", ")+ss_(k)+": '"+s+"'";
 		}
 		return r.empty() ? r : r+"}";
