@@ -780,7 +780,7 @@
 			}
 			// [KIT_DRAFT_TYPES] a publish's types: back before the entities
 			TypeRows ignore;
-			if(!types_in(c.types, ignore, why)){
+			if(!types_in(c.types, c.before, ignore, why)){
 				m_undo[p.name].push_back(c);
 				return refuse(why);
 			}

@@ -2405,6 +2405,7 @@
 		}
 		m_peer_session.erase(old.info.id);
 		m_tools_back.erase(old.info.id);
+		m_draft_parts.erase(old.info.id);
 		if(id && guest)
 			drop_guest(name);
 	}

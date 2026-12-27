@@ -2245,6 +2245,24 @@
 		return out;
 	}
 
+	// Those of them the game has changed since too, and by whom
+	json::Value Module::type_clashes(const GameSession &gs)
+	{
+		json::Value out = json::array();
+		for(const ss_ &t : type_changes(gs)){
+			SessionScope sc(*this, gs.id);
+			auto lt = m_local_types.find(t);
+			auto gi = m_game_types.local_types.find(t);
+			const json::Value now = gi == m_game_types.local_types.end() ?
+					json::Value() : gi->second;
+			if(!same_type(now, gs.own_types->base[t]) && !same_type(now,
+					lt == m_local_types.end() ? json::Value() : lt->second))
+				out.append(t+(now.is_object() ? " (changed by "+
+						jstr(now, "by")+")" : ss_(" (deleted)")));
+		}
+		return out;
+	}
+
 	// The editor state to every session's peers: the server's palette,
 	// voxel types, textures or packages changed
 	void Module::send_state_all()
@@ -2544,6 +2562,9 @@
 				pos[k] = pi->second.pos[k];
 			if(!to && pi->second.editing)
 				m_tools_back.insert(peer);
+			if(m_types_of)
+				for(auto &b : m_sessions[from]->own_types->base)
+					m_draft_parts[peer].insert(b.first);
 			// [KIT_CTF] Waiting to respawn (on_signal) there, they wait no
 			// more: back in that round later, they are alive at their max
 			const uint64_t pid = pi->second.player;
@@ -3393,36 +3414,24 @@
 		const ss_ name = p.name;
 		const size_t peer = m_edit_peer;
 		TypeRows types, types_was;
-		ss_ clash, why;
-		json::Value clashes = json::array();
+		std::set<ss_> named;
+		ss_ why;
 		for(const ss_ &t : type_changes(*s)){
 			auto lt = m_local_types.find(t);
-			auto gi = m_game_types.local_types.find(t);
-			const json::Value now = gi == m_game_types.local_types.end() ?
-					json::Value() : gi->second;
 			types.push_back({t, lt == m_local_types.end() ? json::Value() :
 					lt->second});
-			if(!same_type(now, s->own_types->base[t]) &&
-					!same_type(now, types.back().second)){
-				clashes.append(t+(now.is_object() ? " (changed by "+
-						jstr(now, "by")+")" : ss_(" (deleted)")));
-				clash += (clash.empty() ? "" : ", ")+
-						clashes.at(clashes.size() - 1).as_string();
-			}
+			named.insert(t);
 		}
-		if(!clash.empty() && !anyway){
-			// (the editor asks)
-			if(!agent_of(peer)){
-				log_i(MODULE, "%s's publish of draft %s waits: %s", cs(name),
-						cs(itos(m_active)), cs(clash));
-				network::send(m_server, peer, "kit:publish_clash",
-						clashes.stringify());
-				return;
-			}
-			return refuse("changed in the game too since your draft changed it: "+
-					clash+"; anyway: true puts the draft's over it");
+		// (the editor asks; agent_publish() has)
+		const json::Value clashes = type_clashes(*s);
+		if(clashes.size() && !anyway){
+			log_i(MODULE, "%s's publish of draft %s waits: %s", cs(name),
+					cs(itos(m_active)), cs(clashes.stringify()));
+			network::send(m_server, peer, "kit:publish_clash",
+					clashes.stringify());
+			return;
 		}
-		sv_<std::pair<uint64_t, json::Value>> change;
+		EntityRows change;
 		for(uint64_t id : s->touched){
 			auto it = m_entities.find(id);
 			change.push_back(std::make_pair(id, it == m_entities.end() ||
@@ -3461,10 +3470,13 @@
 				}
 			}
 		});
-		// (before anything else, as they may not load)
+		// (before anything else, as they may not load; the entities on them
+		// as they were, for the undo)
+		std::map<uint64_t, json::Value> rows;
 		if(!types.empty()){
 			SessionScope sc(*this, 0);
-			if(!types_in(types, types_was, why))
+			rows = rows_on(named);
+			if(!types_in(types, change, types_was, why))
 				return refuse(why);
 		}
 		for(auto &sec : m_marks)
@@ -3487,6 +3499,7 @@
 			if(change.empty())
 				u.push_back(Change());
 			u.back().types = types_was;
+			undo_rows(rows, named, u.back().before);
 			while(u.size() > UNDO_MAX)
 				u.pop_front();
 		}

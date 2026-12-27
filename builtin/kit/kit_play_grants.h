@@ -1213,9 +1213,16 @@
 			if(!t.second.client.empty() && !again)
 				parts.set(t.first, t.second.client);
 		// [KIT_DRAFT_TYPES] those of other types than these gone
-		for(const ss_ &t : m_draft_parts)
-			if(!again && parts.get(t).is_undefined())
-				parts.set(t, "");
+		if(!again){
+			std::set<ss_> &had = m_draft_parts[peer];
+			if(m_types_of)
+				for(auto &b : active_session()->own_types->base)
+					had.insert(b.first);
+			for(const ss_ &t : had)
+				if(parts.get(t).is_undefined())
+					parts.set(t, "");
+			m_draft_parts.erase(peer);
+		}
 		network::access(m_server, [&](network::Interface *inetwork){
 			if(!again)
 				inetwork->send(peer, "kit:client_parts", parts.stringify());

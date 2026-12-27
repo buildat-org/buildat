@@ -4046,11 +4046,18 @@ namespace kit {
 		GameSession *gs = active_session();
 		if(!gs || !gs->draft || gs->bench)
 			return "Refused: not in a draft (draft makes one)";
-		const json::Value gw = agent_goals();
-		if(gw.size() && !a.get("anyway").is_true())
-			return "Refused: "+itos(gw.size())+" goal warnings, which the "
-					"editor's Publish asks about (anyway: true publishes with "
-					"them): "+gw.stringify();
+		const json::Value gw = agent_goals(), tc = type_clashes(*gs);
+		ss_ over;
+		for(unsigned i = 0; i < tc.size(); i++)
+			over += (i ? ", " : "")+tc.at(i).as_string();
+		if((gw.size() || tc.size()) && !a.get("anyway").is_true())
+			return "Refused: "+(tc.size() ? "changed in the game too since your "
+					"draft changed it: "+over+"; anyway: true puts the draft's "
+					"over it" : ss_())+(tc.size() && gw.size() ? " and publishes "
+					"with " : "")+(gw.size() ? itos(gw.size())+" goal warnings, "
+					"which the editor's Publish asks about"+(tc.size() ? "" :
+					" (anyway: true publishes with them)")+": "+gw.stringify() :
+					ss_());
 		size_t cells = 0;
 		for(auto &s : m_marks)
 			cells += s.second.size();
@@ -4066,8 +4073,9 @@ namespace kit {
 				itos(cells)+" voxel cells"+(types ? ", "+itos(types)+" custom "
 				"types" : ss_())+" (one edit; undo in the main round takes the "
 				"entities"+(types ? " and types" : "")+" back); your draft goes "
-				"on"+(gw.size() ?
-				", with "+itos(gw.size())+" goal warnings" : ss_())+warnings;
+				"on"+(tc.size() ? "; over the game's own since: "+over : ss_())+
+				(gw.size() ? "; with "+itos(gw.size())+" goal warnings" :
+				ss_())+warnings;
 	}
 
 	// A draft's round from its start again (its start and stop; a playtest's

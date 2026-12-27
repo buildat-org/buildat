@@ -2714,7 +2714,9 @@ namespace kit {
 	}
 
 	// Why a custom type is not one to keep ("": it is)
-	ss_ Module::local_refusal(const ss_ &name, const ss_ &source, const ss_ &client)
+	// (cap false: how many there would be is the caller's)
+	ss_ Module::local_refusal(const ss_ &name, const ss_ &source, const ss_ &client,
+			bool cap)
 	{
 		if(name.compare(0, 6, "local/") != 0 || !name_ok(name.substr(6)))
 			return "a custom type is local/<name>, its name 1 to 64 letters, "
@@ -2729,7 +2731,7 @@ namespace kit {
 			if(s->find('\0') != ss_::npos)
 				return "a 0 byte in its source";
 		}
-		if(!m_local_types.count(name) &&
+		if(cap && !m_local_types.count(name) &&
 				m_local_types.size() >= MAX_LOCAL_TYPES)
 			return itos(MAX_LOCAL_TYPES)+" custom types at most";
 		return "";
@@ -2793,10 +2795,14 @@ namespace kit {
 	// a prefab, the controls' movement
 	// simplified: a prefab or the start naming it as a string anywhere (a
 	// parameter's value too) counts as a use
-	ss_ Module::local_used(const ss_ &name)
+	// (change: as it will be with these rows in the round at hand)
+	ss_ Module::local_used(const ss_ &name, const EntityRows &change)
 	{
 		ss_ where;
 		const uint64_t of = m_active;
+		std::set<uint64_t> anew;
+		for(auto &c : change)
+			anew.insert(c.first);
 		each_session([&]{
 			const GameSession *gs = active_session();
 			if(of ? m_active != of : gs && gs->own_types &&
@@ -2804,10 +2810,14 @@ namespace kit {
 				return;
 			for(auto &e : m_entities)
 				for(const Instance &in : e.second.comps)
-					if(where.empty() && in.type == name)
+					if(where.empty() && in.type == name && !(m_active == of &&
+							anew.count(e.first)))
 						where = "entity "+itos(e.first)+" has it";
 		});
 		const ss_ q = "\""+name+"\"";
+		for(auto &c : change)
+			if(where.empty() && c.second.stringify().find(q) != ss_::npos)
+				where = "entity "+itos(c.first)+" has it";
 		if(where.empty() && m_start.stringify().find(q) != ss_::npos)
 			where = "the round's start has it";
 		for(auto &pf : m_prefabs)
@@ -2817,7 +2827,7 @@ namespace kit {
 		for(auto &e : m_entities)
 			for(const Instance &in : e.second.comps)
 				if(where.empty() && in.type == "kit/controls" &&
-						jstr(in.params, "movement") == name)
+						jstr(in.params, "movement") == name && !anew.count(e.first))
 					where = "kit/controls moves the players with it";
 		return where;
 	}
@@ -2874,10 +2884,11 @@ namespace kit {
 	ss_ Module::install_local(const ss_ &name, const json::Value &row, ss_ &what,
 			bool strict, bool check)
 	{
-		// [KIT_DRAFT_TYPES] in a draft: in its own types
+		// [KIT_DRAFT_TYPES] in a draft: in its own types (a check too: the
+		// game's would start anew in the box the game runs in)
 		GameSession *gs = active_session();
 		ss_ why;
-		if(gs && !check && !own_types_make(why))
+		if(gs && !own_types_make(why))
 			return why;
 		const bool had = m_local_types.count(name);
 		const json::Value before = had ? m_local_types[name] : json::Value();
@@ -2898,26 +2909,42 @@ namespace kit {
 			});
 			return why;
 		}
+		json::Value put = row;
 		if(gs){
-			gs->own_types->base.insert(std::make_pair(name, before));
-			// (the game's again, an undo's: it follows the game's as before)
+			auto &base = gs->own_types->base;
+			base.insert(std::make_pair(name, before));
 			auto gi = m_game_types.local_types.find(name);
-			if(same_type(row, gi == m_game_types.local_types.end() ?
-					json::Value() : gi->second))
-				gs->own_types->base.erase(name);
+			const json::Value game = gi == m_game_types.local_types.end() ?
+					json::Value() : gi->second;
+			// (as the draft had it before its first change, an undo's, and
+			// the game's another since: the game's present one, or, deleted
+			// there and in use here, from here on one the draft added)
+			if(same_type(put, base[name]) && !same_type(put, game)){
+				if(!game.is_object() && !local_used(name).empty())
+					base[name] = json::Value();
+				else if((why = swap_local(name, game, false)).empty())
+					put = game;
+				else
+					log_w(MODULE, "Draft %s keeps its %s: %s",
+							cs(itos(m_active)), cs(name), cs(why));
+			}
+			// (the game's again: it follows the game's as before)
+			if(same_type(put, game))
+				base.erase(name);
 		}
-		const size_t reloaded = local_swapped(name, row);
+		const size_t reloaded = local_swapped(name, put);
 		const int64_t version = m_types.count(name) ? m_types[name].version : 0;
-		const ss_ client = row.is_object() ? jstr(row, "client") : "";
-		what = !row.is_object() ? "the type "+name+" deleted" :
+		const ss_ client = put.is_object() ? jstr(put, "client") : "";
+		what = !put.is_object() ? "the type "+name+" deleted" :
 				(had ? "the type "+name+" changed" : "the type "+name+
 				" put")+(version != old_version && old_version ? " (version "+
 				itos(old_version)+" to "+itos(version)+")" : ss_())+": "+
-				itos(jstr(row, "source").size())+" bytes"+(client.empty() ? ss_() :
+				itos(jstr(put, "source").size())+" bytes"+(client.empty() ? ss_() :
 				", its client part "+itos(client.size()))+(reloaded ? ", "+
 				itos(reloaded)+" entities reloaded" : ss_());
 		if(gs)
-			what += ", in this draft only";
+			what += same_type(put, row) ? ", in this draft only" :
+					", as the game has it now";
 		return "";
 	}
 
@@ -2931,12 +2958,11 @@ namespace kit {
 		const ss_ client = row.is_object() ? jstr(row, "client") : "";
 		m_palette.erase(name);
 		m_types_gen++;
-		if(m_types_of)
-			m_draft_parts.insert(name);
-		else if(row.is_object())
-			m_kit_store->set("type:"+name, row.stringify());
-		else
-			m_kit_store->remove("type:"+name);
+		if(!m_types_of){
+			m_type_writes.push_back({name, row});
+			if(!m_type_writes_held)
+				write_types(!row.is_object());
+		}
 		if(row.is_object()){
 			palette_add(name, false);
 		} else {
@@ -2960,6 +2986,7 @@ namespace kit {
 					inetwork->send(p.first, "kit:client_parts", parts.stringify());
 			});
 		});
+		const int64_t t0 = interface::os::time_us();
 		if(!m_types_of)
 			each_other_types([&]{
 				if(active_session()->own_types->base.count(name))
@@ -2971,7 +2998,57 @@ namespace kit {
 					log_w(MODULE, "Draft %s keeps its %s: %s",
 							cs(itos(m_active)), cs(name), cs(why));
 			});
+		m_follow_us += interface::os::time_us() - t0;
 		return reloaded;
+	}
+
+	// [KIT_DRAFT_TYPES] The types' rows in the save as local_swapped() left
+	// them, with (composition) the entities that are on them or no longer: one
+	// transaction, or a server killed in between has a composition on a type
+	// that is gone, which does not load
+	void Module::write_types(bool composition)
+	{
+		m_type_writes_held = false;
+		m_kit_store->batch([&]{
+			for(auto &t : m_type_writes)
+				if(t.second.is_object())
+					m_kit_store->set("type:"+t.first, t.second.stringify());
+				else
+					m_kit_store->remove("type:"+t.first);
+			if(composition)
+				save_authored(true);
+		});
+		m_type_writes.clear();
+	}
+
+	// The composition's entities on one of these types, as the save has them
+	std::map<uint64_t, json::Value> Module::rows_on(const std::set<ss_> &types)
+	{
+		std::map<uint64_t, json::Value> out;
+		for(auto &e : m_entities)
+			for(const Instance &in : e.second.comps)
+				if(types.count(in.type) && authored(e.second))
+					out[e.first] = entity_json(e.second);
+		return out;
+	}
+
+	// was (rows_on() before a type's put) into a change's undo, those the
+	// put made other: a parameter the new file does not take is there
+	// simplified: not one play has removed
+	void Module::undo_rows(const std::map<uint64_t, json::Value> &was,
+			const std::set<ss_> &types, EntityRows &before)
+	{
+		std::map<uint64_t, json::Value> now = rows_on(types);
+		for(auto &w : was){
+			if(now.count(w.first) && now[w.first].stringify() == w.second.stringify())
+				continue;
+			auto b = std::find_if(before.begin(), before.end(),
+					[&](const EntityRows::value_type &r){ return r.first == w.first; });
+			if(b != before.end())
+				b->second = w.second;
+			else
+				before.push_back(w);
+		}
 	}
 
 	// The entities of a custom type just put, in every round on it: its new
@@ -3135,14 +3212,34 @@ namespace kit {
 			row.set("by", p.name);
 		}
 		const json::Value before = had ? m_local_types[name] : json::Value();
-		// ([KIT_DRAFT_TYPES] a draft's box of its own is not the type's time)
-		if(active_session() && !check && !own_types_make(why))
-			return false;
+		// [KIT_DRAFT_TYPES] a draft's box of its own is not the type's time;
+		// one more for the same account waits, so a loop of drafts does not
+		// hold the server either
+		GameSession *gs = active_session();
+		if(gs && !gs->own_types){
+			int64_t &next = m_own_box_next[author_of(p)];
+			if(now < next){
+				if(code)
+					*code = false;
+				why = "a draft of yours got types of its own a moment ago, which "
+						"takes the server a while: wait "+itos((next - now) /
+						1000000 + 1)+" s";
+				return false;
+			}
+			const bool made = own_types_make(why);
+			const int64_t t = interface::os::time_us();
+			next = t + std::max<int64_t>(3000000, 20 * (t - now));
+			if(!made)
+				return false;
+		}
+		const std::map<uint64_t, json::Value> rows = rows_on({name});
 		const int64_t t0 = interface::os::time_us();
+		m_follow_us = 0;
 		why = install_local(name, row, what, !del, check);
 		// (a plain type loads in a few ms; a loop to the budget's end
-		// takes about 100, the box's restart after it as much again)
-		const int64_t took = interface::os::time_us() - t0;
+		// takes about 100, the box's restart after it as much again; not
+		// counted: the same in the drafts that follow the game's)
+		const int64_t took = interface::os::time_us() - t0 - m_follow_us;
 		if(took > 50000)
 			m_type_slow[p.name] = interface::os::time_us() + 5 * took;
 		if(!why.empty())
@@ -3158,6 +3255,7 @@ namespace kit {
 		Change c;
 		c.local_type = name;
 		c.local_before = before;
+		undo_rows(rows, {name}, c.before);
 		u.push_back(c);
 		while(u.size() > UNDO_MAX)
 			u.pop_front();
@@ -3181,6 +3279,12 @@ namespace kit {
 		why = install_local(c.local_type, c.local_before, what);
 		if(!why.empty())
 			return false;
+		// (what the put's file did not take of its entities; not onto the
+		// game's newer one)
+		auto lt = m_local_types.find(c.local_type);
+		if(!c.before.empty() && lt != m_local_types.end() &&
+				same_type(c.local_before, lt->second))
+			commit(c.before, nullptr);
 		send_state_all();
 		m_edit_what = "Undone: "+what+", "+itos(m_undo[p.name].size())+
 				" more to undo";
@@ -3190,9 +3294,27 @@ namespace kit {
 
 	// [KIT_DRAFT_TYPES] Of a publish's (or its undo's) types, those with a row
 	// put in the game's: each tried before anything is told of one, so all or
-	// none (why). was: the rows before
-	bool Module::types_in(const TypeRows &types, TypeRows &was, ss_ &why)
+	// none (why). was: the rows before; change: the entities' that go with them.
+	// The save waits for types_out()
+	bool Module::types_in(const TypeRows &types, const EntityRows &change,
+			TypeRows &was, ss_ &why)
 	{
+		if(types.empty())
+			return true;
+		// How many it leaves, those types_out() takes away gone
+		size_t n = m_local_types.size();
+		for(auto &t : types){
+			const bool there = m_local_types.count(t.first);
+			if(t.second.is_object())
+				n += !there;
+			else if(there && local_used(t.first, change).empty())
+				n--;
+		}
+		if(n > MAX_LOCAL_TYPES && n > m_local_types.size()){
+			why = "it would make "+itos(n)+" custom types, "+
+					itos(MAX_LOCAL_TYPES)+" at most (nothing changed)";
+			return false;
+		}
 		for(auto &t : types){
 			if(!t.second.is_object())
 				continue;
@@ -3200,7 +3322,7 @@ namespace kit {
 			const json::Value old = lt == m_local_types.end() ? json::Value() :
 					lt->second;
 			why = local_refusal(t.first, jstr(t.second, "source"),
-					jstr(t.second, "client"));
+					jstr(t.second, "client"), false);
 			if(why.empty())
 				why = swap_local(t.first, t.second, false);
 			if(!why.empty()){
@@ -3218,6 +3340,7 @@ namespace kit {
 			}
 			was.push_back({t.first, old});
 		}
+		m_type_writes_held = true;
 		for(auto &t : types)
 			if(t.second.is_object())
 				local_swapped(t.first, t.second);
@@ -3225,10 +3348,12 @@ namespace kit {
 	}
 
 	// and those without one deleted, after the entities: one still in use
-	// kept and named ("": none was)
+	// kept and named ("": none was); all of it into the save
 	ss_ Module::types_out(const TypeRows &types, TypeRows &was)
 	{
 		ss_ kept;
+		if(types.empty())
+			return kept;
 		for(auto &t : types){
 			auto lt = m_local_types.find(t.first);
 			if(t.second.is_object() || lt == m_local_types.end())
@@ -3242,6 +3367,7 @@ namespace kit {
 			swap_local(t.first, json::Value(), false);
 			local_swapped(t.first, json::Value());
 		}
+		write_types(true);
 		return kept;
 	}
 
