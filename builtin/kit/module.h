@@ -177,6 +177,9 @@ struct Module: public interface::Module, public Interface
 	// The peers on this machine (a loopback address): the Aitta they name
 	// may be on its loopback too
 	std::set<size_t> m_local_peers;
+	// [CLIENT_RESUME] The peers whose client has no connection, since when
+	// (time_us): here, as a Peer is made anew at each scene and session
+	std::map<size_t, int64_t> m_away;
 	sm_<ss_, json::Value> m_package_types;
 	// [KIT_CUSTOM_TYPES] The project's own types, {"source", "client",
 	// "by"} by local/<name>: Kit's store's type:<name> rows
@@ -3484,6 +3487,9 @@ struct Module: public interface::Module, public Interface
 	void actions_held();
 	void on_joined(const network::NewClient &nc);
 	void on_left(const network::OldClient &old);
+	void on_client_away(const network::OldClient &old);
+	void on_client_back(const network::NewClient &nc);
+	void table_runs(const Peer &pe, const ss_ &handler);
 	void leave_round(size_t peer, bool gone);
 	void set_peer(size_t peer, const ss_ &app_name, const ss_ &app_scene,
 			double x, double y, double z);

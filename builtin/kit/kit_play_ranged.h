@@ -2342,6 +2342,13 @@
 	{
 		const int64_t now = now_us();
 		for(auto &pp : m_peers){
+			Peer &pe = pp.second;
+			auto ai = m_away.find(pp.first);
+			if(ai != m_away.end() && !pe.away_told && m_session.running &&
+					interface::os::time_us() - ai->second >= table_away_us()){
+				pe.away_told = true;
+				table_runs(pe, "on_away");
+			}
 			if(pp.second.editing || out_of_play(pp.second.player) ||
 					paused(pp.second.scene)) // [KIT_PAUSE_ALONE]
 				continue;
@@ -2365,6 +2372,85 @@
 			m_local_peers.insert(nc.info.id);
 	}
 
+	// [CLIENT_RESUME] **A player whose connection is lost and may come
+	// back** (builtin/network/api.h): still a player, standing, whom what
+	// comes can hit, with nothing held any more: their actions and buttons
+	// let go, a vehicle not driven on. A table waits table_away_us() and
+	// then takes them for away, as if they had left, until they are back
+	void Module::on_client_away(const network::OldClient &old)
+	{
+		const size_t peer = old.info.id;
+		m_away[peer] = interface::os::time_us();
+		SessionScope sc(*this, session_of_peer(peer));
+		auto pi = m_peers.find(peer);
+		if(pi == m_peers.end())
+			return;
+		Peer &pe = pi->second;
+		const double tokens = pe.action_tokens;
+		const int64_t tokens_at = pe.action_at;
+		pe.action_tokens = ACTION_BURST; // (a release is refused without)
+		const auto held = pe.held;
+		for(auto &h : held)
+			on_action_u(network::Packet(peer, "kit:action", h.first+" 0"));
+		const auto ui_held = pe.ui_held;
+		for(uint64_t id : ui_held)
+			on_ui_press_u(network::Packet(peer, "kit:ui", itos(id)+" 0"));
+		pe.action_tokens = tokens;
+		pe.action_at = tokens_at;
+		auto bi = m_bodies.find(peer);
+		if(bi != m_bodies.end()){
+			bi->second.inputs.clear();
+			auto di = m_drives.find(bi->second.ride);
+			if(bi->second.ride && di != m_drives.end())
+				di->second.input.clear();
+		}
+		recheck_rights(); // the editors' list of people
+	}
+
+	void Module::on_client_back(const network::NewClient &nc)
+	{
+		m_away.erase(nc.info.id);
+		m_local_peers.erase(nc.info.id);
+		on_joined(nc); // where they are now
+		SessionScope sc(*this, session_of_peer(nc.info.id));
+		auto pi = m_peers.find(nc.info.id);
+		if(pi == m_peers.end())
+			return;
+		Peer &pe = pi->second;
+		if(pe.away_told)
+			table_runs(pe, "on_join");
+		pe.away_told = false;
+		recheck_rights();
+	}
+
+	// The handler of each kit/table in the player's scene or the root, as
+	// away_runs() and round_join() do all types'
+	void Module::table_runs(const Peer &pe, const ss_ &handler)
+	{
+		auto me = m_entities.find(pe.player);
+		ss_ scene, es;
+		if(!m_session.running || me == m_entities.end() ||
+				!scene_of(me->second, &scene))
+			return;
+		for(auto &p : m_entities){
+			const bool root = p.second.parent == 1 && !p.second.has_pos &&
+					p.second.kind.empty();
+			if(!root && (!scene_of(p.second, &es) || es != scene))
+				continue;
+			for(size_t i = 0; i < p.second.comps.size(); i++){
+				if(p.second.comps[i].type != "kit/table")
+					continue;
+				Run r;
+				r.entity = p.first;
+				r.comp = i;
+				r.handler = handler;
+				r.by = "player:"+itos(pe.player);
+				r.args.append(r.by);
+				queue_run(r);
+			}
+		}
+	}
+
 	void Module::on_left(const network::OldClient &old)
 	{
 		view_tick(old.info.id);
@@ -2383,6 +2469,7 @@
 			m_cam.play_agent = 0;
 		}
 		m_local_peers.erase(old.info.id);
+		m_away.erase(old.info.id);
 		m_part_fails.erase(old.info.id);
 		m_peer_logs.erase(old.info.id);
 		m_edit_tokens.erase(old.info.id);

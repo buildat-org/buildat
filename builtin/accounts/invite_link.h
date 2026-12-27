@@ -82,14 +82,36 @@ bool guest_name_taken(const ss_ &name)
 	return false;
 }
 
-bool server_full()
+// Why one more, about to join as `name`, does not fit (max_players), or "".
+// [CLIENT_RESUME] The one longest away, a minute at least
+// (BUILDAT_AWAY_S), makes room for them: asked last, then
+ss_ server_full(const ss_ &name = "")
 {
 	const int max_players = atoi(m_server->get_config().get<ss_>(
 			"max_players").c_str());
 	int joined = 0;
-	for(auto &it : m_peers)
-		joined += !it.second.name.empty() && !it.second.camera;
-	return max_players > 0 && joined >= max_players;
+	const std::pair<const PeerId, Peer> *longest = nullptr;
+	for(auto &it : m_peers){
+		const Peer &p = it.second;
+		// (their own place, held while away, is theirs)
+		if(p.name.empty() || p.camera || p.let_go ||
+				(p.away_us && p.name == name))
+			continue;
+		joined++;
+		if(p.away_us && (!longest || p.away_us < longest->second.away_us))
+			longest = &it;
+	}
+	if(max_players <= 0 || joined < max_players)
+		return "";
+	static const char *s = getenv("BUILDAT_AWAY_S");
+	if(joined > max_players || !longest || interface::os::time_us() -
+			longest->second.away_us < (s && *s ? atoi(s) : 60) * (int64_t)1000000)
+		return "The server is full ("+itos(max_players)+" players)";
+	const PeerId id = longest->first;
+	m_peers[id].let_go = true;
+	kick(id, "The server is full, and another player took your place while "
+			"you were away");
+	return "";
 }
 
 // The name free for anybody again; the apps drop what they kept by it
@@ -190,7 +212,7 @@ void join_invited(PeerId id, Peer &peer, const ss_ &name, bool back)
 	int in = 0;
 	for(auto &p : m_peers)
 		in += p.second.invited;
-	if(in >= MAX_INVITED_IN || server_full()){
+	if(in >= MAX_INVITED_IN || !server_full(name).empty()){
 		peer.failures++;
 		log_i(MODULE, "The guest %s refused: the game is full", cs(name));
 		return login_error(id, "The game is full");
@@ -215,6 +237,7 @@ void join_invited(PeerId id, Peer &peer, const ss_ &name, bool back)
 			std::make_pair(ss_(), token), name)));
 	network::emit_of_peer(m_server, id, "accounts:login",
 			new Login(id, name));
+	let_resume(id, peer);
 	send_users_to_staff();
 }
 

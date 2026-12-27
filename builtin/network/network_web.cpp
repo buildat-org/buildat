@@ -1049,7 +1049,7 @@ struct Module: public interface::Module, public network::Interface
 	void declare(const ss_ &packet_name, Channel channel){}
 	// The page is told the stream closed, after what was sent; to a guest,
 	// of that what it has room for, a last packet (why) most often
-	void disconnect(PeerInfo::Id peer)
+	void disconnect(PeerInfo::Id peer, const ss_ &why = "")
 	{
 		auto it = m_peers.find(peer);
 		if(it == m_peers.end())

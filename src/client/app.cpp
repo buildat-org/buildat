@@ -915,6 +915,18 @@ public:
 	}
 };
 
+#ifdef __EMSCRIPTEN__
+// The page's connection, for buildat_leave()
+static client::State *g_page_state = nullptr;
+// [CLIENT_RESUME] The page goes for good (index.html's pagehide): a close
+// alone is a lost connection, and the server would hold the place
+extern "C" EMSCRIPTEN_KEEPALIVE void buildat_leave()
+{
+	if(g_page_state)
+		g_page_state->leave();
+}
+#endif
+
 struct CApp: public App, public magic::Application
 {
 	sp_<client::State> m_state;
@@ -1415,6 +1427,9 @@ struct CApp: public App, public magic::Application
 	void set_state(sp_<client::State> state)
 	{
 		m_state = state;
+#ifdef __EMSCRIPTEN__
+		g_page_state = state.get();
+#endif
 		m_joined_noted = false;
 		m_router->set_client(state);
 	}
@@ -1435,6 +1450,8 @@ struct CApp: public App, public magic::Application
 	void shutdown()
 	{
 		log_v(MODULE, "shutdown()");
+		if(m_state)
+			m_state->leave();
 		// What the window does while it goes is not the run's
 		m_shutdown_begun = true;
 		join_texture_writer();
@@ -1766,11 +1783,166 @@ struct CApp: public App, public magic::Application
 		return now >= m_due_us;
 	}
 
+	// [CLIENT_RESUME] **The connection is lost and may come back** (state.cpp
+	// tries): the last picture stays with "Reconnecting..." over it, nothing
+	// steps or sounds, and no input reaches the game but the end of what was
+	// held. After GIVE_UP_US there is a button to stop waiting, which Escape
+	// is too. True while it is so; the loop's own turn does the rest.
+	static const int64_t GIVE_UP_US = 10000000;
+	int m_away_frames = -1; // still to draw, or -1
+	bool m_away_stop = false; // it says how to stop
+	bool m_away_sound = false;
+	bool away_step()
+	{
+		const int64_t since = m_state ? m_state->away_since_us() : 0;
+		if(since == 0 && m_away_frames < 0)
+			return false;
+		const int64_t now = get_timeofday_us();
+		magic::Audio *audio = GetSubsystem<magic::Audio>();
+		magic::Engine *e = GetSubsystem<magic::Engine>();
+		SDL_PumpEvents();
+		const bool stop = m_away_stop && stop_pressed();
+		// (a gamepad's axes and releases are left: their end is what counts)
+		SDL_FlushEvents(SDL_KEYDOWN, SDL_MOUSEWHEEL);
+		SDL_FlushEvents(SDL_FINGERDOWN, SDL_MULTIGESTURE);
+		SDL_FlushEvent(SDL_JOYBUTTONDOWN);
+		SDL_FlushEvent(SDL_CONTROLLERBUTTONDOWN);
+		if(since == 0){
+			m_away_frames = -1;
+			if(m_away_sound && audio)
+				audio->Play();
+			run_script_no_sandbox("__buildat_link_away()");
+			e->SetNextTimeStep(1 / 60.0f);
+#ifdef __EMSCRIPTEN__
+			// Given up: the picture the page keeps is without it
+			if(m_lost_remote){
+				m_lost_remote = false;
+				e->RunFrame();
+				lost_connection(m_lost_remote_why, m_lost_remote_restarting);
+				return true;
+			}
+#endif
+			redraw(0);
+			return false;
+		}
+		if(m_away_frames < 0){
+			release_held_input();
+			m_away_sound = audio && audio->IsPlaying();
+			if(audio)
+				audio->Stop();
+			m_away_stop = false;
+			run_script_no_sandbox("__buildat_link_away('Reconnecting...')");
+			// (one lays the text out, the next shows it)
+			m_away_frames = 3;
+		} else if(!m_away_stop && now - since > GIVE_UP_US){
+			m_away_stop = true;
+			log_i(MODULE, "Not back yet: offering to stop waiting");
+			run_script_no_sandbox("__buildat_link_away('Reconnecting...', "
+					"'Stop waiting')");
+			m_away_frames = 3;
+		}
+		if(stop){
+			m_state->give_up();
+			return true;
+		}
+		// The window's own: a size, an exposed part, its closing
+		if(SDL_HasEvent(SDL_WINDOWEVENT) || SDL_HasEvent(SDL_QUIT))
+			m_away_frames = std::max(m_away_frames, 2);
+		if(m_away_frames > 0){
+			m_away_frames--;
+			e->SetNextTimeStep(0.001f);
+			e->RunFrame();
+			return true;
+		}
+		tick();
+#ifndef __EMSCRIPTEN__
+		SDL_Delay(16);
+#endif
+		return true;
+	}
+
+	// Escape, or a press on the overlay's button (client/core/urho3d's
+	// overlay.lua), among the events that wait
+	bool stop_pressed()
+	{
+		magic::UI *ui = GetSubsystem<magic::UI>();
+		magic::Graphics *g = GetSubsystem<magic::Graphics>();
+		magic::UIElement *b = ui->GetRoot()->GetChild(
+				magic::String("__trusted_hidden_link_stop"), true);
+		SDL_Event e[64];
+		const int n = SDL_PeepEvents(e, 64, SDL_PEEKEVENT, SDL_KEYDOWN,
+				SDL_FINGERDOWN);
+		for(int i = 0; i < n; i++){
+			float x, y;
+			if(e[i].type == SDL_KEYDOWN){
+				if(e[i].key.keysym.sym == SDLK_ESCAPE ||
+						e[i].key.keysym.sym == SDLK_AC_BACK)
+					return true;
+				continue;
+			} else if(e[i].type == SDL_MOUSEBUTTONDOWN){
+				x = e[i].button.x;
+				y = e[i].button.y;
+			} else if(e[i].type == SDL_FINGERDOWN){
+				x = e[i].tfinger.x * g->GetWidth();
+				y = e[i].tfinger.y * g->GetHeight();
+			} else {
+				continue;
+			}
+			const float k = ui->GetScale();
+			if(b && b->IsInside(magic::IntVector2((int)(x / k), (int)(y / k)),
+					true))
+				return true;
+		}
+		return false;
+	}
+
+	// What is down goes up, as if let go
+	void release_held_input()
+	{
+		magic::Input *in = GetSubsystem<magic::Input>();
+		SDL_Event ev;
+		for(int i = 0; i < SDL_NUM_SCANCODES; i++){
+			const SDL_Keycode key = SDL_GetKeyFromScancode((SDL_Scancode)i);
+			if(key == 0 || !in->GetKeyDown(key))
+				continue;
+			memset(&ev, 0, sizeof ev);
+			ev.type = SDL_KEYUP;
+			ev.key.keysym.scancode = (SDL_Scancode)i;
+			ev.key.keysym.sym = key;
+			SDL_PushEvent(&ev);
+		}
+		for(int b = SDL_BUTTON_LEFT; b <= SDL_BUTTON_X2; b++){
+			if(!in->GetMouseButtonDown(SDL_BUTTON(b)))
+				continue;
+			memset(&ev, 0, sizeof ev);
+			ev.type = SDL_MOUSEBUTTONUP;
+			ev.button.button = b;
+			SDL_PushEvent(&ev);
+		}
+		for(int d = 0; d < SDL_GetNumTouchDevices(); d++){
+			const SDL_TouchID id = SDL_GetTouchDevice(d);
+			for(int f = 0; f < SDL_GetNumTouchFingers(id); f++){
+				const SDL_Finger *finger = SDL_GetTouchFinger(id, f);
+				if(!finger)
+					continue;
+				memset(&ev, 0, sizeof ev);
+				ev.type = SDL_FINGERUP;
+				ev.tfinger.touchId = id;
+				ev.tfinger.fingerId = finger->id;
+				ev.tfinger.x = finger->x;
+				ev.tfinger.y = finger->y;
+				SDL_PushEvent(&ev);
+			}
+		}
+	}
+
 	// One turn of the main loop: a frame when one is wanted; otherwise the
 	// network read and its handlers run, and natively a wait for the
 	// window's next event of up to 16 ms, which input ends at once
 	void loop_step()
 	{
+		if(away_step())
+			return;
 		const int64_t now = get_timeofday_us();
 		m_held = false;
 		bool wanted = frame_wanted(now);
@@ -1901,6 +2073,12 @@ struct CApp: public App, public magic::Application
 	void lost_connection(const ss_ &reason, bool restarting)
 	{
 #ifdef __EMSCRIPTEN__
+		if(m_away_frames >= 0){ // away_step() says it
+			m_lost_remote = true;
+			m_lost_remote_why = reason;
+			m_lost_remote_restarting = restarting;
+			return;
+		}
 		// The web client has no menu to go back to and cannot close its
 		// tab ([WEB_CLIENT]): it stops, and the page says so and offers the
 		// reload that connects again. An engine shutdown here only died in

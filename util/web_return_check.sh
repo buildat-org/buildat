@@ -21,7 +21,9 @@ command -v "${CHROME:-google-chrome}" > /dev/null || skip "no Chrome"
 check_tmp web_return; t=$CHECK_TMP
 cd "$here/Build"
 serve(){ # port|auto
-	start_server "$t/srv.log" "Listening at" 60 $1 \
+	# (the client itself tries for that long first, [CLIENT_RESUME]; the rest
+	# of it is client_resume_check.sh's)
+	BUILDAT_RESUME_HOLD_S=2 start_server "$t/srv.log" "Listening at" 60 $1 \
 		bin/buildat_server -m ../apps/workbench -D "$t/srv" -W ../web -l 3 ||
 		fail "the server did not start ($t/srv.log)"
 	CHECK_PIDS+=($SERVER_PID)

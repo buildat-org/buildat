@@ -33,6 +33,13 @@ static const int64_t TICK_SLICES = 4;
 // and their burst, and how often "held" comes
 static const size_t MAX_TYPE_ACTIONS = 8, MAX_ACTIONS = 16;
 static const double ACTION_RATE = 20, ACTION_BURST = 40;
+// [CLIENT_RESUME] A player with no connection is away to a kit/table after
+// this long (time_us): a minute, or BUILDAT_AWAY_S (a check's)
+static int64_t table_away_us()
+{
+	static const char *s = getenv("BUILDAT_AWAY_S");
+	return (s && *s ? atoi(s) : 60) * (int64_t)1000000;
+}
 // [KIT_REPORT] kit.report's value's bytes at most (as JSON)
 static const size_t REPORT_MAX = 1024;
 // A builder's generator builds: their allowance in a build's call budgets
@@ -625,6 +632,9 @@ struct Peer
 	// [KIT_INPUT_ACTIONS] The actions they hold: when pressed and when
 	// "held" last came (game_us); their allowance of acts (time_us)
 	std::map<ss_, std::pair<int64_t, int64_t>> held;
+	// [CLIENT_RESUME] Whether the tables here were told that they are away
+	// (m_away)
+	bool away_told = false;
 	double action_tokens = ACTION_BURST;
 	int64_t action_at = 0;
 	// Their generator builds' allowance (BUILD_RATE; time_us)

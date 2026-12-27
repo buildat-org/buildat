@@ -406,6 +406,12 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		else
 			back();
 	});
+	// [CLIENT_RESUME] The server is told of a page that goes for good; one
+	// the browser keeps (persisted) or freezes may come back to its place
+	window.addEventListener('pagehide', function(e){
+		if(!e.persisted && window.Module && Module._buildat_leave)
+			Module._buildat_leave();
+	});
 	window.addEventListener('blur', away);
 	window.addEventListener('focus', back);
 	// **The last input** ([WEB_IDLE_FPS], [CLIENT_IDLE_FRAMES]; app.cpp

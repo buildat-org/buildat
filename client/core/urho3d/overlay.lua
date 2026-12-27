@@ -515,5 +515,43 @@ add_global_event_handler("Update", "__buildat_voice_indicator", function()
 			"Microphone open: " .. to
 end)
 
+-- [CLIENT_RESUME] **The connection is lost and may come back** (the
+-- client's app.cpp, away_step()): text over the last picture, a little
+-- darkened, and with `stop` a button of that name, whose press app.cpp
+-- reads by the element's name since nothing here runs then. Without text,
+-- all of it gone.
+local link_away = nil
+function __buildat_link_away(text, stop)
+	if link_away then
+		link_away:Remove()
+		link_away = nil
+	end
+	if not text then
+		return
+	end
+	local shade = ui.root:CreateChild("BorderImage")
+	link_away = shade
+	shade:SetName("__trusted_hidden_link_away")
+	shade.priority = 3000
+	shade.color = Color(0, 0, 0, 0.3)
+	shade:SetFixedSize(ui.root.width, ui.root.height)
+	local font = cache:GetResource("Font", "own:Fonts/Overpass-Regular.ttf")
+	local function box(name, said, y, color)
+		local b = shade:CreateChild("BorderImage")
+		b:SetName(name)
+		b:SetLayout(LM_HORIZONTAL, 0, IntRect(16, 10, 16, 10))
+		b:SetAlignment(HA_CENTER, VA_CENTER)
+		b:SetPosition(0, y)
+		b.color = color
+		local t = b:CreateChild("Text")
+		t:SetFont(font, 14)
+		t.text = said
+	end
+	box("__trusted_hidden_link_text", text, 0, Color(0.08, 0.08, 0.1, 0.9))
+	if stop then
+		box("__trusted_hidden_link_stop", stop, 52, Color(0.25, 0.25, 0.32, 0.95))
+	end
+end
+
 return {trust_color = trust_color, trust_code_text = trust_code_text}
 -- vim: set noet ts=4 sw=4:

@@ -85,6 +85,14 @@ namespace client
 		// The number in the last network:sync the server answered; 0
 		// before one
 		virtual int64_t get_synced() = 0;
+		// [CLIENT_RESUME] Since when (get_timeofday_us()) the connection is
+		// gone and update() tries to take it up again, or 0
+		virtual int64_t away_since_us() = 0;
+		// The user stops waiting for that: a lost connection
+		virtual void give_up() = 0;
+		// The client leaves for good: the server is told, if it would keep
+		// its place
+		virtual void leave() = 0;
 	};
 
 	State* createState(sp_<app::App> app);

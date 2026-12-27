@@ -119,6 +119,19 @@ namespace network
 		OldClient(const PeerInfo &info): info(info){}
 	};
 
+	// "network:resume_ask" ([CLIENT_RESUME]): a new connection has shown
+	// that it is `peer`'s client. Whoever called let_resume() for the peer
+	// says with resume_answer() whether it is still to be let back, from the
+	// new connection's address
+	struct ResumeAsk: public interface::Event::Private
+	{
+		PeerInfo::Id peer;
+		PeerInfo connection;
+
+		ResumeAsk(PeerInfo::Id peer, const PeerInfo &connection):
+			peer(peer), connection(connection){}
+	};
+
 	// **An HTTP request for an app** ([STARPORT]): what a GET or a POST to a
 	// path under /api/ on the server's port carries, as the event
 	// "network:http_request". The module whose path it is answers with
@@ -371,7 +384,9 @@ namespace network
 		// in two seconds if it does not read: a packet sent just before,
 		// such as why, still arrives (the connection kept half a second
 		// after, for the client to read it). Nothing more is sent to it.
-		virtual void disconnect(PeerInfo::Id peer) = 0;
+		// One that is away goes at once. why: told to a client that comes
+		// back to such a peer (let_resume())
+		virtual void disconnect(PeerInfo::Id peer, const ss_ &why = "") = 0;
 		// The answer to a network:http_request; the connection closes
 		// after it. A peer that has gone, or was answered, is ignored.
 		// extra_headers: more header lines, each ending in \r\n (CORS, a
@@ -490,6 +505,24 @@ namespace network
 		// the 10 s says "try again" only of a path taken so before, and not
 		// taken this time: any other may be under way
 		virtual bool http_take(PeerInfo::Id peer, bool *again = nullptr) = 0;
+
+		// [CLIENT_RESUME] **The peer may come back over a new connection**
+		// after its own is gone, as the peer it was, for 5 minutes: called
+		// once it is known who it is, as nothing else here is, and only
+		// where someone answers network:resume_ask for it (builtin/accounts
+		// does both; an app asks it for that, set_resume()). Meanwhile the
+		// peer is away: no network:client_disconnected yet but
+		// "network:client_away" (an OldClient), still in list_peers() and
+		// has_peer(), what it is sent waits (1 MB at most, or it is
+		// dropped), and pending_bytes() is more than anyone lets wait.
+		// "network:client_back" (a NewClient, its address the new one) as
+		// it returns, else network:client_disconnected. For a client older
+		// than that, or on a server in a page, nothing.
+		virtual void let_resume(PeerInfo::Id peer){}
+		// connection: ResumeAsk's. Not ok, the peer is dropped, its client
+		// told why
+		virtual void resume_answer(PeerInfo::Id connection, bool ok,
+				const ss_ &why = ""){}
 	};
 
 	inline bool access(interface::Server *server,

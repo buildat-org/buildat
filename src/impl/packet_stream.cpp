@@ -202,10 +202,7 @@ size_t PacketStream::input(InputBuffer &socket_buffer,
 			f.bytes += data.size() - 11;
 			// All the unfinished ones together: eight of them each under
 			// the limit held eight times it ([SECURITY_RUN_5])
-			size_t all = 0;
-			for(const auto &pair : m_incoming_fragments)
-				all += pair.second.bytes;
-			if(all > m_max_packet_bytes){
+			if(incoming_bytes() > m_max_packet_bytes){
 				m_incoming_fragments.erase(id);
 				throw UnknownPacketReceived("A fragmented "+fname+
 						" over the "+itos((int64_t)m_max_packet_bytes)+
@@ -334,6 +331,96 @@ ss_ PacketStream::fragment(const FragmentSequence &seq, size_t i,
 	output("core:fragment", frag, [&](ss_ &&d, bool){ out = std::move(d); },
 			true);
 	return out;
+}
+
+void ReceivedPackets::take(const char *p, size_t n)
+{
+	const size_t H = PacketStream::HEADER_BYTES;
+	while(n > 0){
+		size_t k;
+		if(partial < H){
+			k = std::min(H - partial, n);
+			std::copy(p, p + k, m_header + partial);
+			partial += k;
+			if(partial < H)
+				return;
+			m_left = m_header[3] | m_header[4]<<8 | m_header[5]<<16 |
+					(size_t)m_header[6]<<24;
+		} else {
+			k = std::min(m_left, n);
+			partial += k;
+			m_left -= k;
+		}
+		p += k;
+		n -= k;
+		if(m_left == 0){
+			packets++;
+			bytes += partial;
+			partial = 0;
+		}
+	}
+}
+
+void ReceivedPackets::drop_partial(InputBuffer &buffer)
+{
+	buffer.data.resize(buffer.data.size() - std::min(partial, buffer.size()));
+	partial = 0;
+}
+
+void SentPackets::add(const ss_ &packet, size_t framing)
+{
+	if(!keep){
+		m_packets++;
+		m_bytes += packet.size() - framing;
+		return;
+	}
+	m_kept.push_back(Kept{packet, framing});
+	m_kept_bytes += packet.size();
+	m_waiting_bytes += packet.size();
+}
+
+const ss_* SentPackets::next()
+{
+	if(m_next >= m_kept.size())
+		return nullptr;
+	const ss_ &data = m_kept[m_next].data;
+	m_waiting_bytes -= data.size();
+	m_next++;
+	return &data;
+}
+
+void SentPackets::forget()
+{
+	for(const Kept &k : m_kept)
+		m_bytes += k.data.size() - k.framing;
+	m_packets += m_kept.size();
+	m_kept.clear();
+	m_next = m_kept_bytes = m_waiting_bytes = 0;
+}
+
+bool SentPackets::confirm(uint64_t packets)
+{
+	if(packets > given())
+		return false;
+	// (fewer than were let go is late, not wrong)
+	while(m_packets < packets){
+		const Kept &k = m_kept.front();
+		m_bytes += k.data.size() - k.framing;
+		m_kept_bytes -= k.data.size();
+		m_kept.pop_front();
+		m_packets++;
+		m_next--;
+	}
+	return true;
+}
+
+bool SentPackets::resume(uint64_t packets, uint64_t bytes)
+{
+	if(packets < m_packets || !confirm(packets) || bytes != m_bytes)
+		return false;
+	m_next = 0;
+	m_waiting_bytes = m_kept_bytes;
+	return true;
 }
 
 // One round trip through the pair, which is what is worth checking here: a
@@ -621,6 +708,76 @@ static void self_check()
 		if(r5.in_flight(b5, &name, &have, &size))
 			throw Exception("packet_stream self_check: a whole packet "
 					"still in flight");
+	}
+
+	// [CLIENT_RESUME] A stream cut at every byte, and resumed over a new
+	// connection from what the reader says it got: every packet comes once
+	{
+		PacketStream w9;
+		sv_<ss_> packets;
+		for(int i = 0; i < 6; i++)
+			w9.output("test:n"+itos(i % 3), ss_(i * 3, 'a' + i),
+					[&](const ss_ &d, bool){ packets.push_back(d); });
+		ss_ whole;
+		for(const ss_ &p : packets)
+			whole += p;
+		for(size_t cut = 0; cut <= whole.size(); cut++){
+			SentPackets sent;
+			sent.keep = true;
+			ReceivedPackets received;
+			InputBuffer b9;
+			PacketStream r9;
+			sv_<ss_> got9;
+			auto read = [&](const ss_ &bytes){
+				// (in two pieces, one of them a byte)
+				for(size_t at : {(size_t)0, (size_t)1}){
+					const ss_ piece = at == 0 ? bytes.substr(0, 1) :
+							bytes.size() > 1 ? bytes.substr(1) : ss_();
+					received.take(piece.data(), piece.size());
+					b9.append(piece);
+				}
+				if(cut % 2) // (or left in the buffer over the cut)
+					r9.input(b9, [&](const ss_ &name, const ss_ &data){
+						got9.push_back(name+"="+data); });
+			};
+			ss_ first;
+			for(const ss_ &p : packets){
+				sent.add("fr"+p, 2);
+				const ss_ *q = sent.next();
+				if(first.size() < cut)
+					first += q->substr(2);
+			}
+			read(first.substr(0, cut));
+			received.drop_partial(b9);
+			if(received.packets > 1 && !sent.confirm(received.packets - 1))
+				throw Exception("packet_stream self_check: a confirmation "
+						"was refused");
+			if(sent.resume(received.packets, received.bytes + 1) ||
+					sent.resume(packets.size() + 1, whole.size()))
+				throw Exception("packet_stream self_check: a wrong count "
+						"was resumed from");
+			if(!sent.resume(received.packets, received.bytes))
+				throw Exception("packet_stream self_check: a stream cut at "
+						"byte "+itos((int64_t)cut)+" does not resume");
+			ss_ rest;
+			while(const ss_ *q = sent.next())
+				rest += q->substr(2);
+			read(rest);
+			r9.input(b9, [&](const ss_ &name, const ss_ &data){
+				got9.push_back(name+"="+data); });
+			if(got9.size() != 6 || got9[5] != "test:n2="+ss_(15, 'f') ||
+					received.packets != packets.size() ||
+					received.bytes != whole.size() ||
+					sent.given() != packets.size())
+				throw Exception("packet_stream self_check: a stream cut at "
+						"byte "+itos((int64_t)cut)+" did not come whole");
+			// What was let go cannot be gone back to
+			sent.forget();
+			if(sent.resume(packets.size() - 1, 0) ||
+					!sent.resume(packets.size(), whole.size()))
+				throw Exception("packet_stream self_check: a count after "
+						"forget() is wrong");
+		}
 	}
 
 	// A type nobody defined: what a stream read at the wrong offset looks
