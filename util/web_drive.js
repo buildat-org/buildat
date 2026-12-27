@@ -680,7 +680,16 @@ async function chrome() {
 		eval: js => ops.value(js).then(v => console.log("eval:", JSON.stringify(v)),
 				e => console.log("eval: threw", e.message)),
 	};
-	return {ops, end: async () => c.ws.close()};
+	return {ops, end: async () => {
+		// Gone as a closed tab goes, its sockets closed (some 20 ms after
+		// the answer): the browser is killed next, which a server takes
+		// for a lost connection and holds the player's place
+		// ([CLIENT_RESUME])
+		await Promise.race([c.send("Page.navigate", {url: "about:blank"}),
+				new Promise(r => setTimeout(r, 5000))]);
+		await new Promise(r => setTimeout(r, 300));
+		c.ws.close();
+	}};
 }
 
 // WebKit, Safari's engine ([WEB_MESH_OFF_THREAD]: iOS has no other), over
