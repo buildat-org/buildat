@@ -1212,6 +1212,10 @@
 		for(auto &t : m_types)
 			if(!t.second.client.empty() && !again)
 				parts.set(t.first, t.second.client);
+		// [KIT_DRAFT_TYPES] those of other types than these gone
+		for(const ss_ &t : m_draft_parts)
+			if(!again && parts.get(t).is_undefined())
+				parts.set(t, "");
 		network::access(m_server, [&](network::Interface *inetwork){
 			if(!again)
 				inetwork->send(peer, "kit:client_parts", parts.stringify());

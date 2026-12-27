@@ -329,6 +329,15 @@ static const std::set<ss_> ENTITY_KEYS = {"id", "parent", "name", "kind",
 static const std::set<ss_> COMPONENT_KEYS = {"type", "version", "params",
 		"old_params", "overrides", "links"};
 
+// [KIT_DRAFT_TYPES] Whether two custom types' rows have the same files (not
+// an object: no type)
+static inline bool same_type(const json::Value &a, const json::Value &b)
+{
+	return a.is_object() == b.is_object() &&
+			jstr(a, "source") == jstr(b, "source") &&
+			jstr(a, "client") == jstr(b, "client");
+}
+
 struct Type
 {
 	json::Value decl;

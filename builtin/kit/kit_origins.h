@@ -2151,6 +2151,80 @@
 		}
 	}
 
+	// [KIT_DRAFT_TYPES] f in each session whose types are those at hand
+	void Module::each_type_session(const std::function<void()> &f)
+	{
+		const uint64_t of = m_types_of;
+		each_session([&]{
+			if(m_types_of == of)
+				f();
+		});
+	}
+
+	// f with each type table there is but the one at hand
+	void Module::each_other_types(const std::function<void()> &f)
+	{
+		const uint64_t of = m_types_of;
+		each_session([&]{
+			if(m_types_of != of && m_types_of == m_active)
+				f();
+		});
+	}
+
+	// The draft at hand its own types from here on: the game's as they are
+	// and a box of their own. False with why when it gets none
+	bool Module::own_types_make(ss_ &why)
+	{
+		if(m_types_of)
+			return true;
+		const int64_t t0 = interface::os::time_us();
+		up_<TypeTable> t(new TypeTable());
+		t->sources = m_sources;
+		t->types = m_types;
+		t->local_types = m_local_types;
+		t->palette = m_palette;
+		t->player_types = m_player_types;
+		TypeTable &own = *t;
+		for(SlicedBuild &b : m_sliced) // (again from their start in the new box)
+			if(b.session == m_active)
+				build_drop_box(b);
+		m_sessions[m_active]->own_types = std::move(t);
+		swap_types(m_game_types);
+		swap_types(own);
+		m_types_of = m_active;
+		if(start_box(why)){
+			log_i(MODULE, "Draft %s has types of its own: %zu, their box in "
+					"%.1f ms (%s)", cs(itos(m_active)), m_sources.size(),
+					(interface::os::time_us() - t0) / 1e3,
+					cs(m_box->engine_name()));
+			return true;
+		}
+		why = "no box for the draft's own types: "+why;
+		swap_types(own);
+		swap_types(m_game_types);
+		m_types_of = 0;
+		m_sessions[m_active]->own_types.reset();
+		return false;
+	}
+
+	// The custom types whose files a draft has other than the game had as it
+	// first changed them (who put one is no difference)
+	sv_<ss_> Module::type_changes(const GameSession &gs)
+	{
+		sv_<ss_> out;
+		if(!gs.own_types)
+			return out;
+		SessionScope sc(*this, gs.id);
+		for(auto &b : gs.own_types->base){
+			auto lt = m_local_types.find(b.first);
+			if(!same_type(b.second, lt == m_local_types.end() ? json::Value() :
+					lt->second))
+				out.push_back(b.first);
+		}
+		std::sort(out.begin(), out.end());
+		return out;
+	}
+
 	// The editor state to every session's peers: the server's palette,
 	// voxel types, textures or packages changed
 	void Module::send_state_all()
@@ -3292,6 +3366,12 @@
 		GameSession *s = active_session();
 		if(!s || !s->draft)
 			return refuse("not in a draft");
+		const sv_<ss_> types = type_changes(*s);
+		if(!types.empty())
+			return refuse(types[0]+(types.size() > 1 ? " and "+itos(types.size() -
+					1)+" more custom types are" : ss_(" is"))+" changed in this "
+					"draft only: undo that, or leave the draft and put it in the "
+					"main round");
 		const ss_ name = p.name;
 		sv_<std::pair<uint64_t, json::Value>> change;
 		for(uint64_t id : s->touched){

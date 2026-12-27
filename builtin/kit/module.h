@@ -3686,6 +3686,10 @@ struct Module: public interface::Module, public Interface
 		uint64_t types_gen = 0;
 		up_<interface::WasmBox> box;
 		uint64_t box_n = 0;
+		// (not a member's, here at all times) The custom types a draft
+		// changed: the game's row as it was then (not an object: none).
+		// The others follow the game's (local_swapped())
+		sm_<ss_, json::Value> base;
 	};
 	void swap_types(TypeTable &t);
 
@@ -3739,6 +3743,9 @@ struct Module: public interface::Module, public Interface
 	// The game's types while a draft's own are in the members (m_types_of's)
 	TypeTable m_game_types;
 	uint64_t m_types_of = 0;
+	// Every custom type a draft ever changed: the client parts a peer from
+	// another table may have (joined())
+	std::set<ss_> m_draft_parts;
 	uint64_t m_next_session = 1;
 	// The peers in a session (none: the default)
 	std::map<size_t, uint64_t> m_peer_session;
@@ -3801,6 +3808,10 @@ struct Module: public interface::Module, public Interface
 		~SessionScope(){ m.enter_session(was); }
 	};
 	void each_session(const std::function<void()> &f);
+	void each_type_session(const std::function<void()> &f);
+	void each_other_types(const std::function<void()> &f);
+	bool own_types_make(ss_ &why);
+	sv_<ss_> type_changes(const GameSession &gs);
 	void send_state_all();
 
 	uint64_t session_of_peer(size_t peer)

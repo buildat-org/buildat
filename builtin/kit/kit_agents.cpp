@@ -832,7 +832,8 @@ namespace kit {
 				"type's source or (client: true) its client part; each find must "
 				"be there exactly once at its turn, else nothing is changed and "
 				"the answer names the edit. Then the type is put as put_type "
-				"puts it (its checks, loaded at once, one undo; not in a draft). "
+				"puts it (its checks, loaded at once, one undo; in a draft: there "
+				"only). "
 				"get_type reads the files.",
 				R"J({"type": "object", "properties": {
 				"name": {"type": "string", "description": "local/<name> or <name>"},
@@ -847,8 +848,8 @@ namespace kit {
 					"Only tried (syntax, load), nothing changed or saved"}},
 				"required": ["name", "edits"]})J", ""},
 			{"delete_type", "type_delete", "Deletes a custom type nothing uses "
-				"(no entity, prefab or round's start has it). One undo; not in a "
-				"draft.",
+				"(no entity, prefab or round's start has it). One undo; in a "
+				"draft: there only.",
 				R"J({"type": "object", "properties": {"name": {"type": "string"}},
 				"required": ["name"]})J", ""},
 			{"new_scene", "new_scene", "Makes a scene (letters, digits and _) "

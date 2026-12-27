@@ -7,8 +7,8 @@
 	static const ss_ PUT_TYPE_HEAD =
 		"Puts a custom type of this game, "
 		"local/<name> (any builder may edit any; one undo), loaded at "
-		"once, Running or not; it is the game's, so not in a draft "
-		"(leave_draft first). On an error (syntax, load) the answer is "
+		"once, Running or not; in a draft: in that draft "
+		"only. On an error (syntax, load) the answer is "
 		"the error and the version before runs on. Once taken, the "
 		"entities of the type keep their params and state and run its "
 		"new handlers; a movement's bodies step with its new step. ";

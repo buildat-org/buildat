@@ -9,7 +9,8 @@
 # main round Stopped first:
 #   1. draft: get_state's session a draft; a magenta part and 4 voxels
 #      there, the camera's picture of it magenta; get_state main: true (the
-#      main round's) without the part, diff: the part added, 4 cells in one
+#      main round's) without the part, ([KIT_DRAFT_TYPES]) a type's client
+#      part put there drawn there only, diff: the part added, 4 cells in one
 #      area; start in the draft its round again; leave_draft: the main
 #      round's state, its voxels and its picture as before;
 #   2. publish: refused with a goal warning, done without it; the main
@@ -42,7 +43,8 @@
 #      another's own rows taken out (one from before): the first refused with
 #      nothing changed, the second restores and says so; with a type put
 #      since on an entity of an agent's draft, the restore refused, naming
-#      the draft, its entity as it was; then the editor's
+#      the draft, its entity as it was; the type changed in the draft too
+#      ([KIT_DRAFT_TYPES]), restored, the draft's as it has it; the editor's
 #      Checkpoints window (New tab): Make, Restore and Delete, each asked, on
 #      the desktop and in the touch mode (cp_desktop.png, cp_ask.png,
 #      cp_again.png: it replaces the "before restore" there is,
@@ -273,7 +275,13 @@ if phase == "draft":
     text("stop") # (Workbench's world Running from its start)
     st = js("get_state")
     assert st["session"]["kind"] == "main" and st["round"]["state"] == "Ended", st["session"]
-    before = ids(st)
+    # [KIT_DRAFT_TYPES] a tiny box, a large one drawn by the client part it
+    # gets in the draft
+    VIEW = {"name": "ck_view", "source": """return {version = 1,
+	look = {shape = "box", size = 0.1, color = "#ff00ff", material = "glow"}}"""}
+    text("put_type", VIEW)
+    vw = placed(text("place", {"type": "local/ck_view", "pos": M}))
+    before = ids(st) | {vw}
     assert not mag(view("main_before"))
     tx = text("draft")
     sid = int(re.search(r"In your draft \(session (\d+)\)", tx).group(1))
@@ -282,6 +290,23 @@ if phase == "draft":
     assert st["session"]["where"] == "in a draft by kitboss's agent", st["session"]
     assert ids(st) == before, (ids(st), before)
     assert "you are in a draft by kitboss's agent already" in refused("draft")
+    assert not mag(view("draft_type_before"))
+    assert "in this draft only" in text("put_type", dict(VIEW, client=
+        """local magic = require("buildat/extension/urho3d")
+return {on_add = function(e)
+	local n = e.look:CreateChild("Big")
+	n.scale = magic.Vector3(4, 4, 4)
+	local m = n:CreateComponent("StaticModel")
+	m.model = magic.cache:GetResource("Model", "Models/Box.mdl")
+	local mat = magic.Material:new()
+	mat:SetTechnique(0, magic.cache:GetResource("Technique",
+			"Techniques/NoTextureUnlit.xml"))
+	mat:SetShaderParameter("MatDiffColor", magic.Color(1, 0, 1))
+	m.material = mat
+end}"""))
+    assert mag(view("draft_type"))
+    text("delete", {"id": vw})
+    assert not mag(view("draft_type_gone"))
     part = placed(text("place", PART))
     c = cells(**BOX)
     assert c == ["."] * 4, c
@@ -304,6 +329,8 @@ if phase == "draft":
     assert st["session"]["kind"] == "main" and ids(st) == before, st["session"]
     assert V not in cells(**BOX)
     assert not mag(view("main_after"))
+    text("delete", {"id": vw})
+    text("delete_type", {"name": "ck_view"})
     save(sid=sid)
 elif phase == "publish":
     tx = text("draft")
@@ -387,7 +414,7 @@ elif phase == "checkpoint":
         text("delete", {"id": b})
     l = js("list_checkpoints")
     assert len(l["checkpoints"]) == 2 and l["bytes"] < 20000, l
-elif phase in ("own", "own_old", "hold", "unhold"):
+elif phase in ("own", "own_old", "hold", "held", "unhold"):
     def tick(version, by, param, more=""):
         return """return {
 	version = %d,
@@ -583,13 +610,22 @@ elif phase == "hold":
     text("draft")
     text("set_param", {"id": a, "param": "width", "value": 9})
     save(v3=V3)
-elif phase == "unhold":
+elif phase == "held":
+    # As it was, and the type changed in the draft
     a = state()["tick"]
     assert js("get_state")["session"]["kind"] == "draft"
     assert comp(a)["params"] == {"width": 9}, comp(a)
     assert source("ck_tick") == state()["v3"]
+    assert "in this draft only" in text("put_type", {"name": "ck_tick",
+        "source": state()["v3"] + "-- the draft's\n"})
+elif phase == "unhold":
+    # The game's restored, the draft's as it has it
+    a = state()["tick"]
+    assert comp(a)["params"] == {"width": 9}, comp(a)
+    assert source("ck_tick") == state()["v3"] + "-- the draft's\n"
     text("leave_draft")
-    assert comp(a)["params"] == {"width": 3}, comp(a)
+    assert comp(a)["params"] == {"length": 3}, comp(a)
+    assert source("ck_tick") == V2
 elif phase == "playtest":
     assert "not in a draft" in refused("playtest")
     text("start")
@@ -825,10 +861,16 @@ win_desktop()
 	step 10 "ask restore from the window$" "frames 5" 'click Button "restore from the window"'
 	step 20 "restore: no Refused: .*changes types in use: local/ck_tick in a draft by kitboss's agent.*nothing changed" \
 		'click Button "checkpoint yes"'
-	mcp unhold
+	mcp held
 	step 10 "ask restore from the window$" "frames 5" 'click Button "restore from the window"'
 	step 10 "screenshot.*cp_ask" "frames 10" "screenshot $t/cp_ask.png"
 	step 20 "checkpoints: restore: (ok|no .*wait for their load)" 'click Button "checkpoint yes"'
+	while tail -n 40 "$CL" | grep -a "checkpoints: restore: " | tail -1 |
+			grep -q "wait for their load"; do
+		step 10 "ask restore from the window" "frames 10" 'click Button "restore from the window"'
+		step 20 "checkpoints: restore: (ok|no .*wait for their load)" 'click Button "checkpoint yes"'
+	done
+	mcp unhold
 	step 10 "screenshot.*cp_done" "frames 10" "screenshot $t/cp_done.png"
 	step 10 "ask restore from the window, replacing its before" \
 		'click Button "restore from the window"'

@@ -369,8 +369,10 @@
 				return;
 			ss_ on;
 			auto look = [&](const Entity &e){
+				// [KIT_DRAFT_TYPES] (one it changed stays as it has it)
 				for(const Instance &in : e.comps)
-					if(on.empty() && named.count(in.type))
+					if(on.empty() && named.count(in.type) && !(g->own_types &&
+							g->own_types->base.count(in.type)))
 						on = in.type;
 			};
 			for(auto &e : m_entities)
@@ -1956,11 +1958,10 @@
 				"session says where you are. diff lists what you changed against "
 				"the start; publish writes it into the start (refused with goal "
 				"warnings unless anyway); leave_draft drops it. It ends after 5 "
-				"minutes without a call of yours. A custom type is the whole "
-				"game's: put_type with check: true only tries that it loads; to "
-				"test new rules, put them under a new name before the draft, use "
-				"that name in the draft only, then leave it and put them over "
-				"the real one (delete_type the trial's). checkpoint keeps the start "
+				"minutes without a call of yours. put_type, edit_type and "
+				"delete_type there change the draft only (its rules and its "
+				"client parts), so test new rules there; put_type with check: "
+				"true only tries that a file loads. checkpoint keeps the start "
 				"under a name (at most 16 and 32 MiB a game) with the game's own "
 				"types, prefabs, items, sounds and voxel types, so rules and "
 				"layout go back together; list_checkpoints lists "

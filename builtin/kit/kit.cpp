@@ -2755,15 +2755,13 @@ namespace kit {
 		return why.empty() ? types_session() : why;
 	}
 
-	// Why the session at hand changes no custom type ("" it may): the
-	// game's, every session's ([KIT_ROOT_EDIT] a draft's change would be
-	// the main round's at once)
+	// Why the session at hand changes no custom type ("" it may: the default
+	// round the game's, [KIT_DRAFT_TYPES] a draft its own)
 	ss_ Module::types_session()
 	{
 		GameSession *gs = active_session();
-		return !gs ? "" : gs->draft && !gs->bench ? "in a draft: custom types "
-				"are the game's, a change goes live at once; leave the draft "
-				"first" : "in a session: the game's types are the default round's";
+		return !gs || (gs->draft && !gs->bench) ? "" :
+				"in a session: the game's types are the default round's";
 	}
 
 	// A type's files: a custom type's, Kit's own (examples) or an installed
@@ -2790,14 +2788,20 @@ namespace kit {
 		return true;
 	}
 
-	// Where a type is in use (""): an entity of any round's, the start, a
-	// prefab, the controls' movement
+	// Where a type is in use (""): an entity of any round's ([KIT_DRAFT_TYPES]
+	// not a draft's that changed it; in a draft: the draft's only), the start,
+	// a prefab, the controls' movement
 	// simplified: a prefab or the start naming it as a string anywhere (a
 	// parameter's value too) counts as a use
 	ss_ Module::local_used(const ss_ &name)
 	{
 		ss_ where;
+		const uint64_t of = m_active;
 		each_session([&]{
+			const GameSession *gs = active_session();
+			if(of ? m_active != of : gs && gs->own_types &&
+					gs->own_types->base.count(name))
+				return;
 			for(auto &e : m_entities)
 				for(const Instance &in : e.second.comps)
 					if(where.empty() && in.type == name)
@@ -2870,14 +2874,20 @@ namespace kit {
 	ss_ Module::install_local(const ss_ &name, const json::Value &row, ss_ &what,
 			bool strict, bool check)
 	{
+		// [KIT_DRAFT_TYPES] in a draft: in its own types
+		GameSession *gs = active_session();
+		ss_ why;
+		if(gs && !check && !own_types_make(why))
+			return why;
 		const bool had = m_local_types.count(name);
+		const json::Value before = had ? m_local_types[name] : json::Value();
 		const int64_t old_version = m_types.count(name) ?
 				m_types[name].version : 0;
-		const ss_ why = swap_local(name, row, strict, check);
+		why = swap_local(name, row, strict, check);
 		if(check)
 			return why;
 		if(!why.empty()){
-			each_session([&]{
+			each_type_session([&]{
 				for(auto &e : m_entities)
 					for(const Instance &in : e.second.comps)
 						if(in.type == name){
@@ -2887,6 +2897,14 @@ namespace kit {
 						}
 			});
 			return why;
+		}
+		if(gs){
+			gs->own_types->base.insert(std::make_pair(name, before));
+			// (the game's again, an undo's: it follows the game's as before)
+			auto gi = m_game_types.local_types.find(name);
+			if(same_type(row, gi == m_game_types.local_types.end() ?
+					json::Value() : gi->second))
+				gs->own_types->base.erase(name);
 		}
 		const size_t reloaded = local_swapped(name, row);
 		const int64_t version = m_types.count(name) ? m_types[name].version : 0;
@@ -2898,27 +2916,34 @@ namespace kit {
 				itos(jstr(row, "source").size())+" bytes"+(client.empty() ? ss_() :
 				", its client part "+itos(client.size()))+(reloaded ? ", "+
 				itos(reloaded)+" entities reloaded" : ss_());
-		send_state_all();
+		if(gs)
+			what += ", in this draft only";
 		return "";
 	}
 
 	// The rest of a swap_local() that took: the row kept, the palette, the
 	// entities on it, the clients' part (the caller sends the state). How
-	// many entities were reloaded
+	// many entities were reloaded. [KIT_DRAFT_TYPES] a draft's own: not in the
+	// save, and the draft's entities and clients only; the game's: into the own
+	// types of each draft that has not changed it too
 	size_t Module::local_swapped(const ss_ &name, const json::Value &row)
 	{
 		const ss_ client = row.is_object() ? jstr(row, "client") : "";
 		m_palette.erase(name);
 		m_types_gen++;
-		if(row.is_object()){
+		if(m_types_of)
+			m_draft_parts.insert(name);
+		else if(row.is_object())
 			m_kit_store->set("type:"+name, row.stringify());
+		else
+			m_kit_store->remove("type:"+name);
+		if(row.is_object()){
 			palette_add(name, false);
 		} else {
-			m_kit_store->remove("type:"+name);
 			m_player_types.erase(std::remove(m_player_types.begin(),
 					m_player_types.end(), name), m_player_types.end());
 		}
-		const size_t reloaded = row.is_object() ?
+		size_t reloaded = row.is_object() ?
 				local_reloaded(name, jstr(row, "by")) : 0;
 		// (with its shared states: the clients' new part waits for them)
 		json::Value part = json::object(), keys = json::array();
@@ -2929,16 +2954,27 @@ namespace kit {
 		part.set("shared", keys);
 		json::Value parts = json::object();
 		parts.set(name, part);
-		each_session([&]{
+		each_type_session([&]{
 			network::access(m_server, [&](network::Interface *inetwork){
 				for(auto &p : m_peers)
 					inetwork->send(p.first, "kit:client_parts", parts.stringify());
 			});
 		});
+		if(!m_types_of)
+			each_other_types([&]{
+				if(active_session()->own_types->base.count(name))
+					return;
+				const ss_ why = swap_local(name, row, false);
+				if(why.empty())
+					reloaded += local_swapped(name, row);
+				else
+					log_w(MODULE, "Draft %s keeps its %s: %s",
+							cs(itos(m_active)), cs(name), cs(why));
+			});
 		return reloaded;
 	}
 
-	// The entities of a custom type just put, in every round: its new
+	// The entities of a custom type just put, in every round on it: its new
 	// handlers from their next run, their params and their state kept (the
 	// new version's state keys added at their defaults), its errors
 	// forgotten, its look drawn again; the players' bodies on it step
@@ -2978,7 +3014,7 @@ namespace kit {
 				return !m_types[name].outputs.count(l.output);
 			}), in.links.end());
 		};
-		each_session([&]{
+		each_type_session([&]{
 			// [KIT_AGENT_FEEDBACK_1117] 3: those play removed (a gem taken)
 			// too, or Stop puts them back without a param the type got
 			for(auto &r : m_removed)
@@ -3099,10 +3135,14 @@ namespace kit {
 			row.set("by", p.name);
 		}
 		const json::Value before = had ? m_local_types[name] : json::Value();
+		// ([KIT_DRAFT_TYPES] a draft's box of its own is not the type's time)
+		if(active_session() && !check && !own_types_make(why))
+			return false;
+		const int64_t t0 = interface::os::time_us();
 		why = install_local(name, row, what, !del, check);
 		// (a plain type loads in a few ms; a loop to the budget's end
 		// takes about 100, the box's restart after it as much again)
-		const int64_t took = interface::os::time_us() - now;
+		const int64_t took = interface::os::time_us() - t0;
 		if(took > 50000)
 			m_type_slow[p.name] = interface::os::time_us() + 5 * took;
 		if(!why.empty())
@@ -3111,6 +3151,9 @@ namespace kit {
 			what = "no errors in "+name+", nothing saved";
 			return true;
 		}
+		// (after the time above: it waits for the voxel world, busy while a
+		// draft's copy is made)
+		send_state_all();
 		std::deque<Change> &u = m_undo[p.name];
 		Change c;
 		c.local_type = name;
@@ -3138,6 +3181,7 @@ namespace kit {
 		why = install_local(c.local_type, c.local_before, what);
 		if(!why.empty())
 			return false;
+		send_state_all();
 		m_edit_what = "Undone: "+what+", "+itos(m_undo[p.name].size())+
 				" more to undo";
 		log_i(MODULE, "An undo by %s: %s", cs(p.name), cs(what));
