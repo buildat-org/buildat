@@ -425,8 +425,9 @@ assert "picture" in d[6]["by"], d[6]
 # [KIT_MUSIC_HOLD] the song into the still game: on, its load's hold over
 said = re.findall(r"kit: (music.*)", open(cam, errors="replace").read()[m:])
 print("   " + "; ".join(said))
-assert any("held: the scene loading" in l for l in said), said
-assert re.match(r"music %d on at" % song, said[-1]), said
+# (or a frame just before it let the hold go: then it starts at once)
+assert re.match(r"music %d on at" % song if any("held: the scene loading" in l for l in said)
+    else r'music %d "Probe" from' % song, said[-1]), said
 call("delete", {"id": song})
 print("ok: a song into a still game held since its load: starts")
 # (its client stopped as the steps end, no answer of what it drew: the run's
