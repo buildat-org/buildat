@@ -907,8 +907,10 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				restarting = false;
 			// [TAB_HOST] The page's own client dropped with friends let in
 			// (a tab long hidden): the tab loaded again brings all back. Not
-			// one dropped as it came
-			else if(!restarting && tab_host && performance.now() > 60000)
+			// one dropped as it came, nor where the server itself is gone: the
+			// reason is shown
+			else if(!restarting && tab_host && performance.now() > 60000 &&
+					!Module.buildatPipe.gone)
 				restarting = JSON.parse(tab_host('state')).on;
 			status.innerHTML = '';
 			status.appendChild(document.createTextNode(

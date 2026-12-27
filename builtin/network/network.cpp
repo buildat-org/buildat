@@ -1759,10 +1759,12 @@ struct Module: public interface::Module, public network::Interface
 					ss_("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 					"0123456789.-[]:")+(link ? "/_?=&#%~" : ""), host) !=
 					ss_::npos){
-				if(!s.empty())
+				static bool said[2]; // (this runs for each request of the page)
+				if(!s.empty() && !said[link])
 					log_w(MODULE, "BUILDAT_CONNECT_%s is not %s: left out", link ?
 							"PRIVACY" : "DEFAULT", link ? "a link" : "an origin, "
 							"https://host[:port]");
+				said[link] = true;
 				continue;
 			}
 			r += (r.empty() ? "{" : ", ")+ss_(k)+": '"+s+"'";

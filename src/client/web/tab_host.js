@@ -272,8 +272,10 @@ window.BuildatTab = (function(){
 
 	// ---- A data channel as a stream of bytes
 	// on: {open(), data(Uint8Array), room(), gone(why)}; counted: what comes
-	// is held to the rates that the server holds a guest to (network_web.cpp)
-	var RATES = [[2000, 20000], [1 << 20, 16 << 20]]; // [a second, burst]
+	// is held to twice the rates that the server holds a guest to
+	// (network_web.cpp): the server's rule acts first, and keeps them out for a
+	// while; this one is for when its thread stands
+	var RATES = [[4000, 40000], [2 << 20, 32 << 20]]; // [a second, burst]
 	function stream(pc, dc, on, counted){
 		var q = [], queued = 0, over = false, closing = 0, away = 0;
 		var left = [RATES[0][1], RATES[1][1]], left_at = Date.now();
@@ -600,12 +602,13 @@ window.BuildatTab = (function(){
 				tries = 0;
 				var caps = m.caps || {};
 				if(S.relay && (m.relay === false || caps.relay_mb_left <= 0)){
-					// (asked again each minute: it does not say so by itself)
-					retry_at = Date.now() + 60000;
+					// (asked again every ten minutes: it does not say so by
+					// itself, and takes only so many an hour from one address)
+					retry_at = Date.now() + 600000;
 					retry = setTimeout(function(){
 						drop_ws();
 						connect();
-					}, 60000);
+					}, 600000);
 					return say('Nobody can join now: you chose the relay only, and ' +
 							(m.relay === false ? 'the relay is not available' :
 							'today\'s free relay is used up for this game') +
@@ -833,7 +836,8 @@ window.BuildatTab = (function(){
 		// it.** Another game's makers did not ask for it, nor did a tab that is
 		// a copy or that the browser brought back: there the panel asks, but
 		// not where the tab before is there and hosts. Once the game's name is
-		// known
+		// known, and only while the page is young: a game opened later in it
+		// is opened anew
 		var was = impossible() ? null : kept(KEY);
 		var nav = (performance.getEntriesByType('navigation') || [])[0];
 		var reload = !!was && Date.now() - was.left < 60000 && !!nav &&
@@ -849,7 +853,7 @@ window.BuildatTab = (function(){
 			was = null;
 			if(!w || S.on)
 				return;
-			if(reload && w.name === S.name)
+			if(reload && performance.now() < 60000 && w.name === S.name)
 				return start(!!w.relay);
 			kept(KEY, null);
 			S.relay = !!w.relay;

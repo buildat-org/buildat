@@ -26,7 +26,8 @@
 #   16. a guest's page joins again by itself five times and no more, whatever
 #       the host's server says as it goes
 #   17. a guest's page that asks for more than the one channel, or sends more
-#       than the server takes, is out
+#       than the server takes, is out: by the page too, where the server stands
+#   18. the host's server gone: the page says why, and is not loaded again by itself
 #
 # Screenshots, kept with KEEP_TMP=1: $t/<page>/*.png
 #   KEEP_TMP=1 util/tab_host_check.sh
@@ -466,6 +467,7 @@ host.log("world_menu: the name screen shown")
 host.do("frames", 5)
 host.do("type", "other")
 host.click("Button", "Create")
+bob.log("Disconnected from server: The host is opening another game", 60) # (not its name)
 host.log("tab: host: asked by itself", 120)
 host.says('Friends were in "game". Let them into this one too?')
 host.shot("another_game")
@@ -490,12 +492,15 @@ assert bob.js("window.STAYS === 1 && document.querySelector('#status button').te
 
 step("17. a guest's page that asks for more than its one channel, or sends too much, is out")
 OWN = "var P = RTCPeerConnection.prototype, make = P.createDataChannel, offer = P.createOffer;"
+KEEP = "P.createDataChannel = function(n, o){ return window.DC = make.call(this, n, o); }"
+FLOOD = "(function(){ for(var i = 0; i < 60000; i++) DC.send(new ArrayBuffer(1)); })(), 0"
 for js, said in [
 	("P.createOffer = function(){ this.addTransceiver('audio'); return offer.apply(this, arguments); }",
 		"a guest's connection: .*more than a data channel is offered"),
 	("P.createDataChannel = function(n, o){ var c = make.call(this, n, o); make.call(this, n, o); return c; }",
 		"a guest's channel is gone: it opened another channel"),
-	("P.createDataChannel = function(n, o){ return window.DC = make.call(this, n, o); }", None),
+	(KEEP, "a guest's channel is gone: it sent too much"),
+	(KEEP, None),
 ]:
 	eve.js("sessionStorage.clear(), 0")
 	eve.do("nav", "about:blank")
@@ -503,15 +508,29 @@ for js, said in [
 	eve.log("tab: guest: asked", 60)
 	eve.js(f"(function(){{ {OWN} {js}; }})(), 0")
 	eve.do("type", "zoe")
+	if said and "too much" in said: # the server hears nothing of this one
+		host.js("(function(){ var p = Module.buildatPipe, was = p.guest; p.guest = function(){ p.guest = was;"
+			" var g = was.apply(p, arguments); g.data = function(){}; return g; }; })(), 0")
 	eve.press("Join")
+	if said and "too much" in said:
+		eve.log("tab: guest: the channel is open", 60)
+		eve.js(FLOOD)
 	if said:
 		host.log("tab: host: " + said, 60)
-	if said and "another channel" in said:
+	if said and "channel is gone" in said:
 		eve.log("tab: guest: joining again") # (what the page keeps for that is written)
 eve.in_game()
-eve.js("(function(){ for(var i = 0; i < 40000; i++) DC.send(new ArrayBuffer(1)); })(), 0")
-host.log("tab: host: a guest's channel is gone: it sent too much", 30)
+eve.js(FLOOD.replace("60000", "30000").replace("Buffer(1)", "Buffer(0)"))
+host.log("it sends more than a guest may; dropping it", 30)
 assert json.loads(host.js("Module.buildatTabHost('state')"))["ready"]
+
+step("18. the host's server gone: the page says why, and is not loaded again by itself")
+host.until("performance.now() > 60000", 60)
+host.js("window.STAYS = 1, Module.buildatPipe.gone = 'the server stopped', Module.onDisconnected('the server stopped', false), 0")
+gone(host, "Disconnected: the server stopped.")
+host.shot("server_gone")
+host.do("wait", 900)
+assert host.js("window.STAYS === 1 && document.querySelector('#status button').textContent === 'Reconnect'"), "the host's page goes on"
 
 for p in Page.all:
 	p.p.stdin.close()

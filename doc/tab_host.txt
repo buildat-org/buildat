@@ -32,8 +32,9 @@ While they play:
   join again by themselves within a minute.
 - Another game opened in the tab is not let to them by itself: the page asks
   whether they may come into this one too. Until you press "Let friends
-  join" they wait, and come in by themselves once you have. It asks too in a
-  tab that the browser brought back; a copy of the tab does not host.
+  join" they wait, and come in by themselves once you have. They wait for ten
+  minutes; after that they press "Try again". It asks too in a tab that the
+  browser brought back; a copy of the tab does not host.
 - 7 friends or so are a full game: 8 connections at most, and 4 from one
   network (from one home, say).
 - One tab of a browser hosts at a time.
@@ -47,8 +48,8 @@ Joining
 Open the link and give a name. Nothing is contacted before Join is pressed.
 What it may say then:
 
-  The host's game is not open      wait: it joins as the game is back
-  right now
+  The host's game is not open      wait: it joins as the game is back; after
+  right now                        ten minutes, press "Try again"
   This link does not work any      ask for a new one, or ask the host to open
   more, or the host's tab is       the tab
   asleep
