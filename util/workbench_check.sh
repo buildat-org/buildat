@@ -630,6 +630,7 @@ cat > "$t/bob.cmds" <<'EOF'
 wait_log_any 60000 Joined as kitbob
 wait_log_any 60000 the server put the player at (0, 1.4, -4) facing 90
 wait_log_any 60000 player physics enabled
+wait_log_any 60000 kit: the load is over
 look_dir 1 -0.25 0
 wait_log_any 5000 kit: points at nothing
 frames 3
