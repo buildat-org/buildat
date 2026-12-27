@@ -47,7 +47,7 @@ f=\${1#*	} flags=\${1%%	*}
 if x86_64-w64-mingw32-g++-posix -O1 -std=c++11 \$flags -DRCCPP -fsyntax-only $I -I"\$(dirname "\$f")" "\$f" > "$t/\$(echo "\$f" | tr / _).txt" 2>&1; then
 	echo "ok \$f"
 else
-	echo "FAIL \$f"; grep -m5 "error" "$t/\$(echo "\$f" | tr / _).txt"
+	echo "not built: \$f"; grep -m5 "error" "$t/\$(echo "\$f" | tr / _).txt"
 fi
 EOF
 # The tree mounted at its own path (3rdparty/Urho3D/Build's links are
@@ -58,7 +58,7 @@ docker run --rm --security-opt label=disable -v "$here:$here:ro" -v "$t:$t" -w "
 	fail "docker: $(tail -3 "$t/out")"
 grep -v '^ok ' "$t/out"
 n=$(grep -c '^ok ' "$t/out")
-grep -q '^FAIL ' "$t/out" && fail "$(grep -c '^FAIL ' "$t/out") of $# modules do not build for Windows"
+grep -q '^not built: ' "$t/out" && fail "$(grep -c '^not built: ' "$t/out") of $# modules do not build for Windows"
 [ "$n" = $# ] || fail "$n of $# modules said ok ($t/out)"
 echo "PASS: all $# runtime-compiled modules build for Windows (mingw -fsyntax-only)"
 # vim: set noet ts=4 sw=4:

@@ -139,8 +139,9 @@ end
 
 local checked_us, last_pos = 0, nil
 magic.SubscribeToEvent("Update", function(_, ev)
-	if held then
-		K.M.wake()
+	-- (frames to see it load by; without a song nothing waits for it)
+	if held and cur then
+		K.M.wake(nil, "loading")
 	end
 	if held and settled(now(), ev:GetFloat("TimeStep")) then
 		local was = held

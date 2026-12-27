@@ -8,6 +8,7 @@
 #pragma once
 #include "kit/api.h"
 #include "accounts/api.h"
+#include "chat/api.h"
 #include "accounts/mcp.h"
 #include "main_context/api.h"
 #include "network/api.h"
