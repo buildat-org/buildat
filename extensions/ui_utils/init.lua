@@ -2181,7 +2181,7 @@ function M.safe.dim_behind(window, name)
 	window.modalShadeColor = magic.Color(0, 0, 0, DIM_ALPHA)
 	log:info("dim behind: " .. tostring(name))
 end
-function M.safe.clicks_wanted()
+local function client_screen_up()
 	-- Off the stack, a client screen is gone for good
 	local up = {}
 	for _, e in ipairs(uistack.main.stack) do
@@ -2192,7 +2192,10 @@ function M.safe.clicks_wanted()
 			table.remove(client_screens, i)
 		end
 	end
-	if #client_screens > 0 then
+	return #client_screens > 0
+end
+function M.safe.clicks_wanted()
+	if client_screen_up() then
 		return true
 	end
 	for i = #click_windows, 1, -1 do
@@ -3190,13 +3193,24 @@ local function screens_up()
 	for _ in ipairs(uistack.main.stack) do n = n + 1 end
 	return n
 end
--- Why the cover is to go now, nil: not yet. The user is asked something: a
--- field has the focus, a page by the keyboard is up (keyboard_page(): the
--- login, the server's window) or a screen came on the UI stack since
+-- The load_cover() calls of this join that did something; past COVER_CALLS
+-- none does, so a script holds no cover up for good. The client's own to
+-- set back (client/api.lua's __buildat_join_screen)
+M.cover_calls = 0
+local COVER_CALLS = 6
 local COVER_US = 5000000
+-- Why the cover is to go now, nil: not yet. The user is asked something: one
+-- of the client's own screens is up (client_screen()), a field has the
+-- focus, a page by the keyboard is up (keyboard_page(): the login, the
+-- server's window) or a screen came on the UI stack since; or did something,
+-- which the game under it has taken
 local function cover_over(c)
 	local f = magic.ui.focusElement
-	if f and f:GetTypeName() == "LineEdit" or top_page() or
+	if client_screen_up() then
+		return "the client asks"
+	elseif c.pressed then
+		return "the user pressed"
+	elseif f and f:GetTypeName() == "LineEdit" or top_page() or
 			screens_up() > c.stack then
 		return "the user is asked"
 	elseif c.whole then
@@ -3211,6 +3225,15 @@ local function cover_over(c)
 	if buildat.get_time_us() > c.till then
 		return "not whole in 5 s"
 	end
+end
+
+for _, event in ipairs({"KeyDown", "TouchBegin", "MouseButtonDown"}) do
+	magic.SubscribeToEvent(event, function(_, data)
+		if load and load.cover and
+				not (event == "KeyDown" and data:GetBool("Repeat")) then
+			load.cover.pressed = true
+		end
+	end)
 end
 
 -- The join's own lines, until a game takes the screen
@@ -3305,16 +3328,19 @@ end
 -- load_cover([whole[, name]]) ([WEB_LOAD_TIDY]): the join's loading screen
 -- (a new one if none is up) kept past the game's scripts and over all of the
 -- UI, so that a load is one thing and then the whole game: until whole() is
--- true, asked each frame, or the user is asked something (a field with the
--- focus, a page of keyboard_page(), a screen on the UI stack), 5 s after the
--- last call at most. name, when known, is the game's on stripe two. Nothing
--- on a screen the game took (load_screen()) nor over a page already up. The
--- world is drawn under it, its shaders ready then.
+-- true, asked each frame, the user is asked something (a field with the
+-- focus, a page of keyboard_page(), a screen on the UI stack) or presses a
+-- key or the screen, 5 s after the call at most; the seventh call of a join
+-- and later do nothing. name, when known, is the game's on stripe two.
+-- Nothing on a screen the game took (load_screen()) nor over a page or one
+-- of the client's own screens already up. The world is drawn under it, its
+-- shaders ready then.
 function M.safe.load_cover(whole, name)
 	if whole and type(whole) ~= "function" or name and type(name) ~= "string" then
 		error("load_cover: whole is a function and name a string", 2)
 	end
-	if load and load.taken then
+	if load and load.taken or client_screen_up() or
+			M.cover_calls >= COVER_CALLS then
 		return
 	end
 	if not load then
@@ -3326,11 +3352,13 @@ function M.safe.load_cover(whole, name)
 		load.join_what = "Starting the game"
 	end
 	join_ticks()
+	M.cover_calls = M.cover_calls + 1
 	local s = load
-	s.cover = {whole = whole, stack = s.cover and s.cover.stack or
-		screens_up(), till = buildat.get_time_us() + COVER_US}
-	-- (over it all, and what is under it takes no clicks)
-	s.screen.priority, s.screen.enabled = 1000000, true
+	s.cover = s.cover or {stack = screens_up()}
+	s.cover.whole, s.cover.till = whole, buildat.get_time_us() + COVER_US
+	-- (over all of the game's, which safe_classes.lua keeps to 999, and
+	-- under the client's own, from 1000; what is under it takes no clicks)
+	s.screen.priority, s.screen.enabled = 999, true
 	load_part(whole and 0.8 or 0.6)
 	if name and name ~= "" then
 		s.game = true

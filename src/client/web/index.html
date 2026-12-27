@@ -891,7 +891,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		// or null where this page hosts nothing
 		buildatTabHost: function(what){ return tab_host && tab_host(what); },
 		// buildat.wasm read as a stream, for stripe two; the size a
-		// compressed answer has is not the file's, so then none
+		// compressed answer has is not the file's, which the server says
+		// in X-Full-Length (without it, none)
 		instantiateWasm: function(imports, done){
 			fetch(client + '.wasm').then(function(r){
 				if(!r.ok)
@@ -899,9 +900,7 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				var size = +r.headers.get(r.headers.get('Content-Encoding') ?
 						'X-Full-Length' : 'Content-Length') || 0;
 				var reader = r.body.getReader(), have = 0;
-				// ([WEB_LOAD_TIDY] compiled as it comes)
-				return WebAssembly.instantiateStreaming(new Response(
-						new ReadableStream({pull: function(out){
+				var body = new Response(new ReadableStream({pull: function(out){
 					return reader.read().then(function(c){
 						if(c.done)
 							return out.close();
@@ -909,7 +908,13 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 						coming(client + '.wasm', have, size);
 						out.enqueue(c.value);
 					});
-				}}), {headers: {'Content-Type': 'application/wasm'}}), imports);
+				}}), {headers: {'Content-Type': 'application/wasm'}});
+				// ([WEB_LOAD_TIDY] compiled as it comes; Safari from 15)
+				return WebAssembly.instantiateStreaming ?
+					WebAssembly.instantiateStreaming(body, imports) :
+					body.arrayBuffer().then(function(b){
+						return WebAssembly.instantiate(b, imports);
+					});
 			}).then(function(r){
 				done(r.instance, r.module);
 			}, function(e){

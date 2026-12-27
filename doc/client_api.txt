@@ -2131,12 +2131,16 @@ load_cover([whole[, name]])
 - [WEB_LOAD_TIDY] The join's loading screen kept over the game, its UI and
   its clicks included, until whole() is true (asked each frame): for a
   game whose first frames are partial. It goes at once, whatever whole()
-  says, when a text field has the focus, a page of keyboard_page() is up or
-  a screen comes on uistack.main (the user is asked something), and 5 s
-  after the last load_cover() at most. name, the game's, is shown under the
-  line. Without whole: the game that goes on from here calls it again.
-  Nothing when the game took the screen (load_screen()) or a page is up
-  already. The log says "load cover: gone, " and why.
+  says, when a text field has the focus, a page of keyboard_page() is up,
+  uistack.main has more screens than at the first call or one of the
+  client's own (the network permission dialog, the file picker), or the
+  user presses a key, a mouse button or the screen; and 5 s after the last
+  load_cover() at most, of which a join has six, the later ones doing
+  nothing. name, the game's, is shown under the line. Without whole: the
+  game that goes on from here calls it again. Nothing when the game took
+  the screen (load_screen()) or a page or a screen of the client's own is
+  up already. Its priority is 999. The log says "load cover: gone, " and
+  why.
 join_screen(what, got, total)
 - The client's own: what = "connect", "files" (got of total), "starting",
   "done" or "left".

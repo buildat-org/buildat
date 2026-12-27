@@ -477,13 +477,17 @@ void LuaScript::HandlePostUpdate(StringHash eventType, VariantMap& eventData)
     // which with a large bound heap (voxel geometry, the Urho3D bindings) costs
     // more than everything else the frame does. An incremental step keeps the
     // heap bounded at a cost proportional to what was allocated.
-    // Not in the first 600 frames before 64 MB [WEB_LOAD_TIDY]: the client
-    // starts with the collector stopped (app.cpp's start_lua(); this step
-    // starts it), as the heap only grows while a game loads, and walking it
-    // was a twentieth of a phone's load.
+    // Not in the first 600 frames from the client's start before 64 MB
+    // [WEB_LOAD_TIDY]: a web client's load is in them, the heap only grows,
+    // and walking it was a twentieth of a phone's load. Till then Lua's own
+    // rounds bound it, at a pause of 400 (app.cpp's start_lua()).
     static unsigned frames = 0;
-    if (++frames > 600 || lua_gc(luaState_, LUA_GCCOUNT, 0) > 64 * 1024)
+    static bool stepped = false;
+    if (stepped || ++frames > 600 || lua_gc(luaState_, LUA_GCCOUNT, 0) > 64 * 1024)
     {
+        if (!stepped)
+            lua_gc(luaState_, LUA_GCSETPAUSE, 200);
+        stepped = true;
         URHO3D_PROFILE(LuaCollectGarbage);
         lua_gc(luaState_, LUA_GCSTEP, 0);
     }

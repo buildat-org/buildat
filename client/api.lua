@@ -2639,6 +2639,9 @@ buildat.max_fps = __buildat_max_fps
 -- the log's, not the client's end.
 function __buildat_join_screen(what, got, total)
 	local ui_utils = __buildat_require_extension("ui_utils")
+	if what == "starting" then
+		ui_utils.cover_calls = 0
+	end
 	local ok, err = pcall(ui_utils.safe.join_screen, what, got, total)
 	if not ok then
 		log:error("join screen: " .. tostring(err))
