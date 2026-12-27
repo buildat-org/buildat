@@ -1,7 +1,11 @@
 -- A button on the players' screens ([KIT_UI_COMPONENTS], stage 4m): a
 -- player presses it (a click, a tap) and it signals "pressed" and
 -- "released", as by them; with `closes`, a press hides its parent panel too
--- (a dialog's OK). Or with `action` (a kit/action's name) it is that
+-- (a dialog's OK). [KIT_UI_PRESS_LOCAL] On the presser's own client a press
+-- shows, hides and toggles at once the kit/ui_* elements of `to` "player" it
+-- is linked to (by id), the panel it `closes` (`to` "player") too, and reaches
+-- the on_input of a linked type's client part; the server's answer follows.
+-- Or with `action` (a kit/action's name) it is that
 -- action's button: it presses the action, its own signals silent, and
 -- with no `label` it is called what the action is. [KIT_SCENE_PACKAGES]
 -- `action` "pause_menu": it opens the app's pause menu (Esc's, the touch

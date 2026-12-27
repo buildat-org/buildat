@@ -2599,7 +2599,7 @@
 		if(join){
 			joined(peer);
 			send_all_mine(peer);
-			p.pparams_sent = "-"; // [KIT_PLAYER_PARAMS]
+			p.pparams_sent = p.ui_links_sent = "-"; // [KIT_PLAYER_PARAMS]
 		}
 		if(m_open_tools && can_edit_u(peer)){
 			m_open_tools = false;

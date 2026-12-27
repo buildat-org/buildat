@@ -631,6 +631,8 @@ struct Peer
 	// [KIT_PLAYER_PARAMS] "kit:pparams" as last sent ("": none; "-" nothing
 	// sent yet: a joining client is told, what it had from elsewhere dropped)
 	ss_ pparams_sent = "-";
+	// [KIT_UI_PRESS_LOCAL] "kit:ui_links" likewise
+	ss_ ui_links_sent = "-";
 	// [KIT_EDIT_MODE_FPS] kit:edit_state's keys as last sent (JSON): one the
 	// same again goes by name in "same", not again (about 100 KB a state
 	// in edit mode, the types' declarations most of it)

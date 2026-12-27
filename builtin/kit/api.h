@@ -1105,7 +1105,8 @@ namespace interface
 //   `e` (e.id, e.node, e.state, e.look, e.hinge, e.body, e.swing, e.mine,
 //   e.you, e:shown(key), e:predict(key, v, s) ([KIT_PART_PREDICT] shown so
 //   until the server's value -- a per_player state's: this player's own --
-//   changes or s, 1, pass; no on_state for it nor for its end),
+//   changes or s, 1, pass; no on_state for it nor for its end; one made
+//   while the last holds outlasts the server's answers to the earlier),
 //   e:near(d), e:log(text): this client's log only; [KIT_PART_FRAME]
 //   e:frame_box(box), e:view_area(free), below; [KIT_SMALL_PIECES] e.params:
 //   the values of the
@@ -1169,6 +1170,21 @@ namespace interface
 //   before the server's on_enter(c, by) hears of it: a gem gone at once
 //   (e:predict), the server still the one that decides. The zone's cells go
 //   in kit_show (zones) for an entity with client parts only.
+//   [KIT_UI_PRESS_LOCAL] **A UI button's press at once**: a client part's
+//   on_input(e, input): this player pressed (or let go of) a kit/ui_button,
+//   or a "cover" panel, linked to that input of its entity: called on their
+//   own client in that frame, a round trip before the server's on_input(c,
+//   input, value, by), so it may e:predict() what that will do; no other
+//   client's part hears of it, nor of the input from anything else. A
+//   kit/ui_* element of `to` "player" linked to a button (show, hide,
+//   toggle), a button's `closes` and a cover's `tap_closes` likewise are
+//   shown so at once with no code. What the server does not confirm in a
+//   second goes back. Told to a client ("kit:ui_links"): the links of the
+//   buttons that player sees, those to such targets alone, in their scene
+//   and by id. A link by name (to_name), or on from a kit/gate or another
+//   type between, is the server's as before; so is what a button does that
+//   a player should not be able to look up (which answer is right): put a
+//   kit/gate between.
 //   [KIT_REPORT] **A board a part draws** (Take It Easy's): on_click(e,
 //   hit): a left click or a tap in play, not the UI's, that no usable
 //   entity nor a solid voxel nearer takes before it (nor a spectator's

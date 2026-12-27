@@ -220,7 +220,9 @@ end
 --   skip_offscreen = true, not while the entity is out of the play camera's
 --   view: offscreen() below; [KIT_STILL_FRAMES] returns when its next frame is
 --   wanted: M.wake_by above), on_use(e) (this player used it, before
---   the server hears of it), on_remove(e); [KIT_PLANE] stage 4: a movement's
+--   the server hears of it), [KIT_UI_PRESS_LOCAL] on_input(e, input) (this
+--   player pressed a UI button linked to that input of it, before the server
+--   hears of it: M.ui_local), on_remove(e); [KIT_PLANE] stage 4: a movement's
 --   draw(s, node, yaw, p) draws the players' bodies (move.lua's top)
 --   [KIT_CLIENT_REACT] (1) on_enter(e), on_leave(e): this player's own
 --   predicted body met its zone or left it, by this client's own test
@@ -232,7 +234,8 @@ end
 --   [KIT_BOT_DIFFICULTY]), e:shown(key) (the state as drawn),
 --   e:near(d) (this player's entity within d of it),
 --   e:predict(key, value, seconds) (drawn so at once, until the server's
---   value changes or the seconds, 1, pass), e:log(text) (this client's log),
+--   value changes (to none of those predicted before it: two quick presses)
+--   or the seconds, 1, pass), e:log(text) (this client's log),
 --   [KIT_PART_FRAME] e:frame_box(box) (the box a frame of this entity fits),
 --   e:view_area(free) (what the camera shows of e.node's plane),
 --   [KIT_UI_CLIENT_PART] e.ui (its element's rect, the screen, set{...}:
@@ -292,6 +295,48 @@ function M.server_state(n, key)
 	return parse(n.node:GetVar("kit:" .. key))
 end
 
+-- [KIT_UI_PRESS_LOCAL] A prediction of v over the server's value now, for
+-- seconds. One made while the last still holds (two quick presses) keeps the
+-- earlier ones' values: the server's answers to those do not end it
+function M.predicted(last, v, server, seconds)
+	local past = {}
+	if last and M.holds(last, server) then
+		past = last.past
+		local s = shown(last.value)
+		if past[#past] ~= s then
+			past[#past + 1] = s
+		end
+		-- (one predicted a frame, as a drag's)
+		if #past > 32 then
+			table.remove(past, 1)
+		end
+	end
+	return {value = v, was = shown(server), past = past,
+			till = buildat.get_time_us() + (tonumber(seconds) or 1) * 1000000}
+end
+
+-- Whether it still holds: its time not up, and the server's value as it was
+-- or an earlier one's
+function M.holds(p, server)
+	if buildat.get_time_us() >= p.till then
+		return false
+	end
+	local s = shown(server)
+	if s == p.was then
+		return true
+	end
+	for i, v in ipairs(p.past) do
+		if v == s then
+			for _ = 1, i do
+				table.remove(p.past, 1)
+			end
+			p.was = s
+			return true
+		end
+	end
+	return false
+end
+
 -- A state as it is drawn: the server's, or this client's prediction until
 -- the server's value ([KIT_PART_PREDICT] a per_player one's: this player's
 -- own) changes from what it was then, or its time is up
@@ -300,7 +345,7 @@ local function value(n, key)
 	local server = M.server_state(n, key)
 	local p = n.predicted and n.predicted[key]
 	if p then
-		if buildat.get_time_us() < p.till and shown(server) == p.was then
+		if M.holds(p, server) then
 			return p.value
 		end
 		-- ([KIT_PREDICT_UNDONE] dropped outside draw_look, by a client
@@ -503,6 +548,16 @@ local function call(n, part, fn, ...)
 				fn .. ": " .. err)
 		buildat.send_packet("kit:part_failed", network.write_json({
 				id = n.e.id, type = t, handler = fn, error = err:sub(1, 300)}))
+	end
+end
+
+-- [KIT_UI_PRESS_LOCAL] An input a UI button's link sends entity n's component
+-- of type t, on the presser's own client as they press (ui.lua's
+-- M.ui_local): its client part may predict what the server will do
+function M.part_input(n, t, input)
+	local part = P.parts[t]
+	if n.added and part then
+		call(n, part, "on_input", input)
 	end
 end
 
@@ -1573,8 +1628,8 @@ local function entity_view(id, n)
 	function e:predict(key, v, seconds)
 		key = tostring(key)
 		n.predicted = n.predicted or {}
-		n.predicted[key] = {value = v, was = shown(M.server_state(n, key)),
-				till = buildat.get_time_us() + (tonumber(seconds) or 1) * 1000000}
+		n.predicted[key] = M.predicted(n.predicted[key], v,
+				M.server_state(n, key), seconds)
 		n.on = nil
 		log:info("kit: entity " .. id .. " predicted " .. key .. " = " ..
 				shown(v))

@@ -366,7 +366,7 @@ local function min_text()
 end
 
 -- The state as this player sees it: theirs over everyone's
-local function state(n, id, key)
+local function server_state(n, id, key)
 	local own = mine[id] and mine[id].own
 	if type(own) == "table" and own[key] ~= nil then
 		return own[key]
@@ -385,6 +385,55 @@ local function state(n, id, key)
 		c[key] = got
 	end
 	return got[1]
+end
+
+-- [KIT_UI_PRESS_LOCAL] As the server has it, or this player's own press's
+-- "shown" till it answers (M.ui_local)
+local function state(n, id, key)
+	local v = server_state(n, id, key)
+	local p = key == "shown" and n.ui_shown
+	if p then
+		if M.holds(p, v) then
+			M.wake((p.till - buildat.get_time_us()) / 1e6)
+			return p.value
+		end
+		n.ui_shown = nil
+	end
+	return v
+end
+
+-- [KIT_UI_PRESS_LOCAL] What this player's press of a kit/ui_button (or a
+-- cover) does at once here, before the server's answer: {["<its id>"] = {
+-- {output, to, what, input}...}}, the links of those on their screen as the
+-- server tells them (kit_play_grants.h's send_ui_links()). what: "ui", an
+-- element shown, hidden or toggled for them alone; else the type whose
+-- client part has on_input
+local ui_links = {}
+buildat.sub_packet("kit:ui_links", function(data)
+	local m = network.parse_json(data)
+	ui_links = type(m) == "table" and m or {}
+	log:info("kit: ui links told: " .. data:sub(1, 500))
+end)
+
+function M.ui_local(id, output)
+	for _, l in ipairs(ui_links[tostring(id)] or {}) do
+		local to = tonumber(l[2])
+		local n = l[1] == output and P.nodes[to]
+		if n and l[3] == "ui" then
+			local now, on = state(n, to, "shown") == true, l[4] == "show"
+			if l[4] == "toggle" then
+				on = not now
+			end
+			if on ~= now or n.ui_shown then
+				n.ui_shown = M.predicted(n.ui_shown, on, server_state(n, to, "shown"))
+				log:info("kit: ui " .. to .. " " .. (on and "shown" or "hidden") ..
+						" by the press of " .. id .. ", before the server's answer")
+			end
+		elseif n then
+			M.part_input(n, l[3], l[4])
+		end
+	end
+	M.wake()
 end
 
 -- [KIT_PIECES] The name of whose "player:<id>" or "bot:<id>" (or id) v is, one who
@@ -459,6 +508,10 @@ local function shown(el)
 end
 
 local function drop(r)
+	-- (gone while held: let go)
+	if r.down then
+		r.press(false)
+	end
 	if r.el then
 		pcall(function() r.el:Remove() end)
 	end
@@ -674,6 +727,14 @@ local function make(r, id, parent, in_panel)
 	end
 	el.enabled = true
 	r.press = function(down)
+		-- A press whose end never came (hidden while held, or slid off: no
+		-- Released) ends first: the server takes no second one of it
+		if down and r.down then
+			r.press(false)
+		elseif not down and not r.down then
+			return
+		end
+		r.down = down
 		if E.editing then
 			return
 		end
@@ -702,6 +763,7 @@ local function make(r, id, parent, in_panel)
 			M.press_action(a, down)
 		else
 			buildat.send_packet("kit:ui", id .. (down and " 1" or " 0"))
+			M.ui_local(id, down and "pressed" or "released")
 		end
 	end
 end
@@ -2285,6 +2347,10 @@ local function update()
 			end
 			r.vis = not edit_off() and layer_on and not r.skip and
 					not (r.empty and not frame) and ((live and r.on) or frame or (r.own ~= nil and r.on))
+			-- (hidden while held: Urho3D says no Released of it)
+			if r.down and not r.vis then
+				r.press(false)
+			end
 			-- [KIT_UI_EMPHASIS] its appear, on_change and pulse_below
 			local es, eop, edy = emphasis(r, u, now, frame)
 			r.eop = eop * (pr and pr.eop or 1)

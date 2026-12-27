@@ -2430,6 +2430,7 @@ struct Module: public interface::Module, public Interface
 	bool any_moving();
 	void send_controls();
 	void send_player_params();
+	void send_ui_links();
 
 	// ---- [MUSIC_SYNTH] kit/music: each player's song, played by their client
 	// (client_lua/music.lua) from the audio thread

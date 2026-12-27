@@ -1855,6 +1855,13 @@
 				"through its background, and takes every tap and click its own "
 				"buttons do not: its output pressed, and with tap_closes it "
 				"hides. Nothing of the game or the HUD under it gets one.\n"
+				// [KIT_UI_PRESS_LOCAL]
+				"- A button that answers at once: with to \"player\" a "
+				"kit/ui_* element linked to a kit/ui_button (show, hide, "
+				"toggle), and a panel the button closes, change on the "
+				"presser's client without waiting for the server. Links by "
+				"to_name or through a kit/gate wait for it; keep one between "
+				"when the link itself is a secret (the right answer).\n"
 				// [KIT_PIECES]
 				"- Boards and pieces (checkers, a hex board, tiles) need no "
 				"code: kit/board on the table's entity (grid square, hex or hex_flat, setup \"1b1b1b1b/"
@@ -1904,6 +1911,10 @@
 				"player's own client as their predicted body meets the zone "
 				"(the server's shapes), a round trip before the server's "
 				"on_enter: animate there (e:predict), decide on the server. "
+				// [KIT_UI_PRESS_LOCAL]
+				"Its on_input(e, input) likewise: the player pressed a "
+				"kit/ui_button linked (by id) to that input of its entity, "
+				"called on their client before the server's on_input. "
 				+TYPE_PLAYERS_TEXT+"\n"
 				// [KIT_CLIENT_REACT] (2), (3), (4)
 				"- "+TYPE_CLIENT_PART_TEXT+"\n"
