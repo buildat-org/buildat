@@ -1447,6 +1447,9 @@ struct CApp: public App, public magic::Application
 		// window is closed and nowhere else, so the paths that exit without
 		// the window -- a command sequence ending, an error -- send it here.
 		SendEvent(magic::E_EXITREQUESTED);
+		// (stop_local_server() waits for its port to be let go)
+		if(m_state)
+			m_state->drop_loopback();
 		stop_local_server();
 
 		magic::Graphics *g = GetSubsystem<magic::Graphics>();
@@ -2910,6 +2913,7 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(local_server_running)
 		DEF_BUILDAT_FUNC(keep_local_server)
 		DEF_BUILDAT_FUNC(local_server_port)
+		DEF_BUILDAT_FUNC(local_server_loopback_port)
 		DEF_BUILDAT_FUNC(game_storage_dir)
 		DEF_BUILDAT_FUNC(set_client_keys)
 		DEF_BUILDAT_FUNC(server_address)
@@ -3297,6 +3301,8 @@ struct CApp: public App, public magic::Application
 			lua_sethook(L, nullptr, 0, 0);
 		// A local server on its way out is reaped here rather than in
 		// whoever asked for it to go ([QUIT_STALL])
+		if(g_stopping_server && m_state)
+			m_state->drop_loopback();
 		step_stop_local_server();
 		check_lost_connection();
 		if(g_shutdown_signal != 0 && !m_shutdown_signal_handled){

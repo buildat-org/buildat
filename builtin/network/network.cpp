@@ -83,7 +83,8 @@ struct PipeSocket: public interface::TCPSocket
 	{
 		if(m_pipe == INVALID_HANDLE_VALUE)
 			return;
-		DisconnectNamedPipe(m_pipe);
+		// Closed, not disconnected: that throws away what the client has not
+		// read yet, an HTTP answer's end ([MCP_LOCAL_WINDOWS])
 		CloseHandle(m_pipe);
 		m_pipe = INVALID_HANDLE_VALUE;
 	}
@@ -93,7 +94,12 @@ struct PipeSocket: public interface::TCPSocket
 	bool accept_fd(const TCPSocket&){ return false; }
 	bool set_nonblocking(bool){ return true; }
 	bool wait_data(int){ return false; }
-	ss_ get_local_address() const { return "pipe"; }
+	// Who comes from this machine asked for a loopback address, which is
+	// what ws_origin_ok() refuses a rebound name by ([MCP_LOCAL_WINDOWS])
+	ss_ get_local_address() const
+	{
+		return m_remote.compare(0, 4, "127.") == 0 ? "127.0.0.1" : "pipe";
+	}
 	ss_ get_remote_address() const { return m_remote; }
 	bool send_fd(const ss_ &data)
 	{
@@ -1130,7 +1136,15 @@ struct Module: public interface::Module, public network::Interface
 				load_web_file(name, path, "");
 		}
 
-		if(!m_listening_socket->bind_fd(address, port) ||
+		ss_ bind_port = port;
+#ifdef _WIN32
+		// Nobody reaches a box's loopback, and a listener there would take
+		// what comes to the client's relay at this port ([MCP_LOCAL_WINDOWS]):
+		// any free one
+		if(m_server->get_config().get<bool>("boxed") && address == "127.0.0.1")
+			bind_port = "0";
+#endif
+		if(!m_listening_socket->bind_fd(address, bind_port) ||
 				!m_listening_socket->listen_fd()){
 			log_i(MODULE, "Failed to bind to %s:%s, fd=%i", cs(address), cs(port),
 					m_listening_socket->fd());
@@ -1140,7 +1154,7 @@ struct Module: public interface::Module, public network::Interface
 			throw Exception("Failed to bind socket");
 			return;
 		} else {
-			log_i(MODULE, "Listening at %s:%s, fd=%i", cs(address), cs(port),
+			log_i(MODULE, "Listening at %s:%s, fd=%i", cs(address), cs(bind_port),
 					m_listening_socket->fd());
 #ifdef _WIN32
 			// Boxed, the client that started this server comes by a pipe;

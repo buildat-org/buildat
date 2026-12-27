@@ -376,9 +376,17 @@ ss_ confine(core::Config &config, const ss_ &module_path, int *exit_code)
 	PROCESS_INFORMATION pi = {};
 	// Ctrl+C reaches the child on the console they share; this side waits
 	SetConsoleCtrlHandler(nullptr, TRUE);
+	// The launcher's token, which main() took out of the environment: the
+	// child takes it the same way. Without it the child's owner is whoever
+	// comes from 127.0.0.1, any program here by the client's relay
+	// ([MCP_LOCAL_WINDOWS])
+	const ss_ token = config.get<ss_>("owner_token");
+	if(!token.empty())
+		SetEnvironmentVariableW(L"BUILDAT_OWNER_TOKEN", wide(token).c_str());
 	BOOL ok = CreateProcessW(nullptr, &cmd[0], nullptr, nullptr, TRUE,
 			EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED, nullptr, nullptr,
 			&si.StartupInfo, &pi);
+	SetEnvironmentVariableW(L"BUILDAT_OWNER_TOKEN", nullptr);
 	DeleteProcThreadAttributeList(si.lpAttributeList);
 	CloseHandle(wr);
 	CloseHandle(nul);

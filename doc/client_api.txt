@@ -990,9 +990,12 @@ buildat.safe.start_local_server(app[, launch]) -> true, or false and why
   -u. Any stop, and a "0" from it, ends that.
 buildat.safe.stop_local_server(force) -> true, or false and why
 - Ask the local server to stop, or kill it when force is true.
-buildat.safe.local_server_state() -> port or nil, status
+buildat.safe.local_server_state() -> port or nil, status, loopback port or nil
 - The port once the local server answers, and the last status line of its
-  log. extensions/launch_menu/screens.lua uses these three: every launch UI
+  log. The third where the server is joined by a pipe (Windows): the port
+  this client listens at for it on 127.0.0.1, once an agent of the server's
+  needs it ([MCP_LOCAL_WINDOWS]).
+  extensions/launch_menu/screens.lua uses these three: every launch UI
   starts its apps through its screens.
 buildat.safe.lan_address() -> "a.b.c.d" or nil
 - This machine's address on the LAN, only while connected to the server this
