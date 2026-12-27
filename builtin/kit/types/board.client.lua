@@ -869,10 +869,11 @@ local function draw_marks(e)
 	end
 	-- (laid tentatively: a tick at it, over all; the player's last move that a tap
 	-- takes back: an arrow round to the left)
-	local t = {}
+	local t, tall = {}, 0
 	local seat, mine = my_seat(e), undoable(e)
 	for id, p in pairs(e.P) do
 		local o = (p.was or id == mine) and b:info(p.spot)
+		tall = o and math.max(tall, (p.hi - p.lo) * 1.05) or tall
 		if o and (o.seat == 0 or o.seat == seat) then
 			local x, z, _, s = spot_at(e, p.spot)
 			local k = 0.21 * c * s
@@ -901,7 +902,7 @@ local function draw_marks(e)
 		end
 	end
 	kit.shapes(e.marks, l, {lit = true})
-	e.ticks.position = V3(0, e.tall + 0.05, 0)
+	e.ticks.position = V3(0, tall + 0.05, 0)
 	kit.shapes(e.ticks, t)
 end
 
@@ -1052,10 +1053,6 @@ local function refresh(e, all)
 	end
 	pick_sure(e)
 	place(e, now)
-	e.tall = 0
-	for _, q in pairs(e.P) do
-		e.tall = math.max(e.tall, q.was and (q.hi - q.lo) * 1.05 or 0)
-	end
 	draw_marks(e)
 end
 
@@ -1182,7 +1179,7 @@ local part = {
 	on_add = function(e)
 		e.top = e.node:CreateChild("board")
 		e.marks, e.ticks = e.top:CreateChild("marks"), e.top:CreateChild("ticks")
-		e.P, e.S, e.moving, e.faces, e.fans, e.h, e.tall = {}, {}, {}, {}, {}, 0, 0
+		e.P, e.S, e.moving, e.faces, e.fans, e.h = {}, {}, {}, {}, {}, 0
 		e.notes = {}
 		e.ratio = magic.ui.root.width / math.max(1, magic.ui.root.height)
 		e.live = K.board_live()
