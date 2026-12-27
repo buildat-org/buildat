@@ -57,6 +57,7 @@ for _, name in ipairs({"KEY_RETURN", "KEY_RETURN2", "KEY_KP_ENTER",
 	if _G[name] then MOVE_KEYS[_G[name]] = true end
 end
 assert(MOVE_KEYS[KEY_RETURN], "safe_classes: no key constants")
+magic_sandbox.MOVE_KEYS = MOVE_KEYS
 local function hidden_key(key)
 	return not MOVE_KEYS[key] and secret_focus()
 end
@@ -2233,8 +2234,7 @@ function M.define(dst, util)
 			-- login -- and drops no focus
 			SetFocus = util.wrap_function({"UIElement", "boolean"},
 				function(self, enable)
-					if magic_sandbox.keys_withheld() and
-							(not enable or not magic_sandbox.is_secret_field(self)) then
+					if not magic_sandbox.may_focus(enable and self or nil) then
 						return
 					end
 					self:SetFocus(enable)
@@ -3056,8 +3056,7 @@ function M.define(dst, util)
 				function(self, element)
 					-- **Not off the client's login** ([SEC_SECRET_FOCUS]):
 					-- see UIElement:SetFocus
-					if magic_sandbox.keys_withheld() and
-							not magic_sandbox.is_secret_field(element) then
+					if not magic_sandbox.may_focus(element) then
 						return
 					end
 					if element == nil then

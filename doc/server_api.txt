@@ -840,7 +840,7 @@ a release or the app's new version ready, Update now, and the Updates
 setting -- when nobody is on, at most 5, 30 or 120 min; at once; when
 nobody is on or by Update now -- through files in <user>/apps/<app>/ the
 script reads; the admins on are told "<it> is ready: Update now in the
-Server window, or by itself when nobody is on, in <N> min at the latest"
+Server window, or by itself when nobody is on, within <N> min of being ready"
 (as the setting is; the page says so too); the script's header has the
 files); for a moderator Accounts and Statistics. **Statistics** ([SERVER_STATS]): accounts
 samples the players joined, the peak tick gap and the memory each minute
@@ -864,22 +864,30 @@ accounts.health_rows(w) adds rows to Health.
 and "starport:" packets are sent and received by accounts/accounts.lua alone
 (client_api.txt's send_packet).
 - For app authors: what an app's client code may do goes through what
-  accounts.lua returns, as above: start(), logout(), who(), users, its pages.
-  Its admin() and passwd() do nothing any more (they act with the account's
-  rights and asked nobody), and its requester() takes the app's own packets
-  only. An app that has a login form of its own sends it by
-  accounts.send_login(name, password, ...), with start() called before. A
-  Kit type needs none of it.
+  accounts.lua returns, as above: start(), logout(), who(), its pages, and
+  users, {level = one's own trust level} for staff. Its admin() and passwd()
+  do nothing any more, and its requester() takes the app's own packets only.
+  An app that has a login form of its own sends it by
+  accounts.send_login(name, password), with start() called before. A Kit
+  type needs none of it.
+- A field on a page that asks for a password is the login page's own: other
+  code reads "" in it, cannot write it, and hears no letters while it is
+  shown (client_api.txt).
 - An agent token made (accounts:agent:req "make"), a Starport ID linked or
-  unlinked and TOTP turned on ask for the account's password again: the
+  unlinked, TOTP turned on and an admin's own password set by the admin
+  request ask for the account's password again: the
   server answers with accounts:confirm_ask and refuses the request, the
   client sends accounts:confirm, {"password", the password}, and then the
   request again. It counts for one request, in a minute, on that connection.
-  An account with a Starport ID alone sends {"starport", a token of its ID
-  made in the last 10 minutes}. Wrong passwords wait as a login's do. The
+  An account with a Starport ID alone sends {"starport", a token of its ID},
+  the ID having logged in to its Starport in the last 10 minutes (the
+  token's auth_time; one of an older Starport's without it, by when it was
+  made; 5 minutes' difference between the clocks is allowed). Wrong
+  passwords, and wrong codes for TOTP, wait as a login's do. The
   launcher's own user (is_local) is not asked. A script of one's own that
   makes these requests by packets sends accounts:confirm before each
-  (util/raw_client.py's confirm()); OAuth's sign-in asks on its own page.
+  (util/raw_client.py's confirm()); OAuth's sign-in asks on its own page, an
+  ID's login as new.
 
 builtin/moderation/api.h -- moderation::Interface: reports, their groups
 and weights, the queue, a moderator's decision, the audit log, statements

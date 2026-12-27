@@ -27,7 +27,8 @@ and "Starport settings..." while no ID is logged in, otherwise each
 logged-in ID with a Log out button, and the settings under them. A
 script's window, even one raised by a click, stays under it. A field the
 client makes for a secret (named __trusted...) reads empty to scripts and
-takes keys no script hears, a Starport dialog that a script adds to is
+takes keys no script hears (accounts.lua's password pages have such fields
+too, in the server's own windows), a Starport dialog that a script adds to is
 closed, and a script's element is drawn under the client's own dialogs.
 
 Server

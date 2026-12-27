@@ -2613,7 +2613,7 @@ function M.safe.id_token_here(cb, rename_reason, again)
 	if ws then
 		return web_authorize(ws.url, ws.listing,
 				address:gsub("^https://", ""):gsub("^wss://", ""), cb,
-				rename_reason)
+				rename_reason, again)
 	end
 	local row = row_of(address)
 	if row then

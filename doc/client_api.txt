@@ -1327,7 +1327,11 @@ What is refused, and why:
 - A UIElement's priority above 999: the client's own dialogs are drawn over
   every script's element. RemoveAllChildren() leaves the client's own
   elements (named "__trusted..."), their color reads as white, and a
-  client's secret field reads "" and keeps its name ([TRUST_COLOR]).
+  client's secret field reads "" and keeps its name ([TRUST_COLOR]). So
+  does a field on accounts.lua's pages that ask for a password
+  ([ACCOUNTS_STEP_1]); while one is shown a script hears only the keys that
+  move or finish (arrows, Tab, Return, Escape...), and gives the focus to
+  no other text field.
 - A property whose Urho3D type is a const reference has no setter (see the
   replicate section below); where it matters the class's own setter function
   is exposed instead
@@ -1916,6 +1920,11 @@ starport
 The Starport side of the client (client/core/starport): the server
 lists, the Starport ID and its settings, in the client's own dialogs. Its
 safe interface:
+
+(id_token_here, take_id_join, forget_id_here and set_web_starports sign the
+user in with their ID: of what a server sends, the login page,
+accounts/accounts.lua, alone has them ([ACCOUNTS_STEP_1]); an app's or a Kit
+type's client code gets nil.)
 
 fetch(cb [, ask]) -> cb(rows, info)
 - The merged list of the Starports in the settings, through the filters;

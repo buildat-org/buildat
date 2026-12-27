@@ -1143,8 +1143,12 @@ struct Module: public interface::Module, public Interface
 		out->name = p.get("name").as_string();
 		out->starport = host;
 		out->adult = p.get("adult").is_true();
-		// A Starport gives 30 days (apps/starport's id_token())
-		out->made_s = (int64_t)exp.as_number() - 30 * 86400;
+		// iat and auth_time (apps/starport's id_token()); one of before
+		// them gave 30 days
+		out->made_s = p.get("iat").is_integer() ? p.get("iat").as_integer() :
+				(int64_t)exp.as_number() - 30 * 86400;
+		out->login_s = p.get("auth_time").is_integer() ?
+				std::max((int64_t)1, p.get("auth_time").as_integer()) : 0;
 		if(p.get("prev_sub").is_string()){
 			out->prev_sub = p.get("prev_sub").as_string();
 			out->moved_from = p.get("moved_from").is_string() ?

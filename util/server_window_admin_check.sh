@@ -46,7 +46,7 @@ wait_log_any 5000 server window: the page ntfy
 delay 300
 click Button "Don't add"
 wait_log 5000 server window: closed
-wait_log_any 5000 Notice from the server: Buildat 9.9.9 is ready: Update now in the Server window, or by itself when nobody is on, in 30 min at the latest
+wait_log_any 5000 Notice from the server: Buildat 9.9.9 is ready: Update now in the Server window, or by itself when nobody is on, within 30 min of being ready
 wait_log_any 120000 $placed
 delay 1000
 keypress Escape

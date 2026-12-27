@@ -55,7 +55,8 @@ run their own. The official one is https://starport.buildat.org.
   `{buildat_starport_token, name, site}` by postMessage, to the site's
   origin only. The token is `<payload>.<hmac>`: payload the base64url
   (no padding) of `{"v": 1, "typ": "site", "iss", "aud", "site", "sub",
-  "name", "exp"}` (aud and site the site's id, iss the Starport's name),
+  "name", "exp", "iat"}` (aud and site the site's id, iss the Starport's
+  name, iat when it was made),
   hmac the hex of HMAC-SHA256 over `buildat-token-1\n` and the payload's
   text with the secret's bytes (the secret is hex). The site's server
   checks the hmac, v, typ, the site id and `exp` (a unix time), and
@@ -63,7 +64,9 @@ run their own. The official one is https://starport.buildat.org.
   same on every visit and different on any other site, server or
   fleet; the name is one the visitor picks for the site. A new secret
   makes the old tokens fail. A server's token is the same with typ
-  "server" and listing in place of site, and a server takes no other
+  "server" and listing in place of site, and "auth_time", when the ID
+  last logged in to the Starport for it ([ACCOUNTS_STEP_1]: a server asks
+  for a new login of the ID before some requests); a server takes no other
   typ. A sub is per listing or fleet, and the scope stays with its
   owner: a fleet founded by a listing has that listing's subs, and the
   last listing to leave a fleet takes them away with it. A server that

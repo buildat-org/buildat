@@ -62,18 +62,39 @@ end
 -- once a frame.
 -- simplified: the first "__trusted_secret" under the root counts; two
 -- login dialogs at once, the first hidden, would read as closed
-local secret_frame, secret_was = -1, false
+-- **And while the login page's is** ([ACCOUNTS_STEP_1]; sandbox.lua's
+-- login_field, "__trusted_login") or the field beside it with the focus
+-- ("__trusted_beside") is: it is a page of the server's, in its
+-- windows, so there the keys that move or finish (M.MOVE_KEYS, which a
+-- poll answers anyway) are heard, and the focus goes to what takes no
+-- text: the page's buttons by the arrows, a game's Escape
+local secret_frame, secret_was, login_was = -1, false, false
+local function field_shown(name)
+	local e = ui.root:GetChild(name, true)
+	return e ~= nil and e:IsVisibleEffective()
+end
 function M.secret_open()
 	local f = time.frameNumber
 	if f ~= secret_frame then
 		secret_frame = f
-		local e = ui.root:GetChild("__trusted_secret", true)
-		secret_was = e ~= nil and e:IsVisibleEffective()
+		secret_was = field_shown("__trusted_secret")
+		local e = ui:GetFocusElement()
+		login_was = not secret_was and (field_shown("__trusted_login") or
+				e ~= nil and e:GetName() == "__trusted_beside")
 	end
-	return secret_was
+	return secret_was or login_was
 end
 function M.keys_withheld()
 	return M.secret_open() or M.is_secret_field(ui:GetFocusElement())
+end
+-- key: a key's code, or nil for text
+function M.key_withheld(key)
+	return M.keys_withheld() and not (login_was and M.MOVE_KEYS[key or 0])
+end
+-- Whether a script may give the focus to e; nil: drop it
+function M.may_focus(e)
+	return not M.keys_withheld() or e ~= nil and (M.is_secret_field(e) or
+			login_was and e:GetTypeName() ~= "LineEdit")
 end
 
 -- **The client's own UI that no script may see at all**: an element named

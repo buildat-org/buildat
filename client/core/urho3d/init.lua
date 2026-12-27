@@ -446,6 +446,12 @@ local function subscribe(in_sandbox, owner, caller_env, x, y, z)
 			error("SubscribeToEvent(): the client's own code answers " ..
 					dump(sub_event_type) .. " of this object")
 		end
+		-- A password's field is its page's, its Return too
+		-- ([ACCOUNTS_STEP_1])
+		if in_sandbox and not getmetatable(object).trusted_reader and
+				magic_sandbox.is_secret_field(getmetatable(object).unsafe) then
+			error("SubscribeToEvent(): a secret field is its maker's alone")
+		end
 	end
 	if not safe_event_def(sub_event_type) then
 		error("Event type is not whitelisted: "..dump(sub_event_type))
@@ -557,7 +563,8 @@ local function subscribe(in_sandbox, owner, caller_env, x, y, z)
 		if callback_is_sandboxed and (sub_event_type == "KeyDown" or
 				sub_event_type == "KeyUp" or
 				sub_event_type == "TextInput") and
-				magic_sandbox.keys_withheld() then
+				magic_sandbox.key_withheld(sub_event_type ~= "TextInput" and
+				unsafe_event_data["Key"]:GetInt() or nil) then
 			return
 		end
 		-- **F9 to F12 are the client's alone** ([TRUST_CODE],

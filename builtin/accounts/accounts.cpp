@@ -408,12 +408,11 @@ struct KeptLogin
 };
 static const int64_t KEEP_US = 90LL * 24 * 3600 * 1000000;
 // [ACCOUNTS_STEP_1] How long a password asked again counts, how old the
-// Starport ID's token in its place may be, and the answer to a request that
-// came without (Module::confirmed()); accounts.lua knows it by its start
+// Starport ID's login in its place may be, and how far the Starport's clock
+// may be from this one's, either way
 static const int64_t CONFIRM_US = 60LL * 1000000;
 static const int64_t CONFIRM_ID_S = 600;
-static const char *CONFIRM_TEXT = "This asks for your password again "
-		"(accounts:confirm)";
+static const int64_t CLOCK_SKEW_S = 300;
 
 // [KIT_AGENTS] **An agent token's record** (api.h's AgentToken), stored as
 // agent/<the token's sha256>: its account, scope and label, when it was
@@ -2813,6 +2812,8 @@ struct Module: public interface::Module, public Interface
 			if(r.arg.size() < MIN_PASSWORD || r.arg.size() > 100)
 				return result("A password must be "+itos((int)MIN_PASSWORD)+
 						" to 100 characters");
+			if(r.name == by && !confirmed(packet.sender))
+				return result(confirm_text(by));
 			set_account(r.name, new_account(r.arg, account.privs));
 			// A password someone knows: the account no longer logs in by
 			// its Starport ID only (10g)
@@ -3027,10 +3028,11 @@ struct Module: public interface::Module, public Interface
 
 	// **The password asked again** ([ACCOUNTS_STEP_1]) before what outlives
 	// the login or opens another way in: an agent token, a Starport ID
-	// linked or unlinked, TOTP turned on. accounts:confirm, {"password", the
-	// password} or, for an account with no password of its own,
-	// {"starport", a token of its ID made just now}, counts for the one such
-	// request after it on this connection, as this account.
+	// linked or unlinked, TOTP turned on, an admin's own password set by the
+	// admin request. accounts:confirm, {"password", the password} or, for an
+	// account with no password of its own, {"starport", a token of its ID
+	// after a new login}, counts for the one such request after it on this
+	// connection, as this account.
 	void on_confirm(const network::Packet &packet)
 	{
 		auto it = m_peers.find(packet.sender);
@@ -3068,8 +3070,8 @@ struct Module: public interface::Module, public Interface
 			if(why.empty() && (!m_store->get("starport/"+id.starport+"/"+
 					id.sub, linked) || linked != name))
 				why = "That Starport ID is not this account's";
-			else if(why.empty() && now / 1000000 - id.made_s > CONFIRM_ID_S)
-				why = "That Starport login is too old: log in again";
+			else if(why.empty())
+				why = not_new_login(id, now);
 			peer.confirm_error = why;
 		} else if(req[1].size() > 100 || !account.password_is(req[1])){
 			note_failure(m_name_failures, name, now);
@@ -3094,10 +3096,35 @@ struct Module: public interface::Module, public Interface
 				!m_store->get("own_password/"+name, x) ? "starport" : "password";
 	}
 
+	// "" for a Starport ID's token after a login of it made just now, else
+	// why not. A Starport of before login_s says when it made the token only
+	static ss_ not_new_login(const starport_announce::IdLogin &id, int64_t now)
+	{
+		const int64_t now_s = now / 1000000;
+		const int64_t age = now_s - (id.login_s ? id.login_s : id.made_s);
+		if(age < -CLOCK_SKEW_S || now_s - id.made_s < -CLOCK_SKEW_S)
+			return "That Starport login is of a time to come: the Starport's "
+					"clock or this server's is wrong";
+		if(age > CONFIRM_ID_S + CLOCK_SKEW_S)
+			return "That Starport login is too old: log in again";
+		return "";
+	}
+
+	// What a request that needs a confirm and has none is answered, for one
+	// who knows nothing of accounts:confirm; accounts.lua knows it by its
+	// start
+	ss_ confirm_text(const ss_ &name)
+	{
+		return "This asks for your password again: send accounts:confirm "+
+				ss_(confirm_how(name) == "password" ?
+				"{\"password\", the password}" : "{\"starport\", a token of "
+				"your Starport ID after a new login of it}")+
+				", then this once more";
+	}
+
 	// Whether the request may go on; used up by it. Else the client is told
-	// what to ask, and the request is to answer CONFIRM_TEXT, for a script
-	// that knows nothing of accounts:confirm. Not asked of the launcher's own
-	// user, whose password is a random one.
+	// what to ask, and the request is to answer confirm_text(). Not asked of
+	// the launcher's own user, whose password is a random one.
 	bool confirmed(PeerId peer_id)
 	{
 		Peer &peer = m_peers[peer_id];
@@ -3150,7 +3177,7 @@ struct Module: public interface::Module, public Interface
 			send(packet.sender, "accounts:link_result", pack(text));
 		};
 		if(!confirmed(packet.sender))
-			return result(CONFIRM_TEXT);
+			return result(confirm_text(name));
 		starport_announce::IdLogin id;
 		ss_ why = "This server does not accept Starport IDs";
 		starport_announce::access(m_server,
@@ -3189,19 +3216,21 @@ struct Module: public interface::Module, public Interface
 				it->second.guest || !it->second.agent_id.empty())
 			return;
 		const ss_ name = it->second.name;
+		// A confirm sent for this is no other request's, refused or not
+		auto refuse = [&](const ss_ &text){
+			it->second.confirmed = "";
+			send(packet.sender, "accounts:link_result", pack(text));
+		};
 		const ss_ key = "starport_of/"+name+"/"+packet.data;
 		ss_ link, x;
 		if(packet.data.empty() || packet.data.find('/') != ss_::npos ||
 				!m_store->get(key, link))
-			return send(packet.sender, "accounts:link_result",
-					pack(ss_("No Starport ID from that Starport is linked")));
+			return refuse("No Starport ID from that Starport is linked");
 		if(links_of(name).size() == 1 && !m_store->get("own_password/"+name, x))
-			return send(packet.sender, "accounts:link_result", pack(ss_(
-					"This account logs in only with its Starport ID: "
-					"set a password first")));
+			return refuse("This account logs in only with its Starport ID: "
+					"set a password first");
 		if(!confirmed(packet.sender))
-			return send(packet.sender, "accounts:link_result",
-					pack(ss_(CONFIRM_TEXT)));
+			return refuse(confirm_text(name));
 		m_store->remove(link);
 		m_store->remove(key);
 		log_i(MODULE, "%s unlinked a Starport ID of %s", cs(name),
@@ -3310,27 +3339,45 @@ struct Module: public interface::Module, public Interface
 			return;
 		const ss_ name = it->second.name;
 		TotpResult r;
-		if(req.cmd == "begin" && totp_on(name)){
+		// A wrong code waits as a wrong password does
+		const int64_t now = interface::os::wall_us();
+		const ss_ bin = network::address_bin(it->second.address);
+		const int64_t wait = req.cmd != "confirm" && req.cmd != "off" ? 0 :
+				std::max(failure_wait(m_name_failures, name, now),
+				failure_wait(m_address_failures, bin, now));
+		auto wrong_code = [&](){
+			note_failure(m_name_failures, name, now);
+			note_failure(m_address_failures, bin, now);
+			log_i(MODULE, "%s: a wrong TOTP code", cs(name));
+		};
+		if(wait > 0){
+			r.error = "Too many failed attempts: try again in "+
+					itos((int)((wait + 999999) / 1000000))+" s";
+		} else if(req.cmd == "begin" && totp_on(name)){
+			it->second.confirmed = "";
 			// A session (a kept login's, which skips the code) does not
 			// swap the secret for one of its own: off first, by a code
 			r.error = "TOTP is on: turn it off with a code first";
 		} else if(req.cmd == "begin" && !confirmed(packet.sender)){
-			r.error = CONFIRM_TEXT;
+			r.error = confirm_text(name);
 		} else if(req.cmd == "begin"){
 			r.secret = totp_begin(name);
 			r.uri = totp_uri(name, r.secret);
 		} else if(req.cmd == "confirm"){
 			r.error = totp_confirm(name, req.code);
-			// Still pending: the key again, to try once more
-			const ss_ pending = totp_secret(name, "totp_pending/");
-			if(!r.error.empty() && !pending.empty()){
-				r.secret = base32(pending);
-				r.uri = totp_uri(name, r.secret);
-			}
+			if(!r.error.empty() && !totp_secret(name, "totp_pending/").empty())
+				wrong_code();
 		} else if(req.cmd == "off"){
 			r.error = totp_off(name, req.code);
+			if(!r.error.empty())
+				wrong_code();
 		} else if(req.cmd != "status"){
 			r.error = "No such TOTP command";
+		}
+		const ss_ pending = totp_secret(name, "totp_pending/");
+		if(req.cmd == "confirm" && !r.error.empty() && !pending.empty()){
+			r.secret = base32(pending);
+			r.uri = totp_uri(name, r.secret);
 		}
 		r.on = totp_on(name) ? 1 : 0;
 		send(packet.sender, "accounts:totp_result", pack(r));
@@ -3550,16 +3597,17 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// When it comes with no Update now, as serve_latest_release.sh takes the
-	// policy: ", or by itself when nobody is on, in 30 min at the latest"
+	// policy: ", or by itself when nobody is on, within 30 min of being
+	// ready"
 	ss_ update_by_itself()
 	{
 		const ss_ p = update_policy();
 		const int64_t wait_s = p.compare(0, 6, "quiet_") == 0 ?
 				atoll(p.c_str() + 6) * 60 : atoll(m_serve_updates.c_str());
 		return ss_(", or by itself when nobody is on")+
-				(p == "quiet_or_manual" ? ss_() : ", in "+
+				(p == "quiet_or_manual" ? ss_() : ", within "+
 				itos((int)std::max((int64_t)1, wait_s / 60))+
-				" min at the latest");
+				" min of being ready");
 	}
 
 	// An admin: the Updates page's state, and with `notice` while one waits

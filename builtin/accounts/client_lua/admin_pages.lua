@@ -12,8 +12,8 @@ local admin_public_address, back_button, button, DIM =
 		A.admin_public_address, A.back_button, A.button, A.DIM
 local draw_sidebar, dropdown, field, health =
 		A.draw_sidebar, A.dropdown, A.field, A.health
-local admin, log, M, magic, open_page =
-		A.admin, A.log, A.M, A.magic, A.open_page
+local admin, log, M, magic, open_page, own =
+		A.own.admin, A.log, A.M, A.magic, A.open_page, A.own
 local page_text, page_window, rgb, row =
 		A.page_text, A.page_window, A.rgb, A.row
 local ui_utils, WARN =
@@ -273,7 +273,7 @@ starport_page = function(back, panel, confirm_remove)
 		back_button(w)
 	end
 	if panel == "ids" then
-		local u = M.users
+		local u = own.users
 		page_text(w, "Whether players can log in here with a Starport ID "..
 				"from a Starport this server is listed on. The Starports "..
 				"are set on the Starports panel.", DIM)
@@ -296,8 +296,8 @@ starport_page = function(back, panel, confirm_remove)
 		end)
 		page_text(w, "Approved only: an ID's first join waits for an admin "..
 				"on the Accounts page.", DIM)
-		if M.message and M.message ~= "" then
-			page_text(w, M.message, WARN)
+		if own.message and own.message ~= "" then
+			page_text(w, own.message, WARN)
 		end
 		return back_row()
 	end
@@ -847,8 +847,8 @@ health_page = function(back)
 	end
 	local r0 = row(w)
 	button(r0, "Refresh", function() admin("health") end)
-	if M.message and M.message ~= "" then
-		page_text(r0, M.message, WARN):SetWordwrap(false)
+	if own.message and own.message ~= "" then
+		page_text(r0, own.message, WARN):SetWordwrap(false)
 	end
 	if not h.running then
 		page_text(w, "Waiting for the server...")
@@ -1049,8 +1049,8 @@ updates_page = function(back)
 			"while the server keeps running. Then the server restarts onto " ..
 			"it, at once if nobody is on. Players who are on are told a " ..
 			"minute before, also with At once and Update now.", DIM)
-	if M.message and M.message ~= "" then
-		page_text(w, M.message, WARN)
+	if own.message and own.message ~= "" then
+		page_text(w, own.message, WARN)
 	end
 	back_button(w)
 end
