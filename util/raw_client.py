@@ -14,10 +14,24 @@ def until(f, what, secs=20):
 def strs(*l): # cereal's portable binary
 	return b"".join(struct.pack("<Q", len(x)) + x.encode() for x in l)
 class Raw: # a client's connection; xff: over a WebSocket, as a proxy's client there
-	def __init__(self, port, xff=None, join=b"main/join.lua"):
-		self.s = socket.create_connection(("127.0.0.1", port), 10)
-		self.ws, self.raw, self.buf, self.ids, self.names = xff, b"", b"", {}, {0: ""}
-		self.got = []
+	packets = bytes = 0 # read, whole ones
+	def __init__(self, port, xff=None, join=b"main/join.lua", features=()):
+		self.port, self.ids, self.names, self.got = port, {}, {0: ""}, []
+		self.connect(xff)
+		self.packet(2, self.hello(*features))
+		# As a client with every file: the app's join page, then the game
+		self.send("core:all_files_transferred")
+		while join and join not in self.wait("core:run_script"):
+			pass
+	@staticmethod
+	def hello(*features):
+		v = b"0.8.0"
+		b = struct.pack("<IIQ", 1, 1, len(v)) + v + struct.pack("<IQ", 2,
+			len(features)) + strs(*features)
+		return b"\1\1\0" + bytes([len(b)]) + b
+	def connect(self, xff):
+		self.s = socket.create_connection(("127.0.0.1", self.port), 10)
+		self.ws, self.raw, self.buf = xff, b"", b""
 		if xff:
 			self.s.sendall(("GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n"
 				"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
@@ -28,15 +42,10 @@ class Raw: # a client's connection; xff: over a WebSocket, as a proxy's client t
 				self.raw += self.s.recv(65536)
 			head, self.raw = self.raw.split(b"\r\n\r\n", 1)
 			assert b" 101 " in head, head
-		v = b"0.8.0"
-		b = struct.pack("<IIQ", 1, 1, len(v)) + v + struct.pack("<IQ", 2, 0)
-		self.packet(2, b"\1\1\0" + bytes([len(b)]) + b)
-		# As a client with every file: the app's join page, then the game
-		self.send("core:all_files_transferred")
-		while join and join not in self.wait("core:run_script"):
-			pass
 	def packet(self, t, data):
 		p = struct.pack("<HBI", t, 0, len(data)) + data
+		self.write(p)
+	def write(self, p):
 		if self.ws:
 			n = len(p)
 			p = b"\x82" + (bytes([128 | n]) if n < 126 else b"\xfe" +
@@ -48,8 +57,8 @@ class Raw: # a client's connection; xff: over a WebSocket, as a proxy's client t
 			self.packet(0, struct.pack("<HI", self.ids[name], len(name)) + name.encode())
 		self.packet(self.ids[name], data if isinstance(data, bytes) else
 			(data if isinstance(data, str) else json.dumps(data)).encode())
-	def read(self):
-		d = self.s.recv(65536)
+	def read(self, most=65536):
+		d = self.s.recv(most)
 		assert d, "disconnected"
 		if not self.ws:
 			self.buf += d
@@ -67,15 +76,21 @@ class Raw: # a client's connection; xff: over a WebSocket, as a proxy's client t
 				if self.raw[0] & 15 in (0, 2):
 					self.buf += self.raw[at:at + n]
 				self.raw = self.raw[at + n:]
+		self.parse()
+	def parse(self):
 		while len(self.buf) >= 7:
 			t, _, n = struct.unpack("<HBI", self.buf[:7])
 			if len(self.buf) < 7 + n:
 				break
 			d, self.buf = self.buf[7:7 + n], self.buf[7 + n:]
+			self.packets += 1
+			self.bytes += 7 + n
 			if t == 0:
 				self.names[d[0] | d[1] << 8] = d[6:].decode()
 			else:
 				self.got.append((self.names.get(t, t), d))
+				if self.got[-1][0] == "network:resumed":
+					break # (what follows is the older connection's)
 	def wait(self, name):
 		while True:
 			for i, (n, d) in enumerate(self.got):

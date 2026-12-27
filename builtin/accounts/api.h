@@ -84,6 +84,12 @@ namespace accounts
 		// log in as a guest (whom a kick or a ban of the account reaches
 		// too), or leave.
 		virtual void set_multiple_logins(bool on) = 0;
+		// [CLIENT_RESUME] Whether **a client that lost its connection may
+		// come back as the peer it was** within 5 minutes, with no login
+		// and no reload (builtin/network/api.h, let_resume()): the app then
+		// takes a peer that is away for one whose player stands still. Off
+		// by default
+		virtual void set_resume(bool on){}
 		// [HC_GUEST_PLAY] Whether a peer may join as a guest: no account,
 		// "guest<n>" (the next free number this run), trust level LV_NEW,
 		// the same accounts:login; the login window offers it. Off by

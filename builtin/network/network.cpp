@@ -202,6 +202,36 @@ struct CountedPacket: public Packet
 	~CountedPacket(){ --*in_flight; }
 };
 
+// [CLIENT_RESUME] What is kept for a peer whose connection is gone: this
+// much for each at most, what waited with what was sent and not confirmed
+// (the bulk lane is shared data and not in it), and of all of them this
+// much, this many, and this many from one address. One more goes as before.
+static const size_t RESUME_PEER_BYTES = 1024 * 1024;
+static const size_t RESUME_ALL_BYTES = 32 * 1024 * 1024;
+static const size_t RESUME_ALL = 32;
+static const size_t RESUME_ADDRESS = 8;
+// For how long: 5 minutes, or BUILDAT_RESUME_HOLD_S (a check's), 0 for none
+static int64_t resume_hold_us()
+{
+	static const int64_t us = []{
+		const char *s = getenv("BUILDAT_RESUME_HOLD_S");
+		return (s && *s ? std::min(3600, std::max(0, atoi(s))) : 300) *
+				(int64_t)1000000;
+	}();
+	return us;
+}
+// One that came back this lately is not let back again yet (each return
+// sends what waited anew and is told to every module), or
+// BUILDAT_RESUME_GAP_MS (a check's)
+static int64_t resume_gap_us()
+{
+	static const int64_t us = []{
+		const char *s = getenv("BUILDAT_RESUME_GAP_MS");
+		return (s && *s ? std::max(0, atoi(s)) : 1000) * (int64_t)1000;
+	}();
+	return us;
+}
+
 struct Peer
 {
 	typedef size_t Id;
@@ -275,6 +305,49 @@ struct Peer
 	}
 	// A game peer the game has heard of
 	bool playing() const { return game() && hello_seen; }
+
+	// [CLIENT_RESUME] **A peer whose connection is gone, kept for the client
+	// to come back to** (interface/protocol.h): its stream counted both
+	// ways from the start, and from let_resume() on what the client has not
+	// said it got kept too
+	interface::ReceivedPackets received;
+	interface::SentPackets sent;
+	struct Resume {
+		bool client_can = false; // its hello says so
+		ss_ token; // "" for one not let; never logged or handed to a module
+		uint64_t last_n = 0; // of a proof taken
+		bool confirmed = false; // the client has the token
+		uint64_t got_said = 0; // received.bytes at the last network:got
+		int64_t away_us = 0; // since when it has no connection, or 0
+		int64_t back_us = 0; // when it last came back
+		// Its connection took no more: what waits stays, for the read side
+		// to find the end behind what the client said last (its leaving)
+		bool send_failed = false;
+		bool over = false; // it cannot come back: too much waited
+		ss_ why; // disconnect()'s
+		// A new connection for such a peer: its hello said so, and once
+		// it has asked, for which one and what of its stream it got
+		bool connection = false;
+		PeerId of = 0;
+		uint64_t got_packets = 0, got_bytes = 0;
+	} resume;
+	bool away() const { return resume.away_us != 0; }
+	bool may_go_away() const {
+		return playing() && !closing && !away() && resume.confirmed &&
+				!resume.over;
+	}
+	// A packet's bytes on the wire that are not the stream's (web::frame())
+	size_t framing(size_t framed) const {
+		return kind != Kind::WebSocket ? 0 : framed < 128 ? 2 :
+				framed < 65540 ? 4 : 10;
+	}
+	void write(ss_ &&packet)
+	{
+		out_buf = std::move(packet);
+		sent.add(out_buf, framing(out_buf.size()));
+		sent.next();
+		sent.limit(RESUME_PEER_BYTES);
+	}
 	// [KIT_AGENT_NEXT_1] set_uncounted()
 	bool uncounted = false;
 
@@ -292,6 +365,7 @@ struct Peer
 		ss_ name;
 		ss_ packet;
 		bool payload; // a droppable payload, not a definition
+		bool counted; // a packet of the stream
 	};
 	std::deque<Queued> out_queue;
 	std::deque<std::pair<ss_, ss_>> out_latest; // name, packet
@@ -345,7 +419,8 @@ struct Peer
 	sp_<const ss_> file;
 	size_t file_at = 0;
 	size_t out_pending() const {
-		return out_buf.size() - out_sent + out_queued_bytes +
+		return out_buf.size() - out_sent + sent.waiting_bytes() +
+				out_queued_bytes +
 				(file ? file->size() - file_at : 0);
 	}
 	// What the client says it has read and not yet handled
@@ -360,12 +435,18 @@ struct Peer
 			return;
 		out_buf.clear();
 		out_sent = 0;
-		if(!out_latest.empty()){
-			out_buf = std::move(out_latest.front().second);
+		if(const ss_ *again = sent.next()){
+			out_buf = *again;
+			return;
+		} else if(!out_latest.empty()){
+			write(std::move(out_latest.front().second));
 			out_latest.pop_front();
 		} else if(!out_queue.empty()){
 			Queued &q = out_queue.front();
-			out_buf = std::move(q.packet);
+			if(q.counted)
+				write(std::move(q.packet));
+			else
+				out_buf = std::move(q.packet);
 			auto f = ordered_first.find(q.name);
 			if(f != ordered_first.end() && --f->second == 0)
 				ordered_first.erase(f);
@@ -423,7 +504,8 @@ struct Peer
 					return;
 				}
 			}
-			out_queue.push_back(Queued{name, std::move(packet), droppable});
+			out_queue.push_back(Queued{name, std::move(packet), droppable,
+					true});
 			if(latest_only)
 				ordered_first[name]++;
 			if(latest_only && droppable && one_piece)
@@ -433,11 +515,12 @@ struct Peer
 	}
 
 	// Bytes that go as they are, ahead of nothing and behind what is queued:
-	// an HTTP response, a WebSocket control frame
-	void queue_raw(ss_ &&data)
+	// an HTTP response, a WebSocket control frame; counted, a packet of the
+	// stream
+	void queue_raw(ss_ &&data, bool counted = false)
 	{
 		out_queued_bytes += data.size();
-		out_queue.push_back(Queued{ss_(), std::move(data), false});
+		out_queue.push_back(Queued{ss_(), std::move(data), false, counted});
 	}
 
 	// What a client sends is at most this a packet: the largest anything
@@ -837,6 +920,7 @@ struct Module: public interface::Module, public network::Interface
 			for(auto &pair : m_peers){
 				flush_peer(pair.second);
 				pending = pending || (pair.second.game() &&
+						!pair.second.away() &&
 						pair.second.out_pending() > 0);
 			}
 			if(!pending)
@@ -1019,6 +1103,8 @@ struct Module: public interface::Module, public network::Interface
 				"buildat_info{app=\"%s\",version=\"%s\"} 1\n"
 				"# TYPE buildat_uptime_seconds gauge\n"
 				"buildat_uptime_seconds %lld\n"
+				"# HELP buildat_players Joined, those away for a lost "
+				"connection too\n"
 				"# TYPE buildat_players gauge\nbuildat_players %lld\n"
 				"# TYPE buildat_tick_gap_seconds gauge\n"
 				"buildat_tick_gap_seconds{stat=\"avg\"} %.6f\n"
@@ -1123,10 +1209,13 @@ struct Module: public interface::Module, public network::Interface
 
 		// A connection that is not a game peer is not carried over: it has
 		// a request or a response half way, and the next module would not
-		// know. The browser asks again.
+		// know. The browser asks again. Nor is a peer that is away
+		// (simplified: nor what lets one be, [CLIENT_RESUME]: the counts
+		// and the token go, and a cut after a reload is as before them)
 		sv_<Peer::Id> not_game;
 		for(auto &pair : m_peers){
-			if(!pair.second.game())
+			if(!pair.second.game() || pair.second.away() ||
+					pair.second.resume.connection)
 				not_game.push_back(pair.first);
 		}
 		for(Peer::Id id : not_game)
@@ -1362,6 +1451,7 @@ struct Module: public interface::Module, public network::Interface
 	void become_native(Peer &peer)
 	{
 		peer.kind = Peer::Kind::Native;
+		peer.received.take(peer.http_request.data(), peer.http_request.size());
 		peer.socket_buffer.append(peer.http_request);
 		peer.http_request.clear();
 		input_packets(peer);
@@ -1372,8 +1462,14 @@ struct Module: public interface::Module, public network::Interface
 	void take_hello(Peer &peer, const ss_ &data)
 	{
 		ss_ refusal;
+		auto has = [](const interface::Hello &h, const char *feature){
+			return std::find(h.features.begin(), h.features.end(), feature) !=
+					h.features.end();
+		};
 		try {
 			const interface::Hello h = interface::hello_of(data);
+			peer.resume.client_can = has(h, "resume");
+			peer.resume.connection = has(h, interface::RESUMING);
 			log_v(MODULE, "Peer %zu: Buildat %s, protocol %u-%u", peer.id,
 					cs(h.version), h.protocol_min, h.protocol_max);
 			refusal = interface::hello_refusal(h, "client");
@@ -1390,6 +1486,9 @@ struct Module: public interface::Module, public network::Interface
 			peer.linger_until_us = interface::os::time_us() + 10000000;
 			return;
 		}
+		// [CLIENT_RESUME] No peer of its own: network:resume says whose
+		if(peer.resume.connection)
+			return;
 		peer.hello_seen = true;
 		emit_connected(peer);
 	}
@@ -1928,8 +2027,9 @@ struct Module: public interface::Module, public network::Interface
 				web::MAX_FRAME_BYTES;
 		const ss_ &b = peer.ws_in;
 		size_t at = 0;
+		bool lost = false;
 		for(;;){
-			if(peer.closing)
+			if(peer.closing || lost)
 				break;
 			if(b.size() - at < 2)
 				break;
@@ -1986,9 +2086,18 @@ struct Module: public interface::Module, public network::Interface
 				}
 				// simplified: the order of a message's frames is not checked;
 				// every data frame is more of the stream
+				peer.received.take(payload.data(), payload.size());
 				peer.socket_buffer.append(payload);
 				break;
 			case 8: // close: answered with its status, and the peer goes
+				// [CLIENT_RESUME] A connection given up, whose client may
+				// come back: the browser's own close of a page it freezes
+				// is the same 1001 as a closed tab's. One that leaves has
+				// said so (network:leaving)
+				if(peer.resume.confirmed){
+					lost = true;
+					break;
+				}
 				log_i(MODULE, "Client %zu from %s closed its WebSocket",
 						peer.id, cs(peer.socket->get_remote_address()));
 				peer.queue_raw(web::frame(8, payload.substr(0, 2)));
@@ -2005,7 +2114,7 @@ struct Module: public interface::Module, public network::Interface
 			}
 		}
 		peer.ws_in.erase(0, at);
-		if(peer.closing)
+		if(peer.closing || lost)
 			peer.ws_in.clear();
 		// What a burst took is given back: there may be hundreds of them.
 		// Not while a long message fills it, which would copy it each time
@@ -2013,6 +2122,8 @@ struct Module: public interface::Module, public network::Interface
 				peer.ws_in.capacity() > 2 * peer.ws_in.size() + 4096)
 			peer.ws_in.shrink_to_fit();
 		input_packets(peer);
+		if(lost && !peer.closing && !peer.away() && !go_away(peer))
+			peer.closing = true;
 		return true;
 	}
 
@@ -2035,6 +2146,13 @@ struct Module: public interface::Module, public network::Interface
 			[&](const ss_ &name, const ss_ &data){
 				if(peer.closing)
 					return;
+				if(peer.resume.connection){
+					if(name != "network:resume" || peer.resume.of != 0)
+						throw interface::UnknownPacketReceived(name+
+								" on a connection for an old one");
+					resume_asked(peer, data);
+					return;
+				}
 				if(!peer.hello_seen){
 					if(name != "core:hello")
 						throw interface::UnknownPacketReceived(
@@ -2052,6 +2170,27 @@ struct Module: public interface::Module, public network::Interface
 					peer.client_backlog = data.size() <= 10 &&
 							data.find_first_not_of("0123456789") == ss_::npos ?
 							strtoull(data.c_str(), nullptr, 10) : 0;
+					return;
+				}
+				if(name == "network:got"){
+					sv_<uint64_t> got;
+					if(peer.resume.token.empty())
+						return;
+					if(!interface::read_u64s(data, 1, 0, &got) ||
+							!peer.sent.confirm(got[0]))
+						throw interface::UnknownPacketReceived(
+								"It says it got what was not sent");
+					peer.resume.confirmed = true;
+					return;
+				}
+				if(name == "network:probe"){
+					if(!peer.resume.token.empty())
+						send_u(peer, "network:keepalive", "");
+					return;
+				}
+				if(name == "network:leaving"){
+					// Its place is not held, and it reads no more
+					peer.closing = true;
 					return;
 				}
 				// To whoever subscribed to it. A name nobody did has no
@@ -2076,6 +2215,210 @@ struct Module: public interface::Module, public network::Interface
 			peer.socket_buffer.clear();
 			peer.closing = true;
 		}
+		if(peer.resume.confirmed && !peer.closing && peer.received.bytes -
+				peer.resume.got_said >= interface::RESUME_GOT_BYTES){
+			peer.resume.got_said = peer.received.bytes;
+			send_u(peer, "network:got", interface::u64s(
+					{peer.received.packets}));
+		}
+	}
+
+	// [CLIENT_RESUME] What disconnected a peer lately that could have come
+	// back, for the client that shows it was that one: why, and nothing
+	// more is held
+	struct Gone {
+		ss_ token;
+		uint64_t last_n;
+		ss_ why;
+		int64_t until_us;
+	};
+	sm_<Peer::Id, Gone> m_gone;
+
+	// The bytes kept for a peer that is away, or would be: for it, and of
+	// it, half come
+	static size_t resume_bytes(const Peer &peer)
+	{
+		return peer.sent.kept_bytes() + peer.out_queued_bytes +
+				peer.packet_stream.incoming_bytes();
+	}
+
+	// **The connection is gone and the peer stays**, for resume_hold_us(),
+	// with its queue and what the client has not confirmed. False where it
+	// is not to: not let, on its way out, or past what is kept.
+	bool go_away(Peer &peer)
+	{
+		if(!peer.may_go_away())
+			return false;
+		size_t bytes = resume_bytes(peer), all = 0, same = 0;
+		const ss_ address = peer.address();
+		const ss_ key = network::address_key(address);
+		bool fits = bytes <= RESUME_PEER_BYTES;
+		for(auto &pair : m_peers){
+			if(!pair.second.away())
+				continue;
+			all++;
+			bytes += resume_bytes(pair.second);
+			same += network::address_key(pair.second.address()) == key;
+		}
+		fits = fits && all < RESUME_ALL && same < RESUME_ADDRESS &&
+				bytes <= RESUME_ALL_BYTES;
+		if(!fits){
+			log_i(MODULE, "Client %zu from %s lost its connection; not kept "
+					"for it: %zu bytes waited, %zu others are away", peer.id,
+					cs(address), resume_bytes(peer), all);
+			return false;
+		}
+		m_peers_by_socket.erase(peer.socket->fd());
+		peer.socket->close_fd();
+		peer.socket.reset(interface::createTCPSocket());
+		peer.received.drop_partial(peer.socket_buffer);
+		// (the buffers' memory too: it is not in the count)
+		interface::InputBuffer rest;
+		rest.append(ss_(peer.socket_buffer.begin(), peer.socket_buffer.size()));
+		peer.socket_buffer = std::move(rest);
+		ss_().swap(peer.ws_in);
+		ss_().swap(peer.out_buf); // (in what is kept)
+		peer.out_sent = 0;
+		peer.client_backlog = 0;
+		peer.resume.away_us = interface::os::time_us();
+		log_i(MODULE, "Client %zu from %s lost its connection: its place is "
+				"held for %.0f s", peer.id, cs(address), resume_hold_us() / 1e6);
+		m_server->emit_event("network:client_away", new OldClient(info_of(peer)));
+		return true;
+	}
+
+	static PeerInfo info_of(const Peer &peer)
+	{
+		PeerInfo info;
+		info.id = peer.id;
+		info.address = peer.address();
+		info.web = peer.kind != Peer::Kind::Native;
+		return info;
+	}
+
+	void let_resume(PeerInfo::Id id)
+	{
+		auto it = m_peers.find(id);
+		if(it == m_peers.end() || !it->second.playing() ||
+				it->second.closing || !it->second.resume.client_can ||
+				!it->second.resume.token.empty() || resume_hold_us() == 0)
+			return;
+		Peer &peer = it->second;
+		std::random_device rd;
+		for(size_t i = 0; i < interface::RESUME_TOKEN_BYTES; i++)
+			peer.resume.token += (char)(rd() & 0xff);
+		// (a socket that was reset does not say it any more)
+		peer.forwarded_for = peer.address();
+		// What went before the token has arrived where the token has
+		peer.sent.keep = true;
+		send_u(peer, "network:resume_token", interface::u64s({peer.id,
+				(uint64_t)resume_hold_us() / 1000})+peer.resume.token);
+	}
+
+	void resume_refused(Peer &connection, const ss_ &why)
+	{
+		log_i(MODULE, "Peer %zu from %s: not taken as an old client%s%s",
+				connection.id, cs(connection.address()),
+				why.empty() ? "" : ": ", cs(why));
+		send_u(connection, "network:goodbye", "0"+why);
+		connection.closing = true;
+		connection.linger_until_us = interface::os::time_us() + 2000000;
+	}
+
+	// A new connection says whose it is. Its proof is looked at here, and a
+	// module that knows the peer's account answers the rest
+	// (network:resume_ask, resume_answer()); nothing of the old peer goes to
+	// it before that.
+	void resume_asked(Peer &connection, const ss_ &data)
+	{
+		sv_<uint64_t> f;
+		const size_t fields = 4 * 8, proof = 32;
+		if(!interface::read_u64s(data, 4, proof, &f))
+			throw interface::UnknownPacketReceived("An unreadable "
+					"network:resume");
+		auto it = m_peers.find((Peer::Id)f[0]);
+		auto gone = m_gone.find((Peer::Id)f[0]);
+		Peer *peer = it != m_peers.end() && it->second.playing() ?
+				&it->second : nullptr;
+		const ss_ *token = peer ? &peer->resume.token :
+				gone != m_gone.end() ? &gone->second.token : nullptr;
+		uint64_t *last_n = peer ? &peer->resume.last_n :
+				gone != m_gone.end() ? &gone->second.last_n : nullptr;
+		if(!token || token->empty())
+			return resume_refused(connection, "");
+		const ss_ want = interface::resume_proof(*token, data.substr(0, fields));
+		unsigned diff = 0;
+		for(size_t i = 0; i < proof; i++)
+			diff |= (unsigned char)want[i] ^ (unsigned char)data[fields + i];
+		if(diff != 0 || f[1] <= *last_n)
+			return resume_refused(connection, "");
+		*last_n = f[1];
+		if(!peer)
+			return resume_refused(connection, gone->second.why);
+		if(peer->closing || peer->kind != connection.kind)
+			return resume_refused(connection, peer->resume.why);
+		// (no answer: it asks again in a second)
+		if(interface::os::time_us() - peer->resume.back_us < resume_gap_us()){
+			connection.closing = true;
+			return;
+		}
+		connection.resume.of = peer->id;
+		connection.resume.got_packets = f[2];
+		connection.resume.got_bytes = f[3];
+		m_server->emit_event("network:resume_ask", new ResumeAsk(peer->id,
+				info_of(connection)));
+	}
+
+	void resume_answer(PeerInfo::Id id, bool ok, const ss_ &why)
+	{
+		auto cit = m_peers.find(id);
+		if(cit == m_peers.end() || cit->second.closing ||
+				cit->second.resume.of == 0)
+			return;
+		Peer &connection = cit->second;
+		auto it = m_peers.find(connection.resume.of);
+		if(it == m_peers.end() || !it->second.playing() ||
+				it->second.closing)
+			return resume_refused(connection, it == m_peers.end() ? ss_() :
+					it->second.resume.why);
+		Peer &peer = it->second;
+		// The old connection may not have been seen to go yet
+		if(ok && !peer.away() && !go_away(peer))
+			ok = false;
+		if(!ok || peer.resume.over || !connection.socket_buffer.empty() ||
+				!connection.ws_in.empty() || !peer.sent.resume(
+				connection.resume.got_packets, connection.resume.got_bytes)){
+			if(ok)
+				log_i(MODULE, "Client %zu: what it says it got (%llu packets, "
+						"%llu bytes) cannot be gone on from", peer.id,
+						(unsigned long long)connection.resume.got_packets,
+						(unsigned long long)connection.resume.got_bytes);
+			resume_refused(connection, why);
+			return disconnect(peer.id, why);
+		}
+		// The new connection's own last packet, then the old stream
+		send_u(connection, "network:resumed", interface::u64s({
+				peer.received.packets, peer.received.bytes}));
+		peer.out_buf = connection.out_buf.substr(connection.out_sent);
+		for(const Peer::Queued &q : connection.out_queue)
+			peer.out_buf += q.packet;
+		peer.out_sent = 0;
+		peer.socket = connection.socket;
+		peer.forwarded_for = connection.address();
+		const int64_t now = interface::os::time_us();
+		log_i(MODULE, "Client %zu is back from %s after %.1f s; %zu bytes "
+				"sent again", peer.id, cs(peer.address()),
+				(now - peer.resume.away_us) / 1e6, peer.sent.waiting_bytes());
+		peer.resume.away_us = 0;
+		peer.resume.back_us = now;
+		peer.resume.send_failed = false;
+		peer.resume.got_said = peer.received.bytes;
+		peer.last_recv_us = peer.last_progress_us = peer.last_send_us = now;
+		peer.over_since_us = 0;
+		m_peers.erase(cit);
+		m_peers_by_socket[peer.socket->fd()] = &peer;
+		m_server->emit_event("network:client_back", new NewClient(info_of(peer)));
+		flush_peer(peer);
 	}
 
 	void on_incoming_data(int event_fd)
@@ -2125,6 +2468,8 @@ struct Module: public interface::Module, public network::Interface
 	void take_input(Peer &peer, const char *buf, ssize_t r)
 	{
 		if(r == 0){
+			if(go_away(peer))
+				return;
 			if(peer.game())
 				log_i(MODULE, "Client %zu from %s disconnected",
 						peer.id, cs(peer.socket->get_remote_address()));
@@ -2155,6 +2500,7 @@ struct Module: public interface::Module, public network::Interface
 			break;
 		case Peer::Kind::Native:
 			if(!peer.closing){
+				peer.received.take(buf, r);
 				peer.socket_buffer.append(buf, r);
 				input_packets(peer);
 			}
@@ -2180,7 +2526,7 @@ struct Module: public interface::Module, public network::Interface
 				b.data->size()), interface::PacketStream::FRAGMENT_BYTES);
 		ss_ frag = peer.packet_stream.fragment(b.seq, b.next, *b.data);
 		peer.queue_raw(peer.kind == Peer::Kind::WebSocket ?
-				web::frame(2, frag) : std::move(frag));
+				web::frame(2, frag) : std::move(frag), true);
 		if(++b.next >= b.seq.count)
 			peer.out_bulk.pop_front();
 		if(peer.bulk_room_owed && peer.out_bulk_bytes < BULK_LOW){
@@ -2193,6 +2539,8 @@ struct Module: public interface::Module, public network::Interface
 	// error for nothing to go: the peer is not reading and the rest waits.
 	void flush_peer(Peer &peer)
 	{
+		if(peer.away() || peer.resume.send_failed)
+			return;
 		for(;;){
 			if(peer.out_sent >= peer.out_buf.size() &&
 					peer.out_latest.empty() && peer.out_queue.empty() &&
@@ -2203,7 +2551,13 @@ struct Module: public interface::Module, public network::Interface
 				break;
 			size_t sent = 0;
 			if(!peer.socket->send_some(peer.out_buf, peer.out_sent, &sent)){
-				// The socket is gone; the read side notices and cleans up
+				if(peer.may_go_away()){
+					peer.resume.send_failed = true;
+					return;
+				}
+				// The socket is gone; the read side notices and cleans up.
+				// What waited goes, so there is no going on from here
+				peer.resume.over = true;
 				peer.out_buf.clear();
 				peer.out_sent = 0;
 				peer.out_queue.clear();
@@ -2240,6 +2594,16 @@ struct Module: public interface::Module, public network::Interface
 		sv_<Peer::Id> silent;
 		for(auto &pair : m_peers){
 			Peer &peer = pair.second;
+			if(peer.away()){
+				const bool late = now - peer.resume.away_us >= resume_hold_us();
+				if(late || peer.resume.over){
+					log_i(MODULE, "Client %zu from %s did not come back %s",
+							peer.id, cs(peer.address()), late ? "in time" :
+							"before too much waited for it");
+					silent.push_back(peer.id);
+				}
+				continue;
+			}
 			// **A peer silent for a minute is gone** ([PEER_TIMEOUT], user
 			// 2026-10-04): a client sends network:keepalive every few
 			// seconds when it has nothing else to say, so this is a
@@ -2255,7 +2619,8 @@ struct Module: public interface::Module, public network::Interface
 						"dropping it", peer.id,
 						cs(peer.socket->get_remote_address()),
 						PEER_SILENCE_US / 1e6);
-				silent.push_back(peer.id);
+				if(!go_away(peer))
+					silent.push_back(peer.id);
 				continue;
 			}
 			if(peer.playing() && !peer.closing && (!peer.keepalive_sent ||
@@ -2272,6 +2637,8 @@ struct Module: public interface::Module, public network::Interface
 	{
 		for(auto &pair : m_peers){
 			const Peer &peer = pair.second;
+			if(peer.away())
+				continue;
 			// The web's peers also have clocks that flush_peers() keeps
 			if(peer.out_pending() > 0 || !peer.out_bulk.empty() ||
 					peer.closing || peer.held() ||
@@ -2286,6 +2653,8 @@ struct Module: public interface::Module, public network::Interface
 		sv_<Peer::Id> to_drop;
 		for(auto &pair : m_peers){
 			Peer &peer = pair.second;
+			if(peer.away())
+				continue;
 			const int64_t now = interface::os::time_us();
 			flush_peer(peer);
 			if(peer.closing && ((peer.out_pending() == 0 &&
@@ -2355,14 +2724,21 @@ struct Module: public interface::Module, public network::Interface
 		Peer &peer = it->second;
 		// The game heard of a game peer only once its hello came
 		if(peer.playing() || peer.kind == Peer::Kind::RawWebSocket){
-			PeerInfo pinfo;
-			pinfo.id = peer.id;
-			pinfo.address = peer.address();
-			pinfo.web = true;
-			if(peer.game())
-				pinfo.web = peer.kind == Peer::Kind::WebSocket;
 			m_server->emit_event(peer.game() ? "network:client_disconnected" :
-					"network:ws_closed", new OldClient(pinfo));
+					"network:ws_closed", new OldClient(info_of(peer)));
+		}
+		if(peer.resume.confirmed){
+			const int64_t now = interface::os::time_us();
+			for(auto g = m_gone.begin(); g != m_gone.end();){
+				if(now >= g->second.until_us)
+					g = m_gone.erase(g);
+				else
+					++g;
+			}
+			if(m_gone.size() >= 256)
+				m_gone.erase(m_gone.begin());
+			m_gone[peer.id] = Gone{peer.resume.token, peer.resume.last_n,
+					peer.resume.why, now + resume_hold_us()};
 		}
 		m_peers_by_socket.erase(peer.socket->fd());
 		peer.socket->close_fd();
@@ -2373,6 +2749,11 @@ struct Module: public interface::Module, public network::Interface
 	{
 		// A WebSocket peer that has said close is not sent any more
 		if(peer.closing)
+			return;
+		if(peer.away() && resume_bytes(peer) + data.size() >
+				RESUME_PEER_BYTES)
+			peer.resume.over = true; // keepalive() drops it
+		if(peer.resume.over)
 			return;
 		peer.last_send_us = interface::os::time_us();
 		const bool latest_only = m_latest_only.count(name) > 0;
@@ -2474,8 +2855,8 @@ struct Module: public interface::Module, public network::Interface
 		sv_<int> result;
 		for(auto &pair : m_peers){
 			const Peer &peer = pair.second;
-			if(peer.socket->fd() >= 0 && (peer.out_pending() > 0 ||
-					!peer.out_bulk.empty()))
+			if(peer.socket->fd() >= 0 && !peer.resume.send_failed &&
+					(peer.out_pending() > 0 || !peer.out_bulk.empty()))
 				result.push_back(peer.socket->fd());
 		}
 		return result;
@@ -2505,13 +2886,14 @@ struct Module: public interface::Module, public network::Interface
 		}
 		sv_<Peer::Id> pipes;
 		for(auto &pair : m_peers)
-			if(pair.second.socket->fd() < 0 && !pair.second.held())
+			if(pair.second.socket->fd() < 0 && !pair.second.held() &&
+					!pair.second.away())
 				pipes.push_back(pair.first);
 		static char buf[100000];
 		for(Peer::Id id : pipes){
 			for(int i = 0; i < 16; i++){
 				auto it = m_peers.find(id);
-				if(it == m_peers.end())
+				if(it == m_peers.end() || it->second.away())
 					break;
 				PipeSocket *ps = (PipeSocket*)it->second.socket.get();
 				const int r = ps->read_some(buf, sizeof buf);
@@ -2624,7 +3006,7 @@ struct Module: public interface::Module, public network::Interface
 		b.seq = peer.packet_stream.begin_fragments(name, data->size(),
 				[&](ss_ &&packet_data, bool droppable){
 			peer.queue_raw(peer.kind == Peer::Kind::WebSocket ?
-					web::frame(2, packet_data) : std::move(packet_data));
+					web::frame(2, packet_data) : std::move(packet_data), true);
 		});
 		peer.out_bulk.push_back(std::move(b));
 		peer.out_bulk_bytes += data->size();
@@ -2651,12 +3033,19 @@ struct Module: public interface::Module, public network::Interface
 		// module declares at its start, before any connects
 	}
 
-	void disconnect(PeerInfo::Id id)
+	void disconnect(PeerInfo::Id id, const ss_ &why = "")
 	{
 		m_local_peers.erase(id);
 		auto it = m_peers.find(id);
 		if(it == m_peers.end())
 			return;
+		if(!why.empty())
+			it->second.resume.why = why.substr(0, 200);
+		if(it->second.away())
+			return drop_peer(id);
+		// Or its client would try to come back
+		if(it->second.resume.confirmed && !why.empty())
+			send_u(it->second, "network:goodbye", "0"+it->second.resume.why);
 		it->second.closing = true;
 		const int64_t now = interface::os::time_us();
 		it->second.close_by_us = now + 2000000;
@@ -2917,8 +3306,12 @@ struct Module: public interface::Module, public network::Interface
 	size_t pending_bytes(PeerInfo::Id peer)
 	{
 		auto it = m_peers.find(peer);
-		return it == m_peers.end() ? 0 :
-				it->second.out_pending() + it->second.client_backlog;
+		if(it == m_peers.end())
+			return 0;
+		// Nobody reads: more than anyone lets wait
+		if(it->second.away())
+			return SIZE_MAX / 4;
+		return it->second.out_pending() + it->second.client_backlog;
 	}
 
 	void* get_interface()

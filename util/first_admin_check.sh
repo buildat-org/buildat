@@ -28,8 +28,9 @@ serve(){
 		bin/buildat_server -m ../apps/aitta -D "$1" -l 3 || fail "Aitta did not start ($2)"
 	CHECK_PIDS+=($SERVER_PID)
 	P=$SERVER_PORT
-	# The accounts module's word comes after the network's
-	for i in $(seq 100); do grep -aq "first_admin\|setup code" "$2" && break; sleep 0.1; done
+	# The accounts module's word comes after the network's, and before the
+	# app's (the directory's name has first_admin: not waited for by that)
+	for i in $(seq 100); do grep -aq "Aitta: [0-9]* releases" "$2" && break; sleep 0.1; done
 }
 stop(){ kill "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; }
 # compile_only <dir>: --compile-only on <dir>, first_admin left

@@ -91,6 +91,9 @@ struct Peer
 	// Always empty here: no logins, agents or camera
 	ss_ here_name, agent_id;
 	bool camera = false;
+	// (and nobody away)
+	int64_t away_us = 0;
+	bool let_go = false;
 };
 
 struct Module: public interface::Module, public Interface
@@ -307,6 +310,7 @@ struct Module: public interface::Module, public Interface
 	}
 
 	// What invite_link.h asks of the rest
+	void let_resume(PeerId id, Peer &peer){} // (a page holds no place)
 	#include "invite_link.h"
 	ss_ banned(const ss_ &name, const ss_ &address){ return ""; }
 	// A name the page's player had before

@@ -142,6 +142,9 @@
 //                           after the match if there was one (Chrome only)
 //   ["behind"], ["front"]  another tab opened over the page, which is hidden
 //                           then; the page in front again (Chrome only)
+//   ["lifecycle", s]        the page "frozen", as Chrome does with one left
+//                           behind, or "active" again; said in the output
+//                           (Chrome only)
 // "--steps -": one step a line on the standard input, each answered by a line
 // "step ok" or "step failed: <why>", and the run goes on after a failed one:
 // for a check that drives several browsers in turn (util/tab_host_check.sh).
@@ -676,6 +679,8 @@ async function chrome() {
 			await c.send("Runtime.evaluate", {expression:
 					"window.dispatchEvent(new Event('focus'))"});
 		},
+		lifecycle: state => c.send("Page.setWebLifecycleState", {state})
+				.then(() => console.log("lifecycle:", state)),
 		init: js => c.send("Page.addScriptToEvaluateOnNewDocument", {source: js}),
 		// The screen and #status, or the loading stripe's line while it is
 		// up ([JOIN_STRIPES]), for watch
@@ -704,7 +709,18 @@ async function chrome() {
 		eval: js => ops.value(js).then(v => console.log("eval:", JSON.stringify(v)),
 				e => console.log("eval: threw", e.message)),
 	};
-	return {ops, end: async () => c.ws.close()};
+	return {ops, end: async () => {
+		// The tab closed, another left so that the browser stays: the
+		// client says that it leaves. The browser is killed next, which a
+		// server takes for a lost connection and holds the player's place,
+		// as it does for a page left by an address or a link, which Back
+		// may bring back ([CLIENT_RESUME])
+		await c.send("Target.createTarget", {url: "about:blank"});
+		await Promise.race([c.send("Page.close"),
+				new Promise(r => setTimeout(r, 5000))]);
+		await new Promise(r => setTimeout(r, 300));
+		c.ws.close();
+	}};
 }
 
 // WebKit, Safari's engine ([WEB_MESH_OFF_THREAD]: iOS has no other), over

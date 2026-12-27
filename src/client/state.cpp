@@ -250,6 +250,45 @@ struct CState: public State
 	static const int64_t BACKLOG_REPORT_US = 100000;
 	size_t m_backlog_said = 0;
 	int64_t m_backlog_said_us = 0;
+	// [CLIENT_RESUME] **The server keeps this client's place after a lost
+	// connection** (interface/protocol.h): once it has given a token, a lost
+	// connection makes the client away (m_away_us) in place of
+	// lost_connection(): the app draws nothing and hands on no input
+	// (CApp::away_step()), what is read and not handled stays, what is sent
+	// waits, and new connections are tried until one goes on where the last
+	// was cut, the server refuses, or its time is out.
+	// The token stays in here: never logged, stored or given to Lua.
+	static const int64_t RESUME_SILENCE_US = 12000000;
+	static const int64_t ASK_AGAIN_US = 3000000;
+	static const int64_t RESUME_TRY_US = 10000000;
+	static const size_t RESUME_UNSENT_BYTES = 256 * 1024;
+	interface::ReceivedPackets m_link_got;
+	interface::SentPackets m_link_sent;
+	ss_ m_token;
+	uint64_t m_peer = 0;
+	int64_t m_hold_us = 0;
+	uint64_t m_got_said = 0; // m_link_got.bytes at the last network:got
+	int64_t m_away_us = 0; // since when, or 0
+	ss_ m_away_why;
+	uint64_t m_tries = 0; // on this token, ever: the proofs' number
+	int m_tries_failed = 0; // since m_away_us
+	int64_t m_next_try_us = 0;
+	int64_t m_last_update_us = 0;
+	int64_t m_probe_us = 0; // when an answer was asked for, or 0
+	// One new connection, made on a thread that may outlive its use
+	struct Attempt
+	{
+		sp_<interface::TCPSocket> socket;
+		std::unique_ptr<client::Wss> wss;
+		int64_t start_us = 0;
+		// (the thread's, m_connect_result's rule)
+		std::atomic<int> result{0};
+		ss_ error;
+		bool asked = false;
+		interface::PacketStream stream;
+		interface::InputBuffer in;
+	};
+	sp_<Attempt> m_attempt;
 	// The connect running on a worker ([BOX_PLAYTEST_2] 12). The thread
 	// touches m_socket and nothing else of this, and the main thread keeps
 	// off the socket while m_connect_result says 0; the result is stored
@@ -269,6 +308,7 @@ struct CState: public State
 		m_remote_cache_path(g_client_config.get<ss_>("cache_path")+"/remote"),
 		m_tmp_path(g_client_config.get<ss_>("cache_path")+"/tmp")
 	{
+		m_link_sent.keep = true;
 		// Create directory for cached files
 		interface::fs::create_directories(m_remote_cache_path);
 		interface::fs::create_directories(m_tmp_path);
@@ -278,6 +318,7 @@ struct CState: public State
 
 	~CState()
 	{
+		leave();
 		if(m_connect_thread.joinable())
 			m_connect_thread.join();
 	}
@@ -348,6 +389,12 @@ struct CState: public State
 		}
 		if(m_connect_thread.joinable())
 			m_connect_thread.join();
+		leave();
+		resume_over();
+		m_link_got = interface::ReceivedPackets();
+		m_link_sent = interface::SentPackets();
+		m_link_sent.keep = true;
+		m_goodbye.clear();
 		m_connect_result.store(0);
 		m_connect_error = "";
 		m_lan_relay.reset();
@@ -394,6 +441,8 @@ struct CState: public State
 	{
 		if(m_disconnected)
 			return;
+		if(m_away_us != 0)
+			return resume_step();
 		if(m_script_frames > 0 && --m_script_frames == 0){
 			m_scripts_started = true;
 			run_held_scripts();
@@ -421,11 +470,23 @@ struct CState: public State
 		const int64_t now = get_timeofday_us();
 		if(m_last_data_us == 0 || backlog_bytes() >= READ_AHEAD_BYTES)
 			m_last_data_us = now;
-		if(m_hello_seen && now - m_last_data_us >= SILENCE_US){
-			lost_connection(ss_()+"nothing from the server in "+
-					itos(SILENCE_US / 1000000)+" s");
-			return;
+		const int64_t silence = m_token.empty() ? SILENCE_US : RESUME_SILENCE_US;
+		if(m_hello_seen && now - m_last_data_us >= silence)
+			return link_lost(ss_()+"nothing from the server in "+
+					itos(silence / 1000000)+" s");
+		// [CLIENT_RESUME] **Asleep a while** (a phone's page behind
+		// another app): a connection the network has since forgotten looks
+		// open, so the server is asked for an answer: its network module's
+		// own, as its other modules may be busy
+		if(!m_token.empty()){
+			if(m_last_update_us != 0 && now - m_last_update_us > ASK_AGAIN_US){
+				m_probe_us = now;
+				send_packet("network:probe", "");
+			} else if(m_last_data_us < m_probe_us &&
+					now - m_probe_us >= ASK_AGAIN_US)
+				return link_lost("no answer from the server");
 		}
+		m_last_update_us = now;
 		if(m_connected && now - m_last_send_us >= KEEPALIVE_US)
 			send_packet("network:keepalive", "");
 		// **Nothing after the announce is read until it has been checked**
@@ -451,6 +512,205 @@ struct CState: public State
 		}
 	}
 
+	int64_t away_since_us()
+	{
+		return m_away_us;
+	}
+
+	void give_up()
+	{
+		if(m_away_us != 0)
+			lost_connection(m_away_why);
+	}
+
+	// Gone for good: the server need not keep the place
+	void leave()
+	{
+		if(m_token.empty())
+			return;
+		if(m_away_us == 0 && !m_disconnected)
+			send_packet("network:leaving", "");
+		m_token.clear();
+	}
+
+	void resume_over()
+	{
+		m_attempt.reset();
+		m_away_us = m_probe_us = m_last_update_us = 0;
+		m_token.clear();
+		m_tries = m_got_said = 0;
+	}
+
+	// The connection is gone, or nothing comes through it
+	void link_lost(const ss_ &why)
+	{
+		// What came before the end first: a goodbye, a refusal's
+		if(!parse_socket_buffer())
+			return;
+		if(m_token.empty() || !m_goodbye.empty()){
+			handle_socket_buffer();
+			return lost_connection(why);
+		}
+		m_link_got.drop_partial(m_socket_buffer);
+		m_wss.reset();
+		m_socket->close_fd();
+		m_away_us = m_next_try_us = get_timeofday_us();
+		m_away_why = why;
+		m_tries_failed = 0;
+		m_probe_us = m_last_update_us = 0;
+		log_i(MODULE, "The connection is lost (%s): trying another, for %i s",
+				cs(why), (int)(m_hold_us / 1000000));
+	}
+
+	void send_got()
+	{
+		m_got_said = m_link_got.bytes;
+		send_packet("network:got", interface::u64s({m_link_got.packets}));
+	}
+
+	// An attempt's connect; blocks but on the web
+	static void attempt_connect(Attempt &a, const ss_ &host, const ss_ &port,
+			const ss_ &ca_path)
+	{
+		if(!a.socket->connect_fd(host, port))
+			a.error = "connect failed";
+		else if(a.wss)
+			a.error = a.wss->start(host, port, ca_path);
+		a.result.store(a.error.empty() ? 1 : -1);
+	}
+
+	void attempt_start()
+	{
+		const ss_ address = get_address();
+		ss_ host, port;
+		sp_<Attempt> a = std::make_shared<Attempt>();
+		a->start_us = get_timeofday_us();
+		a->socket.reset(interface::createTCPSocket());
+		m_attempt = a;
+		if(client::parse_secure_address(address, &host, &port)){
+#ifndef __EMSCRIPTEN__
+			a->wss.reset(client::create_wss(a->socket.get()));
+#endif
+		} else {
+			interface::split_host_port(address, &host, &port, "29500");
+		}
+#ifdef __EMSCRIPTEN__
+		attempt_connect(*a, host, port, "");
+#else
+		const char *ca = getenv("BUILDAT_CA_FILE");
+		const ss_ ca_path = ca ? ss_(ca) : g_client_config.get<ss_>(
+				"share_path")+"/client/core/network/ca-bundle.pem";
+		std::thread([a, host, port, ca_path](){
+			attempt_connect(*a, host, port, ca_path);
+		}).detach();
+#endif
+	}
+
+	// Its hello, and whose place it asks for
+	void attempt_ask(Attempt &a)
+	{
+		interface::Hello hello = interface::Hello::own();
+		hello.features.push_back(interface::RESUMING);
+		const ss_ fields = interface::u64s({m_peer, ++m_tries,
+				m_link_got.packets, m_link_got.bytes});
+		auto send = [&](const ss_ &packet, bool droppable){
+			write_link(*a.socket, a.wss.get(), packet);
+		};
+		a.stream.output("core:hello", interface::hello_data(hello), send);
+		a.stream.output("network:resume", fields+
+				interface::resume_proof(m_token, fields), send);
+	}
+
+	// Away: the attempt under way, or the next
+	void resume_step()
+	{
+		const int64_t now = get_timeofday_us();
+		if(now - m_away_us >= m_hold_us ||
+				m_link_sent.waiting_bytes() > RESUME_UNSENT_BYTES)
+			return give_up();
+		if(!m_attempt){
+			if(now < m_next_try_us)
+				return;
+			// (the web's asks in this turn: a hidden page has one a minute)
+			attempt_start();
+		}
+		sp_<Attempt> a = m_attempt;
+		ss_ why; // this one failed
+		ss_ answer, data;
+		const int result = a->result.load();
+		if(result < 0){
+			why = a->error;
+		} else if(result > 0){
+			if(!a->asked){
+				a->asked = true;
+				a->start_us = now;
+				attempt_ask(*a);
+			}
+			ss_ got;
+			if((a->wss && a->wss->pending()) || a->socket->wait_data(0))
+				read_link(*a->socket, a->wss.get(), got, &why);
+			a->in.append(got);
+			try {
+				// One at a time: past the answer it is the old stream
+				while(answer.empty() && a->stream.input(a->in,
+						[&](const ss_ &name, const ss_ &d){
+					if(name != "core:hello"){
+						answer = name;
+						data = d;
+					}
+				}, 0, 1) > 0);
+			} catch(std::exception &e){
+				answer = "unreadable";
+			}
+		}
+		if(answer == "network:resumed"){
+			sv_<uint64_t> f;
+			if(interface::read_u64s(data, 2, 0, &f) &&
+					m_link_sent.resume(f[0], f[1]))
+				return resumed(*a);
+			log_w(MODULE, "The server's count of what it got cannot be gone on "
+					"from");
+		}
+		if(!answer.empty()){
+			log_i(MODULE, "The server does not take this client back: %s",
+					answer != "network:goodbye" ? cs(answer) : data.size() > 1 ?
+					cs(data.substr(1, 256)) : "it does not know it");
+			// (no reason in it: the connection's end is it)
+			if(answer == "network:goodbye" && data.size() > 1)
+				m_goodbye = data.substr(0, 256);
+			return give_up();
+		}
+		if(why.empty() && now - a->start_us >= RESUME_TRY_US)
+			why = "no answer";
+		if(why.empty())
+			return;
+		// 1, 2, 4, 4, ... s
+		m_next_try_us = now + (int64_t)1000000 *
+				(1 << std::min(m_tries_failed, 2));
+		m_tries_failed++;
+		log_v(MODULE, "Not back yet: %s", cs(why));
+		m_attempt.reset();
+	}
+
+	// The attempt's connection is this client's now
+	void resumed(Attempt &a)
+	{
+		const int64_t now = get_timeofday_us();
+		log_i(MODULE, "Back on the server after %.1f s; %zu bytes sent again",
+				(now - m_away_us) / 1e6, m_link_sent.waiting_bytes());
+		m_socket = a.socket;
+		m_wss = std::move(a.wss);
+		if(a.in.size() > 0){
+			m_link_got.take(a.in.begin(), a.in.size());
+			m_socket_buffer.append(a.in.begin(), a.in.size());
+		}
+		m_attempt.reset();
+		m_away_us = 0;
+		m_last_data_us = m_last_send_us = now;
+		while(const ss_ *packet = m_link_sent.next())
+			write_link(*m_socket, m_wss.get(), *packet);
+	}
+
 	// The server is gone: the app goes back to the launcher with why, or
 	// shuts down with none under it; see lost_connection() in app.cpp.
 	// Without this the socket stays readable at end of file and every frame
@@ -460,6 +720,7 @@ struct CState: public State
 		if(m_disconnected)
 			return;
 		m_disconnected = true;
+		resume_over();
 		const bool restarting = !m_goodbye.empty() && m_goodbye[0] == '1';
 		// A server from before the hello reads this client's as a packet it
 		// does not know, and drops it, or says its own first, which this
@@ -514,7 +775,8 @@ struct CState: public State
 			for(const char *name : {"network:keepalive", "network:backlog",
 					"network:sync", "core:request_files",
 					"core:all_files_transferred", "accounts:owner_token",
-					"launch:untrusted", "accounts:agent_token"})
+					"launch:untrusted", "accounts:agent_token",
+					"network:got", "network:leaving", "network:probe"})
 				m_packet_stream.m_outgoing_types.get(name);
 		} else {
 			log_i(MODULE, "client::State: Connect failed (%s:%s)",
@@ -655,13 +917,24 @@ struct CState: public State
 		return connect_host_port(host, port, error);
 	}
 
-	void send_raw(const ss_ &data)
+	static void write_link(interface::TCPSocket &socket, client::Wss *wss,
+			const ss_ &data)
 	{
-		m_last_send_us = get_timeofday_us();
-		if(m_wss)
-			m_wss->send(data);
+		if(wss)
+			wss->send(data);
 		else
-			m_socket->send_fd(data);
+			socket.send_fd(data);
+	}
+
+	void send_raw(const ss_ &packet)
+	{
+		m_link_sent.add(packet);
+		if(m_away_us != 0)
+			return; // resumed() sends it
+		m_link_sent.next();
+		m_link_sent.limit(RESUME_UNSENT_BYTES);
+		m_last_send_us = get_timeofday_us();
+		write_link(*m_socket, m_wss.get(), packet);
 	}
 
 	void send_packet(const ss_ &name, const ss_ &data)
@@ -945,49 +1218,49 @@ struct CState: public State
 		return m_socket_buffer.size() + m_parsed_bytes;
 	}
 
+	// What came onto `got`: > 0 some, 0 none now, < 0 the connection is gone
+	// and `why` says why
+	static int read_link(interface::TCPSocket &socket, client::Wss *wss,
+			ss_ &got, ss_ *why)
+	{
+		if(wss)
+			return wss->read(got, why);
+		char buf[100000];
+		const ssize_t r = recv(socket.fd(), buf, sizeof buf, 0);
+		if(r > 0){
+			got.append(buf, r);
+			return 1;
+		}
+		if(r == -1 && (errno == EINTR || errno == EAGAIN ||
+				errno == EWOULDBLOCK))
+			return 0;
+		*why = r == 0 ? ss_("the server closed the connection") :
+				ss_()+"receive failed: "+strerror(errno);
+		return -1;
+	}
+
 	// Whether something was read and more may be waiting
 	bool read_socket()
 	{
-		if(m_wss){
-			ss_ got, why;
-			const int n = m_wss->read(got, &why);
-			// What came before the end first, as below: the goodbye of a
-			// local server that goes on ([KIT_WORKBENCH_WEB_LOCAL]: a
-			// Workbench switch in the page)
-			if(n < 0){
-				handle_socket_buffer();
-				lost_connection(why);
-			}
-			if(n <= 0)
-				return false;
-			m_last_data_us = m_received_us = get_timeofday_us();
-			m_received_bytes += got.size();
-			m_socket_buffer.append(got);
-			return !m_disconnected;
-		}
-		int fd = m_socket->fd();
-		char buf[100000];
-		ssize_t r = recv(fd, buf, 100000, 0);
-		if(r == -1){
-			if(errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
-				return false;
-			lost_connection(ss_()+"receive failed: "+strerror(errno));
+		ss_ got, why;
+		const int n = read_link(*m_socket, m_wss.get(), got, &why);
+		if(n < 0)
+			link_lost(why);
+		if(n <= 0)
 			return false;
-		}
-		if(r == 0){
-			// What came before the end first: a refusal's goodbye
-			handle_socket_buffer();
-			lost_connection("the server closed the connection");
-			return false;
-		}
-		log_d(MODULE, "Received %zu bytes", r);
+		log_d(MODULE, "Received %zu bytes", got.size());
 		m_last_data_us = m_received_us = get_timeofday_us();
-		m_received_bytes += r;
-		m_socket_buffer.append(buf, r);
+		m_received_bytes += got.size();
+		m_link_got.take(got.data(), got.size());
+		m_socket_buffer.append(got);
+		if(!m_token.empty() && m_link_got.bytes - m_got_said >=
+				interface::RESUME_GOT_BYTES)
+			send_got();
 		return !m_disconnected;
 	}
 
-	void handle_socket_buffer()
+	// What has come, into packets; false where that ended the session
+	bool parse_socket_buffer()
 	{
 		// A packet whose type this end cannot name used to come out of
 		// input() uncaught and abort the client, where the server logs a
@@ -1022,8 +1295,37 @@ struct CState: public State
 					const ss_ refusal = interface::hello_refusal(h, "server");
 					if(!refusal.empty())
 						throw interface::RecordError(refusal);
+					// Nothing to go on with there
+					if(std::find(h.features.begin(), h.features.end(),
+							"resume") == h.features.end()){
+						m_link_sent.keep = false;
+						m_link_sent.forget();
+					}
 					return;
 				}
+				// The stream's own, no handler's and in no record of what
+				// came
+				sv_<uint64_t> f;
+				if(name == "network:resume_token"){
+					if(m_pipe || !interface::read_u64s(data, 2,
+							interface::RESUME_TOKEN_BYTES, &f))
+						return;
+					m_peer = f[0];
+					m_hold_us = std::min<uint64_t>(f[1], 3600000) * 1000;
+					m_token = data.substr(2 * 8);
+					send_got();
+					return;
+				}
+				if(name == "network:got"){
+					if(!interface::read_u64s(data, 1, 0, &f) ||
+							!m_link_sent.confirm(f[0]))
+						throw interface::UnknownPacketReceived(
+								"it got what was not sent");
+					return;
+				}
+				// (known before its turn: link_lost())
+				if(name == "network:goodbye")
+					m_goodbye = data.substr(0, 256);
 				m_parsed.emplace_back(name, data);
 				m_parsed_bytes += data.size();
 			});
@@ -1031,12 +1333,19 @@ struct CState: public State
 			m_socket_buffer.clear();
 			lost_connection(ss_()+"the server sent something this cannot "
 					"read: "+e.what());
-			return;
+			return false;
 		} catch(interface::RecordError &e){
 			m_socket_buffer.clear();
 			lost_connection(e.what());
-			return;
+			return false;
 		}
+		return true;
+	}
+
+	void handle_socket_buffer()
+	{
+		if(!parse_socket_buffer())
+			return;
 		auto dispatch = [&](std::pair<ss_, ss_> &p){
 			// A sync's answer is behind what it followed, held ones too
 			if(!m_held_scripts.empty() &&
