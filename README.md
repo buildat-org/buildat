@@ -52,7 +52,9 @@ Starport listing uses it as its kind unless `starport.json` names one.
 * Apps: `workbench`, `starport`, `aitta`, `hearth`, `floorplanner`.
 * Other: `play`, which serves the web client and has no game of its own.
   Its page starts on the launch menu. A Starport lists its origin in
-  `web_clients` (doc/starport.txt).
+  `web_clients` (doc/starport.txt). `tab_service`, which introduces the
+  friends of a game that runs in a browser to its host
+  (doc/tab_service.txt).
 * Experiments, not developed now: `demo_undermine` (demo_digger's world,
   which collapses), `demo_aggregate` (demo_undermine's world made of
   mixtures) and `sample_material_wall`.
@@ -90,6 +92,8 @@ Further reading:
   ID: what is opt-in, and what a Starport holds
 * [doc/hearth.txt](doc/hearth.txt) -- apps/hearth, a forum: its HTML
   face, the client's requests, its limits, its variables and its check
+* [doc/tab_service.txt](doc/tab_service.txt) -- running apps/tab_service,
+  which introduces the friends of a game in a browser's tab to its host
 * [doc/magic.txt](doc/magic.txt) -- Magic, Buildat's fork of Urho3D 1.7.1:
   what it carries that Urho3D does not
 * [doc/developer_notes.txt](doc/developer_notes.txt) -- small things worth

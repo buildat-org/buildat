@@ -394,7 +394,14 @@ namespace network
 		// "network:ws_message" (a Packet, name ""), and "network:ws_closed"
 		// (an OldClient). ws_send() sends one binary message; disconnect()
 		// closes it. Origin is checked as for a game's WebSocket.
-		virtual void claim_ws_path(const ss_ &prefix) = 0;
+		// max_message: a longer message drops its peer before it is taken
+		// in (0: 16 MiB). max_per_address: how many WebSockets, on all
+		// claimed paths together, one address (address_key()) may have
+		// when it asks for this one, one more being answered 503; 0 for no
+		// limit but the server's own, which does not count loopback or a
+		// trusted proxy's clients, as this does. A call again changes them
+		virtual void claim_ws_path(const ss_ &prefix, size_t max_message = 0,
+				size_t max_per_address = 0) = 0;
 		// [PLAY_OOTB] the page served at / starts on the launch menu
 		// instead of joining this server: for a server with no game of
 		// its own (apps/play)

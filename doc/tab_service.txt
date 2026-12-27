@@ -1,0 +1,238 @@
+The introduction service of games in a browser's tab
+====================================================
+A game can run in its host's browser tab. Nobody can connect to a tab, so
+friends reach it by WebRTC, and the two browsers need somebody to pass
+their first messages. apps/tab_service does that and nothing else. The
+messages are sealed with a key made from the invite link, which the
+service never gets: it does not see the game, the players' names or what
+they say, and it carries no game traffic.
+
+Running it
+----------
+    bin/buildat_server -m ../apps/tab_service -A 127.0.0.1 -P 29640 \
+        -D <user path> -T 127.0.0.1
+
+A TLS web server stands in front of it, as pages connect by wss://. It
+passes on / and /v1/ and nothing else, and sets X-Forwarded-For to the
+address it sees, replacing what the client sent. For nginx:
+
+    location = / { proxy_pass http://127.0.0.1:29640; }
+    location /v1/ {
+        proxy_pass http://127.0.0.1:29640;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 120s;
+    }
+
+- -T names the proxies whose X-Forwarded-For is believed (127.0.0.1 and ::1
+  if it is left out). From any other address the header is ignored.
+- Without that header every visitor has the proxy's address, and all of
+  them share one address's limits.
+- The web server's own access log has addresses too: keep it as short as
+  the service's (below), or turn it off here.
+- Limit new connections per address in the web server (limit_req,
+  limit_conn). The service limits WebSockets, not other requests. Key them
+  by an IPv6 address's /64: $binary_remote_addr is the whole address, of
+  which one visitor has 2^64. In the http block:
+
+    map $remote_addr $visitor {
+        default $remote_addr;
+        "~^(?<a>(?:[0-9a-f]+:){4})" $a;
+        "~^(?<b>(?:[0-9a-f]+:){1,3}):" $b;
+    }
+    limit_conn_zone $visitor zone=tab_conn:10m;
+    limit_req_zone $visitor zone=tab_req:10m rate=2r/s;
+
+  and in location /v1/:
+
+    limit_conn tab_conn 40;
+    limit_req zone=tab_req burst=40 nodelay;
+
+- Check it: GET /v1/health answers {"ok":true}.
+
+It takes little: with 400 games and 450 guests connected, 30 MB of memory
+and 2 % of a processor core, and 6 ms of processor time an introduction; with
+50 hosts sending all they may at once, 90 MB (measured 2026-12-27). The
+first start compiles the app and takes longer.
+
+There is no database. After a restart the hosts' pages register again by
+themselves; games in progress do not notice.
+
+Settings
+--------
+<user path>/apps/tab_service/settings.json, one JSON object. It is read
+again within 5 seconds of a change. When it is not JSON, empty or gone, the
+server's log says so and the settings before it stay. An example:
+
+    {"origins": ["https://play.example.org"],
+     "stats_key": "<16 characters or more>",
+     "abuse_contact": "abuse@example.org",
+     "relay": "on",
+     "relay_urls": ["stun:relay.example.org:443",
+         "turn:relay.example.org:443?transport=udp",
+         "turns:relay.example.org:443?transport=tcp"],
+     "relay_secret": "<16 characters or more>",
+     "relay_key": "<16 characters or more>"}
+
+  origins        the play pages that may use the service, as the browser
+                 writes them: no slash at the end. With none, no page may.
+                 A program that sends no Origin is let in; this keeps other
+                 sites' pages away and is not a lock.
+  stats_key      lets GET /v1/stats be read
+  abuse_contact  shown on the page at /
+  relay_urls     the relay's, at most 4. stun: ones are always given out.
+  relay_secret   the relay's shared secret (coturn's static-auth-secret).
+                 Without it there is no relay: friends whose networks do not
+                 let them connect directly cannot play.
+  relay_key      what the helper beside the relay shows
+  relay          on; drain: no new credentials, relays in use go on;
+                 off: no new ones and the helper cuts the rest
+
+Limits, with their defaults. An address is an IPv4 address or an IPv6 /64,
+a network an IPv4 address or an IPv6 /48. One that is not a number is
+reported in the server's log and has its default.
+
+  games                           400   in all; no more than 400
+  games_per_address                10
+  games_per_network                40
+  registrations_per_address_hour   60   a host's page that comes back
+                                        counts too
+  joins_per_game                    8   under way at once; one address
+                                        gets half of them at most
+  joins_per_game_minute            30
+  joins_per_address_minute         20
+  connections_per_address          32   one more is answered 503; 0 is as 1
+  connections_per_network         100   without the hosts'
+  relay_game_mb_day              2048
+  relay_address_mb_day           4096   all games of one host's address
+  relay_network_mb_day           8192   all games of one host's network
+  relay_mb_day                  40960   in all
+  relay_mb_month              1048576   in all
+  relay_credential_hours            6
+  log_days                          7   0 for no log
+
+A day is a UTC day. The service holds 450 connections besides the hosts';
+when they are full, one that has said nothing gives way.
+
+What the limits do not stop: somebody with 40 IPv4 addresses or 10 IPv6 /48s
+can still take the 400 games, and with 15 or 5 the other 450 connections, for
+as long as they stay. The games that run are not touched. The log shows the
+addresses to block in the web server.
+
+Switching it off
+----------------
+- "relay": "off" stops the relay alone. Friends who can connect directly
+  still can.
+- "games": 0 takes no new games. Those that are registered go on.
+- Stopping the server ends all introductions. Games in progress go on, as
+  they do not pass through it, but nobody new can join them.
+
+Watching it
+-----------
+    curl -H "Authorization: Bearer <stats_key>" https://<service>/v1/stats
+
+answers the games and joins now, the connections, the memory, the relay's
+state and bytes, and since the day began (or the service started) the
+count of games, joins, joined, relay_offered, relay_bytes and each error by
+its code (below).
+
+What it keeps
+-------------
+In <user path>/apps/tab_service/:
+
+  log/<date>.txt  the time, "host" or "join", the first 6 characters of the
+                  game's id, the address, and how it ended. Removed after
+                  log_days; 64 MB a day at most.
+  days.txt        a line of counts a day. Nobody is in it. Kept until you
+                  remove it.
+  relay.json      the relay's bytes this day and month. One that cannot be
+                  read at the start is renamed to relay.json.broken, the
+                  counts begin from 0 and the server's log says so.
+  health_token.txt  the token of the server's own /health and /metrics
+                  (doc/server_api.txt), which the setup above does not
+                  pass on
+
+Never written anywhere: tokens, sealed messages, credentials, whole game
+ids. The server's own log (<cache path>/buildat_server.log) has the web
+server's address for a visitor's, given the setup above.
+
+The messages
+------------
+For a page's or a program's author. A WebSocket at /v1/tab, one JSON object
+a message, 16 KiB at most. The service sends binary frames and takes text
+ones too. Unknown fields are ignored.
+
+  both      <- {"op":"ping"}      -> {"op":"pong"}   75 s without a word ends
+                                                     the connection
+  a host    -> {"op":"host","v":1,"token":"<43 characters>"}
+            <- {"op":"hosting","game","relay","caps":{"joining","relay_mb",
+                "relay_mb_left"}}
+            <- {"op":"knock","conn","from","box"}
+            -> {"op":"accept","conn","box"}
+               or {"op":"refuse","conn","why":"full" or "closed"}
+            <- {"op":"ice","conn","servers","until" or "relay_why"}
+            -> {"op":"done","conn"}      the data channel is open
+            -> {"op":"unhost"}
+  a guest   -> {"op":"join","v":1,"game","box"}
+            <- {"op":"accepted","conn","box","servers","until" or
+                "relay_why"}
+  both ways    {"op":"signal","conn","box"}    after the accept
+  errors    <- {"op":"error","code","text","retry","conn","why"}
+
+- The game's id is the first 26 characters of base32(SHA-256(
+  "buildat-tab-game", a zero byte, the token's text)). The token is the
+  only proof, and nobody can register a game without it.
+- A host that connects again with its token is the same game. The
+  connection before it gets "replaced".
+- A knock with a conn the host has had is the same one, given out again
+  because nobody answered: answer it as before.
+- "from" is the guest's network as a tag of 16 characters: the same for the
+  same network in the same game until the service restarts, another in
+  another game. The address cannot be worked out from it.
+- A guest whose host is away, or whose host's page does not answer a ping
+  for 15 s, gets no_host and stays connected: when the host is back, the
+  knock is given to it, and the guest gets its "accepted". After a minute
+  the connection is closed and the guest asks again. It is told the same
+  for a game that has never been, as the service does not tell which.
+- servers is as RTCPeerConnection takes it. relay_why, relay_off or
+  relay_game_cap, says why there is no relay in it.
+
+  code            closes  when
+  bad_message     yes     not JSON, a wrong field, too much or out of order
+                          (over 16 KiB: closed without it)
+  old_version     yes     "v" is not served
+  bad_token       yes     not a host's token
+  replaced        yes     the game was registered by another connection
+  refused         yes     by the host, with its why
+  no_answer       yes     the host's page is awake and gave no answer in 15 s
+  timeout         yes     no data channel in 30 s. To a host, with the conn
+                          it is about, and its connection stays
+  no_host         no      the host is not here
+  busy            no      the service has no room for a game, or (closes)
+                          for a connection
+  too_many_games  no      from this address
+  busy_game       no      too many joins of this game
+  slow_down       no      too many tries from this address
+
+The close frame's reason is the code, or why there is none: "origin" (the
+page is not in origins), "not here" (another path), "said nothing" (in the
+first 10 s), "silent", "too far behind" (256 KiB unread), "over" (a guest's
+connection after a minute), "unhosted".
+
+"retry" is in seconds. A guest's side of an attempt may send 40 signals of
+12 KiB and 48 KiB in all, and so may the host's; a host 400 messages in 10 s,
+a guest 60 in all.
+
+The helper beside the relay posts to /v1/relay/usage, with "Authorization:
+Bearer <relay_key>", {"use":[{"game","bytes"}]}: the bytes since its last
+report. The answer is {"cut":["<game>",...] or "all","caps":{...}}: the games
+to end, and the caps to go on by if the service does not answer. The user
+name of a credential is <expiry>:<game>.<h or g>.<conn>.
+
+Count both sides' allocations, h and g: for each conn the larger of the two,
+or all bytes halved. The h ones alone are not enough, as somebody who hosts
+and joins a game of their own can relay between two allocations of the g
+credential.
