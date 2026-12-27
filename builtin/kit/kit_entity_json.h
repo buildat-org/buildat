@@ -1254,6 +1254,9 @@
 				i->close(m_pub_save);
 			});
 		m_pub_save = nullptr;
+		// [KIT_AGENT_OPEN_GAME] for the next instance (its init())
+		if(m_switching)
+			m_server->tmp_store_data("kit:switching", "1"+m_switched_from);
 		if(!m_hosted)
 			return;
 		// [KIT_PLAYTEST_REC] the recordings so far (a stop leaves them

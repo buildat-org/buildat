@@ -647,7 +647,8 @@ struct Module: public interface::Module, public luanti::Interface,
 	luanti_session::Session m_session{*this};
 	void join_player(const ss_ &name, size_t peer, bool admin)
 	{
-		m_session.join(name, peer, admin);
+		if(network::has_peer(m_server, peer))
+			m_session.join(name, peer, admin);
 	}
 	bool player_in_world(size_t peer)
 	{

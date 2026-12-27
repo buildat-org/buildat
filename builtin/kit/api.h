@@ -134,7 +134,7 @@ namespace interface
 //   together, and nothing persisted is lost);
 // - per-run caps and rates: c:hurt 16 a run, c:explode 4, c:speed and
 //   c:body_var 64, c:set_voxels 4096, c:set_voxels_at 4096, c:voxel_at
-//   4096, c:voxels_at 16 (4096 cells each), sessions 8, c:after 64, c:sound 8,
+//   4096, c:voxels_at 16 (4096 cells each), sessions 8, c:after 64, c:sound 8, c:vibrate 16,
 //   a generator's 63 children, EXPLODE_RATE, EFFECT_RATE, client parts' 64
 //   bursts and 240 a second, the 0.1 s held period, box.c's STEP_CAP and
 //   string params' lengths. Kit aims to raise them, not lower them; a game
@@ -536,7 +536,12 @@ namespace interface
 // type whose file names params_of has them in its runs), c:emit(output, value),
 // [KIT_SOUNDS] c:sound(name, {everywhere = true}) (a game's sound at
 // it, heard in its scene; everywhere, or an entity with no place: not
-// positional; 8 a run; "" or nil nothing),
+// positional; to = a player's by: that player's client alone plays it, a bot's
+// none, nor "" ([KIT_SOUND_TO]); 8 a run; "" or nil nothing),
+// [KIT_SOUND_TO] c:vibrate(by, ms) (that player's phone vibrates ms
+// milliseconds, or {on, off, on...}: 5 at most, each 400 at most; a
+// player's 0.25 s apart, a sooner one dropped; where the browser can, see
+// Sounds below: never a game's only sign of something),
 // c:set_voxel(name) (each cell it owns; a `grants` type that owns none:
 // each cell of its grants box, 4096 at most),
 // c:set_voxels({{x, y, z, name}, ...}) ([KIT_VOXEL_STATES]; a voxel_box
@@ -711,10 +716,18 @@ namespace interface
 //   limit the roster's due, by the clock of c.now), or the rules pick who
 //   may act (act: a by, a list, "all", nothing, or {who, except, limit}: an
 //   auction, a trade, an answer to a move), all_done once those are done;
+//   [KIT_TABLE_UNDONE] a player who is done may act again (undone, by them;
+//   acts_again tells it) while others of the same round are not done, mode all
+//   or picked by act: the roster's row has again = true, the limit runs on;
+//   [KIT_TABLE_AWAY] its param away, for a seat whose player is away once nobody
+//   here is left to act: timeout (the game makes their move), skip (skipped
+//   comes instead: done with no move) or wait (the game stands till they are
+//   back, their time to act too: says and the roster's awaited tell for whom;
+//   one gone for good is skipped);
 //   and the cameras (frame to kit/controls' frame); the
 //   game's own type, a component on the table's entity, keeps the rules:
 //   it gets the table's outputs as its inputs of the same names (began,
-//   round, turn, all_done, timeout, ended, left, back) with no links (c:send
+//   round, turn, all_done, timeout, skipped, ended, left, back, acts_again) with no links (c:send
 //   {kit = false}: Kit's types there, a kit/mover's, get none), sends
 //   c:send(c.id, "done", nil, by) for a player's finished move and stop
 //   "over" for a won game (ended "over"), and its client part reads the
@@ -755,8 +768,10 @@ namespace interface
 //   two chairs for a room.
 //   [KIT_PIECES] A board and its pieces: kit/board on an entity (the table's
 //   top, a slab of its own look; a kit/table beside it has the seats and
-//   turns) has cells (grid square or hex, columns and rows, or as `setup`
-//   has them) and draws and moves pieces with no Lua. Its children: a kind of
+//   turns) has cells (grid square, hex or hex_flat, columns and rows, or as `setup`
+//   has them; [KIT_BOARD_HEX_FLAT] hex has rows across, hex_flat columns of hexes
+//   with a flat top: there `setup` has the columns from the left, each from its far
+//   end to its near one, and a cell "x,y" is y from its column's near end) and draws and moves pieces with no Lua. Its children: a kind of
 //   piece, any entity with kit/piece (its key the letter setup has; its look
 //   every piece's; not itself drawn in play), and places beside the cells,
 //   kit/spot (holds: a supply "w*20", or pieces at the start).
@@ -783,12 +798,47 @@ namespace interface
 //   goes back, its player told why. Only a pile's top piece
 //   goes (a heap's any). `confirm`: it lies there until its player taps it
 //   again; till then its face is seen by those who saw it where it came from.
+//   [KIT_BOARD_OWN_CLOCK] confirm_after: it is confirmed for them so many
+//   seconds after their own last tap or move, each one starting the time anew (up
+//   with the turn's limit: their confirm first, the one move).
+//   [KIT_BOARD_LAID] The rules hear of it before the confirm: `laid` as a piece is
+//   laid, and laid again elsewhere; `unlaid` as it is back unconfirmed (put back by
+//   its player, another laid instead, a turn over, skipped, the move refused at the
+//   confirm, its seat another's, or taken); a new game (reset, began) ends all that is
+//   laid with none; confirmed: `moved` alone. A take-back lays it again: moved_back, then
+//   laid. In all of b: a laid piece is on its NEW spot, tentative = true, `from` its
+//   old one: on `laid` the board is as if confirmed (but that one it would take
+//   still lies under it, in b:all), so work out points or lines there and change
+//   nothing; elsewhere pass by a tentative one. A preview: b:mark and b:label with
+//   the player's by as the third argument are seen by them alone, over everyone's,
+//   and go by themselves as it is laid elsewhere, put back or confirmed. With
+//   c:sound(name, {to = by}) for its click nothing of it reaches the others under
+//   hide_moves (a link from the outputs laid and unlaid does what it is linked to):
+//     elseif input == "laid" then
+//         c:sound("click", {to = by})
+//         for _, name in ipairs(broken(c, v)) do c.board:mark(name, "#404040", by) end
+//   A client part of the game's type on the board has it as e:shown("own_laid"):
+//   {piece, kind, from, to} what this player has laid ({} none), on_state's key
+//   "own_laid" as it changes.
+//   At kit/table's timeout what one laid is confirmed; with nothing laid a random
+//   move is made for them, or with on_timeout "laid" none. At its skipped what
+//   one laid goes back.
 //   Where the rules (spots_for) leave a player one piece alone to move, it is
-//   picked for them: a tap where it goes is enough. hide_moves (kit/table's
+//   picked for them: a tap where it goes is enough, or a drag that begins on any
+//   empty cell ([KIT_BOARD_DRAG_ONLY]: a press off the board's spots is still the
+//   camera's); so for one laid that waits for its confirm. A dim copy of a piece
+//   stays where it was while it is dragged. hide_moves (kit/table's
 //   mode all, each_seat): from a seat's first move, flip, turn or roll the others
 //   are sent its board and spots, and every supply's count, as they were, till
 //   all_done; a piece on a spot of nobody's, b:label, a mark on a spot, a sound and
 //   the output moved are not held back: score and mark on all_done.
+//   [KIT_TABLE_UNDONE] take_back: a player who is done, while others are not
+//   (kit/table), taps the piece they moved last (a small arrow is on it): it is
+//   back where it was, or with confirm laid where it lies, to be moved on or
+//   confirmed anew; or the input take_back (a button). The output moved_back
+//   ({piece, kind, from, to}, heard by the rules as `moved` is): undo there what
+//   they did for the move. Not one that took a piece or showed a new face (a
+//   card drawn), nor once a piece lies on it; may_move is asked, does "undo".
 //   A tap on the picked piece does its kind's `does` (a roll at the first tap),
 //   a player no other to it. What is wrong in a setup is in the board's log.
 //   turn_to_me on, for a player with no body: a layout of their own, the board
@@ -808,14 +858,15 @@ namespace interface
 //       Asked of every piece in play, a deck's top and a won card too (check
 //       piece.spot), but of none on taken_to: that stays
 //     may_move(c, m, by) -> false[, "why, for the player"]: m {piece, does =
-//       "move", "flip", "rotate" or "roll", from, to}. With spots_for alone a
+//       "move", "flip", "rotate", "roll" or (take_back) "undo", from, to}. With spots_for alone a
 //       flip or a rotation is as the kind's `does` has it
 //   which only answer (no state set, no c:emit; c has id, params, state, now,
 //   players, name, log and board there). One that errs refuses that move; past
 //   their budget the rules are off, not the board, and no player's move goes
 //   till the type is put again, Stop or Play (its log says why). The board's
 //   outputs are its inputs of the same names, with no links:
-//     inputs = {moved = "any", taken = "any", flipped = "any", rotated = "any",
+//     inputs = {moved = "any", laid = "any", unlaid = "any", taken = "any",
+//       flipped = "any", rotated = "any",
 //       rolled = "any", dealt = "any", shuffled = "string", stuck = "string"}
 //       (those it needs; "any": a table, not the output's position), each
 //       {piece = its id, kind, from, to, x, y, from_x, from_y, seat} by who did
@@ -829,12 +880,13 @@ namespace interface
 //     b.pieces (all in play: none on taken_to), b:piece(id or spot),
 //     b:at(x, y[, seat]) (the top one or nil), b:all(spot) (from the bottom
 //     up): {id, kind, name, side, spot, x, y (nil: not on a cell), seat, rot,
-//       face, up, tentative, mark}; kind its key, name its entity's, side its seat,
+//       face, up, tentative, from, mark}; kind its key, name its entity's, side its seat,
 //       up: its face is seen by all; face (with suits rank and suit too): nil
 //       in a question from a player who may not see it
 //     b:spot(x, y[, seat]) (nil: off the board), b:spots(), b:near(spot),
-//     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1 to
-//       3): lists of spots, b:world(spot) (its place, for an effect),
+//     b:lines(dir[, seat]) (1 across, 2 up right, 3 up, 4 up left; hex 1
+//       across, 2 up right, 3 up left; hex_flat 1 up, 2 up right, 3 down right): lists of spots, b:world(spot) (its place, for an effect),
+//     b:laid(by or seat) (the piece they have laid and not confirmed, or nil),
 //     b:hand(by or seat) (their first spot that they alone see), b:seat(by)
 //       (0: watching; true in Lua), b:name(seat), b.seats (how many), b.stock[spot] (what is
 //       left of a supply; nil: no end to it)
@@ -846,7 +898,9 @@ namespace interface
 //       the type that did it
 //     b:mark(piece or a spot's name, "#rrggbb" to light it, a word for
 //       draw_face or nil), b:label(seat, text or nil) (by their own board or
-//       hand): seen by all, kept with the pieces, gone at a new game
+//       hand): seen by all, kept with the pieces, gone at a new game; with a
+//       player's by after them seen by that one alone while what they laid lies
+//       there ([KIT_BOARD_LAID]; none laid: nothing is done)
 //   A button's link to kit/board's `roll` or `deal` does not ask may_move: link
 //   it to an input of the rules that does it once a turn.
 //   A turn ends with a move by hand (turn_ends move), or by the rules' own
@@ -2225,6 +2279,13 @@ namespace interface
 // a component's c:sound (kit/door's sound_open and sound_close,
 // kit/button's sound_press, kit/pickup's sound, kit/sound's "play"
 // input).
+// [KIT_SOUND_TO] **Vibration**: c:vibrate, kit/sound's `vibrate`: "kit:vibrate"
+// [ms, ...] to that player's client, whose buildat.vibrate caps it again and
+// asks the browser (navigator.vibrate). It works in Chrome and its kin on
+// Android (Edge, Samsung Internet); not in Safari nor any browser on an
+// iPhone, nor in Firefox since 129, nor in the native client. The page must
+// have been tapped once; a phone in silent mode may not vibrate; the player
+// turns it off in the settings (Sound, Vibration).
 // [MUSIC_SYNTH] **Music**: kit/music (types/music.lua) holds a song's text
 // (jam1, extensions/jam), synthesised on each client. music_tick() picks
 // each player's (on: its per-player `on`, else `playing`; in their scene
@@ -2871,7 +2932,15 @@ namespace kit
 		// [KIT_PROJECT_EXPORT] The app's games for the agents' tools
 		// (list_games, copy_game, rename_game), an admin's: op
 		// "list" (out: [{name, bytes, running}]), "copy" or "rename" {name,
-		// to}; false and why not. Called on Kit's thread. Unset: no tools
+		// to}; false and why not. Called on Kit's thread. Unset: no tools.
+		// [KIT_AGENT_OPEN_GAME] (open_game, new_game) "open" {name, by} or
+		// "new" {name, template, by}, by the agent's name: true where the app
+		// goes on to that game once this has returned (Kit's thread has to be
+		// free: the tool's answer goes out first), by reloading Kit or, with no
+		// game open, by host(). The agents' requests wait from then on for
+		// the next host() or no_game(); one that waited is refused then,
+		// but for a read (it was written for the game before), an "open" or
+		// a "new" where a game was open
 		std::function<bool(const ss_ &op, const json::Value &args,
 				json::Value &out, ss_ &why)> projects;
 	};
@@ -3078,6 +3147,15 @@ namespace kit
 		// app has it now, {item: n}, an item letters, digits and _ (the
 		// app maps its own names); the app calls it as it changes
 		virtual void set_items(const ss_ &player, const json::Value &items) = 0;
+		// [KIT_AGENT_OPEN_GAME] The app has no game open: Host::projects
+		// before a host(), for the agents' game tools (the others say that
+		// no game is open, and why, in place of what host() said)
+		virtual void no_game(const decltype(Host::projects) &projects,
+				const ss_ &why = "") = 0;
+		// The app is about to reload Kit into another game or none, or to
+		// host() one: the agents' requests, and with them Host::projects'
+		// calls, wait for the next host() or no_game()
+		virtual void switching() = 0;
 	};
 
 	inline bool access(interface::Server *server,

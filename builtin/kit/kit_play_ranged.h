@@ -2400,6 +2400,7 @@
 			if(pi != m_peers.end()){
 				name = pi->second.name;
 				guest = pi->second.guest;
+				log_i(MODULE, "%s left the game", cs(name));
 			}
 			leave_round(old.info.id, true);
 		}
@@ -2463,6 +2464,11 @@
 		}
 		SessionScope sc(*this, id);
 		const bool join = !m_peers.count(peer);
+		// Left before the app put them in: on_left() has been
+		if(join && !network::has_peer(m_server, peer)){
+			log_i(MODULE, "%s left while joining: not put in", cs(name));
+			return;
+		}
 		set_peer_u(peer, name, scene, x, y, z);
 		// [KIT_TEMPLATE_ROUGH_EDGES] One joining a Stopped server: on its
 		// scene's spawner of players, as Play puts them (a round's join does)
@@ -2564,10 +2570,17 @@
 			p.pos[2] = z;
 		}
 		// A guest: no account (where builtin/accounts is; without it
-		// nobody is one)
-		if(renamed)
-			p.guest = m_server->has_module("accounts") &&
-					account_of(peer).empty();
+		// nobody is one), or guest<n>, never given twice ([KIT_TABLE_AWAY]:
+		// gone for good as they leave). By an invite link: kept by its name
+		if(renamed){
+			const bool accs = m_server->has_module("accounts");
+			p.guest = accs && account_of(peer).empty();
+			if(accs && name.size() > 5 && name.compare(0, 5, "guest") == 0 &&
+					name.find_first_not_of("0123456789", 5) == ss_::npos)
+				accounts::access(m_server, [&](accounts::Interface *i){
+					p.guest = i->is_guest(peer);
+				});
+		}
 		world_peer(peer, scene, p.pos[0], p.pos[1], p.pos[2]);
 		// [KIT_ENVIRONMENT] The new scene's environment and season
 		if(moved_scene && m_hosted)

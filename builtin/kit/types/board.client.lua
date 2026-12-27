@@ -192,7 +192,7 @@ local function lay_out(e)
 	local alone = p.each_seat and not own and e.ratio < 1 and seat > 0
 	if not p.each_seat then
 		if b.shape.w > 0 then
-			local w, d = b.shape.w * b.cell / 2, b.shape.h * b.dy / 2 + (b.cell - b.dy) / 2
+			local w, d = b:half()
 			if e.turn % 180 ~= 0 then
 				w, d = d, w
 			end
@@ -315,8 +315,9 @@ local function frame(l, x, z, w, d, t, y, c)
 	l[#l + 1] = rect(x + w / 2 - t / 2, z, t, d - 2 * t, y, c)
 end
 local function cell_shape(b, x, z, size, y, c)
-	if b.p.grid == "hex" then
-		return {at = {x, z}, r = size * b.cell / math.sqrt(3), sides = 6, angle = 30, y = y, color = c}
+	if b.hex then
+		return {at = {x, z}, r = size * b.cell / math.sqrt(3), sides = 6, angle = b.flat and 0 or 30,
+			y = y, color = c}
 	end
 	return rect(x, z, size * b.cell, size * b.cell, y, c)
 end
@@ -326,7 +327,7 @@ local function draw_board(e)
 	local cells = {}
 	local dark = col[2] or col[1] and mix(col[1], "#000000", 0.35) or "#604830"
 	if col[1] then
-		local hex = p.grid == "hex"
+		local hex = b.hex
 		if not hex and b.shape.w > 0 and b.p.setup:find("_", 1, true) == nil then
 			cells[1] = rect(0, 0, (b.shape.w + 0.12) * b.cell, (b.shape.h + 0.12) * b.cell, 0.002,
 					mix(dark, "#000000", 0.3))
@@ -334,7 +335,7 @@ local function draw_board(e)
 		for y, r in ipairs(b.shape.rows) do
 			for x = 1, r.n do
 				if not r.holes[x] then
-					local cx, cz = b:cell_at(x, y)
+					local cx, cz = b:cell_at(b.flat and y or x, b.flat and x or y)
 					if hex then
 						cells[#cells + 1] = cell_shape(b, cx, cz, 1.06, 0.004, dark)
 						cells[#cells + 1] = cell_shape(b, cx, cz, 0.94, 0.006, col[1])
@@ -744,10 +745,22 @@ end
 
 -- ---- What is lit
 
-local function ring(l, x, z, r0, r1, y, c)
-	local n = 24
+local function seats_of(e)
+	local l = {}
+	for _, s in ipairs(type(e.state.seats) == "table" and e.state.seats or {}) do
+		if (tonumber(s.seat) or 0) > 0 then
+			l[#l + 1] = s
+		end
+	end
+	return l
+end
+
+-- (from, to: degrees from +x towards +z; none: all round)
+local function ring(l, x, z, r0, r1, y, c, from, to)
+	local n, a0 = 24, math.rad(from or 0)
+	local w = math.rad((to or 360) - (from or 0)) / n
 	for i = 0, n - 1 do
-		local a, d = i * 2 * math.pi / n, (i + 1) * 2 * math.pi / n
+		local a, d = a0 + i * w, a0 + (i + 1) * w
 		l[#l + 1] = {pts = {{x + r0 * math.cos(a), z + r0 * math.sin(a)},
 			{x + r1 * math.cos(a), z + r1 * math.sin(a)}, {x + r1 * math.cos(d), z + r1 * math.sin(d)},
 			{x + r0 * math.cos(d), z + r0 * math.sin(d)}}, y = y, color = c}
@@ -772,6 +785,17 @@ local function turn_pts(m, x, z, a, s)
 	for _, p in ipairs(m.pts) do
 		local px, pz = L.turned(p[1] * s, p[2] * s, a)
 		p[1], p[2] = x + px, z + pz
+	end
+end
+
+-- The piece this player moved last and may take back, done as they are while
+-- others are not (take_back): its id
+local function undoable(e)
+	local l = e:shown("last")
+	for _, s in ipairs(type(l) == "table" and not l.why and live(e) and seats_of(e) or {}) do
+		if s.again and s.seat == my_seat(e) then
+			return l.id
+		end
 	end
 end
 
@@ -807,7 +831,7 @@ local function draw_marks(e)
 		end
 	end
 	local col = colors(e)
-	local size = b.p.grid == "hex" and 0.94 or col[2] and 1 or 0.95
+	local size = b.hex and 0.94 or col[2] and 1 or 0.95
 	for name, m in pairs(b.marks) do -- (the rules' b:mark)
 		if is_color(m) and b:info(name) then
 			cell_mark(name, m, 0.011, size)
@@ -819,7 +843,7 @@ local function draw_marks(e)
 	for _, name in ipairs(live(e) and e.last or {}) do
 		local o = b:info(name)
 		if o and o.x and col[1] then
-			local own = col[2] and b.p.grid ~= "hex" and (o.x + o.y) % 2 == 0 and col[2] or col[1]
+			local own = col[2] and not b.hex and (o.x + o.y) % 2 == 0 and col[2] or col[1]
 			cell_mark(name, mix(own, LAST, 0.4), 0.010, size)
 		end
 	end
@@ -843,18 +867,30 @@ local function draw_marks(e)
 	if e.hover then
 		round_mark(e.hover, 0.44, 0.5, 0.016, PICK)
 	end
-	-- (laid tentatively: a tick at it, over all)
+	-- (laid tentatively: a tick at it, over all; the player's last move that a tap
+	-- takes back: an arrow round to the left)
 	local t = {}
-	local seat = my_seat(e)
-	for _, p in pairs(e.P) do
-		local o = p.was and b:info(p.spot)
+	local seat, mine = my_seat(e), undoable(e)
+	for id, p in pairs(e.P) do
+		local o = (p.was or id == mine) and b:info(p.spot)
 		if o and (o.seat == 0 or o.seat == seat) then
 			local x, z, _, s = spot_at(e, p.spot)
 			local k = 0.21 * c * s
 			x, z = x + 0.3 * c * s, z + 0.3 * c * s
 			t[#t + 1] = {at = {x, z}, r = 1.18 * k, sides = 24, y = 0, color = "#ffffff"}
-			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = "#2f9e5c"}
-			for _, w in ipairs({{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}}) do
+			t[#t + 1] = {at = {x, z}, r = k, sides = 24, y = 0.004, color = p.was and "#2f9e5c" or "#4a5568"}
+			if not p.was then
+				-- (upright to who looks: e.view)
+				local l = {}
+				ring(l, 0, 0, 0.42 * k, 0.62 * k, 0.008, "#ffffff", -120, 150)
+				l[#l + 1] = {pts = {{-0.86 * k, 0.18 * k}, {-0.02 * k, 0.12 * k}, {-0.58 * k, 0.74 * k}},
+					y = 0.008, color = "#ffffff"}
+				for _, m in ipairs(l) do
+					turn_pts(m, x, z, e.view, 1)
+					t[#t + 1] = m
+				end
+			end
+			for _, w in ipairs(p.was and {{-0.55, 0.02, -0.15, -0.42}, {-0.15, -0.42, 0.58, 0.42}} or {}) do
 				local dx, dz = w[3] - w[1], w[4] - w[2]
 				local n = 0.12 / math.sqrt(dx * dx + dz * dz)
 				local nx, nz = -dz * n, dx * n
@@ -870,16 +906,6 @@ local function draw_marks(e)
 end
 
 -- ---- As the state has it
-
-local function seats_of(e)
-	local l = {}
-	for _, s in ipairs(type(e.state.seats) == "table" and e.state.seats or {}) do
-		if (tonumber(s.seat) or 0) > 0 then
-			l[#l + 1] = s
-		end
-	end
-	return l
-end
 
 -- One piece alone that this player can move, by the server (lit.only), while
 -- they are to act: picked for them
@@ -913,8 +939,21 @@ local function refresh(e, all)
 	if not kids.ready then
 		return
 	end
+	-- ([KIT_BOARD_LAID] the rules' marks for this player, over everyone's)
+	local lay = e:shown("own_laid")
+	lay = type(lay) == "table" and lay.piece and lay or {}
+	local function over(all, own)
+		local l = {}
+		for _, t in ipairs({all or {}, own or {}}) do
+			for k, v in pairs(t) do
+				l[k] = v
+			end
+		end
+		return l
+	end
 	local d = {params = e.params, kids = {}, seats = seats_of(e),
-		tops = e.params.each_seat and K.board_tops(e.id) or nil, state = {marks = e.state.marks, labels = e.state.labels}}
+		tops = e.params.each_seat and K.board_tops(e.id) or nil,
+		state = {marks = over(e.state.marks, lay.marks), labels = over(e.state.labels, lay.labels)}}
 	-- (hide_moves: as this player sees it)
 	local view = e:shown("view")
 	view = type(view) == "table" and view.pieces and view or e.gone and e.seen or {}
@@ -933,6 +972,11 @@ local function refresh(e, all)
 		e.pick, e.held, e.last = nil, nil, nil
 	end
 	b:index()
+	for id, m in pairs(lay.pieces or {}) do
+		if b.ids[tonumber(id)] then
+			b.ids[tonumber(id)].mark = m
+		end
+	end
 	e.faces = {}
 	local own = e:shown("mine")
 	for id, f in pairs(type(own) == "table" and own or {}) do
@@ -1078,11 +1122,40 @@ local function piece_under(e, hit)
 	return name and e.S[name] and e.b:piece(name) and name or nil
 end
 
+local function unghost(e)
+	if e.ghost then
+		e.ghost:Remove()
+		e.ghost = nil
+	end
+end
 local function truth(e)
 	e.wait, e.held = nil, nil
+	unghost(e)
 	pick_sure(e)
 	place(e)
 	draw_marks(e)
+end
+
+-- The piece this player laid (confirm), waiting: its id; nil: none
+local function laid(e)
+	local l = e:shown("own_laid")
+	l = type(l) == "table" and l.piece or nil
+	return l and e.P[l] and e.P[l].was and l or nil
+end
+
+-- [KIT_BOARD_DRAG_ONLY] Where one held was, while it is: its look again, dim, on its
+-- spot (none left under others there, nor of a supply)
+local function ghost(e, q)
+	unghost(e)
+	local col, n = colors(e), #(e.b.on[q.spot] or {})
+	if q.id and q.x and n == 1 and e.b:info(q.spot).lay ~= "fan" then
+		local g = e.top:CreateChild("ghost")
+		g.position, g.scale = V3(q.x, 0.01 - q.lo * q.s, q.z), V3(q.s, q.s, q.s)
+		g.rotation = magic.Quaternion(0, q.a, 0)
+		K.board_copy(e.b.kinds[q.kind].id, g, kit.material(mix(is_color(q.col) and q.col or "#808080",
+				col[1] or "#604830", 0.65)))
+		e.ghost = g
+	end
 end
 
 -- A wish to the server, shown as done
@@ -1133,6 +1206,9 @@ local part = {
 				return
 			elseif v.why then
 				K.refused(v.why)
+				if e.press and v.id ~= nil and v.id == e.press.id then -- (down till the next press)
+					e.press, e.hover = nil, nil
+				end
 				e.pick = nil
 				truth(e)
 			elseif v.of == e.asked and e.wait then
@@ -1145,7 +1221,8 @@ local part = {
 			end
 			draw_marks(e)
 		elseif key == "pieces" or key == "stock" or key == "seats" or key == "mine" or
-				key == "marks" or key == "labels" or key == "view" then
+				key == "marks" or key == "labels" or key == "view" or key == "last" or
+				key == "own_laid" then
 			-- (all done: the pieces come apart from it, the last view till then)
 			if key == "view" then
 				local v = e:shown("view")
@@ -1211,8 +1288,12 @@ local part = {
 			id = l[#l] and e.P[l[#l].id] and l[#l].id or nil
 		end
 		-- (the first tap on one picked for them picks it, no more)
-		local s = {id = id, spot = spot, was = (e.pick ~= e.auto or e.known == e.pick) and e.pick or nil}
+		-- (laid: one that this tap confirms, not one it has just taken back)
+		local s = {id = id, spot = spot, laid = id and (e.wait and e.wait.id == id or
+				e.P[id] and e.P[id].was ~= nil), was = (e.pick ~= e.auto or e.known == e.pick) and e.pick or nil}
 		e.known = id
+		-- (an empty cell while one they laid waits: there with it)
+		e.pick = e.pick or not id and laid(e) or nil
 		if e.pick and id ~= e.pick then
 			-- A tap where the picked one may go, on another's piece too
 			local may, p, o = lit(e), b:piece(e.pick), id and b:piece(id)
@@ -1234,6 +1315,14 @@ local part = {
 	end,
 	on_drag = function(e, hit)
 		local s = e.press
+		if s and e.b and not s.id and e.pick and (e.pick == e.auto or e.pick == laid(e)) then
+			-- (from an empty cell, one alone to move: that one)
+			s.id, s.to = e.pick, nil
+			if e.pick ~= e.auto then -- (where it may go, asked)
+				kit.report({pick = e.pick})
+			end
+			s.spot = e.P[s.id] and e.P[s.id].spot or s.id
+		end
 		if not s or not s.id or not e.b then
 			return
 		end
@@ -1248,6 +1337,9 @@ local part = {
 		end
 		if not q or not q.at then
 			return
+		end
+		if not q.held then
+			ghost(e, q)
 		end
 		e.held, q.held = s.id, true
 		local up = 0.35 * e.b.cell
@@ -1268,6 +1360,7 @@ local part = {
 	on_release = function(e, hit)
 		local s = e.press
 		e.press, e.hover = nil, nil
+		unghost(e)
 		if not s or not e.b then
 			return
 		elseif hit.cancelled then
@@ -1276,8 +1369,9 @@ local part = {
 		end
 		if e.held then
 			local x, z = at_height(e, hit, 0)
-			local to = spot_under(e, x, z)
-			if to and to ~= s.spot then
+			local to, q = spot_under(e, x, z), e.P[s.id]
+			-- (one taken back as it was pressed: from where it is now)
+			if to and to ~= (q and q.spot or s.spot) and (q or type(s.id) == "string") then
 				return wish(e, s.id, to)
 			end
 			e.pick = nil
@@ -1288,7 +1382,7 @@ local part = {
 			return kit.report({does = "roll", piece = s.id})
 		end
 		local q = e.P[s.id]
-		if q and q.was then
+		if q and q.was and s.laid then
 			e.pick = nil
 			kit.report({confirm = true})
 			truth(e)

@@ -261,19 +261,26 @@ if(ENVIRONMENT_IS_WORKER && !ENVIRONMENT_IS_PTHREAD &&
 // None in the engine's server for packages: their games take no guests.
 if(!ENVIRONMENT_IS_PTHREAD && Module.buildatPost){
 	var hosted = false;
+	// Whether there was memory for them: a stream with a hole in it cannot
+	// be read on, so it is closed then
 	var with_bytes = function(d, f){
 		var p = Module._malloc(d.length + 1);
+		if(!p)
+			return false;
 		HEAPU8.set(d, p);
 		f(p, d.length);
 		Module._free(p);
+		return true;
 	};
 	Module.buildatTake = function(m){
 		var d = m.d || new Uint8Array(0);
 		if(m.op === 0 || m.op === 1 || m.op === 2){
-			with_bytes(d, function(p, n){
+			if(!with_bytes(d, function(p, n){
 				Module._buildat_stream_in(m.op, p, n);
-			});
-			if(m.op === 1)
+			})){
+				Module._buildat_stream_in(2, 0, 0);
+				Module.buildatPost({closed: 1});
+			} else if(m.op === 1)
 				Module.buildatPost({opened: 1});
 		} else if(package_){
 			return;
@@ -288,10 +295,13 @@ if(!ENVIRONMENT_IS_PTHREAD && Module.buildatPost){
 				return Module._buildat_stream_gone(m.n, m.gone);
 			if(m.from !== undefined)
 				d = new TextEncoder().encode(m.from);
-			with_bytes(d, function(p, n){
+			if(!with_bytes(d, function(p, n){
 				Module._buildat_guest_in(m.n, m.closed ? 2 :
 						m.from !== undefined ? 1 : 0, p, n);
-			});
+			})){
+				Module._buildat_guest_in(m.n, 2, 0, 0);
+				Module.buildatPost({guest: m.n, closed: 1});
+			}
 		}
 	};
 	// Called by network_web.cpp when it has something for the page

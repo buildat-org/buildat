@@ -112,6 +112,13 @@ local PREFERENCES = {
 			return ui_utils.db_text(v)
 		end,
 	},
+	-- [KIT_SOUND_TO] What a game's vibration does; the web client's only
+	{
+		name = "vibration",
+		label = "Vibration",
+		web = true,
+		values = {false, true},
+	},
 	-- [VOICE_CHAT] Off: no voice heard nor sent; listen (the default):
 	-- heard, the microphone never opened; push to talk: opened at the
 	-- first press of the client's voice key (V), sent while it is held;
@@ -806,7 +813,7 @@ end
 --
 local GAME_ROWS = {
 	{"Sound", {"sound_volume_db", "sound_mute", "music_volume_db",
-		"voice_chat"}},
+		"vibration", "voice_chat"}},
 	{"Video", {"render_scale", "max_fps", "vsync", "multisampling",
 		"lighting", "ui_size", "page_size", "web_address_bar", "screen_orientation", "web_idle_fps",
 		"kit_editor_font", "floorplanner_font", "kit_ui_mode", "fp_ui_mode",

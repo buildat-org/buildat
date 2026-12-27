@@ -211,7 +211,7 @@ struct Module: public interface::Module, public Interface,
 
 	void join(size_t peer, const ss_ &name)
 	{
-		if(name.empty())
+		if(name.empty() || !network::has_peer(m_server, peer))
 			return;
 		m_in[peer] = name;
 		// What was said before, for the one coming in

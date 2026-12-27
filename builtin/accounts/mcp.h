@@ -51,15 +51,22 @@ namespace accounts { namespace mcp
 		return v == "2025-11-25" || v == "2025-06-18" || v == "2025-03-26";
 	}
 
-	// A tools/call's result: the text, then the pictures
+	// A tools/call's result: the text, then the pictures; note: a second
+	// text (the first may be JSON), "" for none
 	inline json::Value result(const ss_ &text, bool failed,
-			const sv_<ss_> &pngs)
+			const sv_<ss_> &pngs, const ss_ &note = "")
 	{
 		json::Value res = json::object(), content = json::array(),
 				c = json::object();
 		c.set("type", "text");
 		c.set("text", text);
 		content.append(c);
+		if(!note.empty()){
+			json::Value n = json::object();
+			n.set("type", "text");
+			n.set("text", note);
+			content.append(n);
+		}
 		for(const ss_ &png : pngs){
 			json::Value i = json::object();
 			i.set("type", "image");
@@ -81,17 +88,19 @@ namespace accounts { namespace mcp
 		json::Value id;
 		int64_t since = 0;
 		ss_ late;
+		ss_ note; // result()'s
 	};
 	struct Waits: std::map<size_t, Wait>
 	{
 		void keep(size_t key, size_t http, const json::Value &id,
-				const ss_ &late)
+				const ss_ &late, const ss_ &note = "")
 		{
 			Wait &w = (*this)[key];
 			w.http = http;
 			w.id = id;
 			w.since = interface::os::time_us();
 			w.late = late;
+			w.note = note;
 		}
 
 		// false: no request waits by that key
@@ -104,7 +113,7 @@ namespace accounts { namespace mcp
 			json::Value o = json::object();
 			o.set("jsonrpc", "2.0");
 			o.set("id", w->second.id);
-			o.set("result", result(text, failed, pngs));
+			o.set("result", result(text, failed, pngs, w->second.note));
 			const size_t http = w->second.http;
 			erase(w);
 			network::access(server, [&](network::Interface *i){
@@ -127,13 +136,15 @@ namespace accounts { namespace mcp
 	};
 
 	// A tools/call's answer, the app's: its text, whether it failed, its
-	// pictures; defer: the key its answer comes by later (Waits), with late
+	// pictures; defer: the key its answer comes by later (Waits), with late;
+	// note: result()'s
 	struct Call {
 		ss_ text;
 		bool failed = false;
 		sv_<ss_> pngs;
 		size_t defer = 0;
 		ss_ late;
+		ss_ note;
 	};
 
 	// **The endpoint**: the app's name and hooks. The rest is the same for
@@ -311,9 +322,9 @@ namespace accounts { namespace mcp
 					call(at, name, args, c);
 				// Its answer later (Waits::answer())
 				if(c.defer && !c.failed)
-					return waits.keep(c.defer, r.peer, id, c.late);
-				return reply(id, "result", result(c.text, c.failed, c.pngs), 200,
-						"");
+					return waits.keep(c.defer, r.peer, id, c.late, c.note);
+				return reply(id, "result", result(c.text, c.failed, c.pngs,
+						c.note), 200, "");
 			}
 			// A client of MCP's stateless versions after 2025-11-25 asks this
 			// first; refused, it falls back to initialize

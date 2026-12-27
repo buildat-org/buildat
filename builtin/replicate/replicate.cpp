@@ -777,6 +777,8 @@ struct Module: public interface::Module, public replicate::Interface
 				m_peers.erase(it);
 			return;
 		}
+		if(!network::has_peer(m_server, peer))
+			return;
 		m_server->emit_event("replicate:peer_joined_scene",
 				new PeerJoinedScene(peer, scene_ref));
 		PeerState &ps = m_peers[peer];

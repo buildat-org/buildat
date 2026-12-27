@@ -245,6 +245,11 @@ struct Peer
 	// Http: a request under /api/ handed to the modules, its answer awaited
 	// (network:http_request)
 	bool api_waiting = false;
+	// That request, for http_again() until http_take()
+	sp_<HttpRequest> api_request;
+	// Told again by it
+	bool api_again = false;
+	ss_ api_path;
 	// disconnect()'s: dropped by then even if the peer does not read
 	int64_t close_by_us = 0;
 	// A refused peer is kept open this long after its goodbye: a 0.6
@@ -693,6 +698,8 @@ struct Module: public interface::Module, public network::Interface
 	sm_<ss_, WebFile> m_web_files;
 	sv_<std::thread> m_deflaters;
 	std::set<ss_> m_claimed_paths;
+	// Whose requests a module takes by http_take()
+	std::set<ss_> m_taken_paths;
 	bool m_page_has_no_game = false;
 	// -1 until accounts says (a server without it says nothing)
 	int m_has_admin = -1;
@@ -1521,7 +1528,7 @@ struct Module: public interface::Module, public network::Interface
 				(claimed(target) && !ws_upgrade)){
 			peer.api_waiting = true;
 			const ss_ address = forwarded_for(peer, headers["x-forwarded-for"]);
-			HttpRequest *r = new HttpRequest(
+			sp_<HttpRequest> r = std::make_shared<HttpRequest>(
 					peer.id, method, target, query, rest.substr(0, body_len),
 					address.empty() ? peer.socket->get_remote_address() :
 					address, headers["origin"], headers["host"]);
@@ -1533,7 +1540,9 @@ struct Module: public interface::Module, public network::Interface
 					web::lower(headers["x-forwarded-proto"]) : ss_();
 			r->scheme = proto == "http" || proto == "https" ? proto :
 					!address.empty() ? "https" : "http";
-			m_server->emit_event("network:http_request", r);
+			peer.api_request = r;
+			peer.api_path = target;
+			m_server->emit_event("network:http_request", new HttpRequest(*r));
 			return true;
 		}
 		if(method != "GET"){
@@ -2231,6 +2240,28 @@ struct Module: public interface::Module, public network::Interface
 			}
 			if(peer.kind == Peer::Kind::Http && now - std::max(peer.accepted_us,
 					peer.last_progress_us) >= web::HTTP_STALL_US){
+				if(peer.api_waiting){
+					log_i(MODULE, "Peer %zu from %s: %s not answered in 10 s",
+							peer.id, cs(peer.socket->get_remote_address()),
+							cs(peer.api_path));
+					// Sent again, one a module works on would be done twice:
+					// told so only where its module says what it takes, and
+					// has not taken this one
+					const bool untaken = peer.api_request &&
+							m_taken_paths.count(peer.api_path);
+					http_respond(peer.id, 503, "application/json", ss_(
+							"{\"ok\":false,\"code\":\"busy\",\"error\":\"The server ")+
+							(untaken ? "did not take this in 10 s, so nothing was "
+							"done: it is busy, or changing its game. Try again in "
+							"some seconds" : "did not answer in 10 s. It may have "
+							"done this, or be at it still: look before you send "
+							"it again")+"\"}",
+							ss_("Access-Control-Allow-Origin: *\r\n")+
+							(untaken ? "Retry-After: 5\r\n" : ""));
+					// (10 s more to read it)
+					peer.last_progress_us = now;
+					continue;
+				}
 				log_i(MODULE, "Peer %zu from %s: HTTP stalled; dropping it",
 						peer.id, cs(peer.socket->get_remote_address()));
 				to_drop.push_back(peer.id);
@@ -2756,6 +2787,7 @@ struct Module: public interface::Module, public network::Interface
 			return;
 		Peer &peer = it->second;
 		peer.api_waiting = false;
+		peer.api_request.reset();
 		peer.closing = true;
 		const char *text = status == 200 ? "OK" : status == 201 ? "Created" :
 				status == 202 ? "Accepted" : status == 303 ? "See Other" :
@@ -2767,6 +2799,30 @@ struct Module: public interface::Module, public network::Interface
 		peer.queue_raw(web::response(itos(status)+" "+text, content_type,
 				body.size(), extra_headers) + body);
 		flush_peer(peer);
+	}
+
+	void http_again(const ss_ &path)
+	{
+		for(auto &pair : m_peers)
+			if(pair.second.api_request && pair.second.api_request->path == path){
+				pair.second.api_again = true;
+				m_server->emit_event("network:http_request",
+						new HttpRequest(*pair.second.api_request));
+			}
+	}
+
+	bool http_take(PeerInfo::Id peer, bool *again)
+	{
+		auto it = m_peers.find(peer);
+		if(it == m_peers.end() || !it->second.api_request)
+			return false;
+		it->second.api_request.reset();
+		m_taken_paths.insert(it->second.api_path);
+		// Its 10 s from here
+		it->second.last_progress_us = interface::os::time_us();
+		if(again)
+			*again = it->second.api_again;
+		return true;
 	}
 
 	void set_send_policy(SendPolicy policy, size_t max_queue_bytes,
@@ -2793,6 +2849,13 @@ struct Module: public interface::Module, public network::Interface
 				result.push_back(peer.id);
 		}
 		return result;
+	}
+
+	bool has_peer(PeerInfo::Id peer)
+	{
+		auto it = m_peers.find(peer);
+		return m_local_peers.count(peer) != 0 ||
+				(it != m_peers.end() && it->second.playing());
 	}
 
 	size_t pending_bytes(PeerInfo::Id peer)

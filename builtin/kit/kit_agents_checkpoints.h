@@ -1849,7 +1849,7 @@
 				"client, its text Sound on or Sound off.\n"
 				// [KIT_PIECES]
 				"- Boards and pieces (checkers, a hex board, tiles) need no "
-				"code: kit/board on the table's entity (grid, setup \"1b1b1b1b/"
+				"code: kit/board on the table's entity (grid square, hex or hex_flat, setup \"1b1b1b1b/"
 				"b1b1b1b1/...\", who, landing), under it one entity a kind of "
 				"piece with kit/piece (key its letter in setup, side its "
 				"seat's number, any look, not drawn itself in play) and "

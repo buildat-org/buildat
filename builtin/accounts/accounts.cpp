@@ -1787,6 +1787,11 @@ struct Module: public interface::Module, public Interface
 				refused = agent_login(packet.sender, pit->second, token);
 		}
 		send_hello(packet.sender);
+		// A game's own instance, after the join ([SERVE_UPDATE_ADMIN]): an
+		// update that was ready at the login was told to the join's only
+		if(!m_serve_updates.empty() && !pit->second.name.empty() &&
+				level(pit->second.name) >= LV_ADMIN)
+			tell_update(packet.sender, false);
 		if(!refused.empty())
 			send(packet.sender, "accounts:login_result", pack(std::make_pair(
 					std::make_pair(refused, ss_()), ss_())));
@@ -2268,7 +2273,8 @@ struct Module: public interface::Module, public Interface
 		send(id, "accounts:login_result", pack(std::make_pair(
 				std::make_pair(ss_(), token), name)));
 		send_links(id, name);
-		m_server->emit_event("accounts:login", new Login(id, name));
+		network::emit_of_peer(m_server, id, "accounts:login",
+				new Login(id, name));
 		send_users_to_staff();
 		ntfy_ask(id, name);
 		if(!m_serve_updates.empty() && level(name) >= LV_ADMIN)
@@ -2416,7 +2422,8 @@ struct Module: public interface::Module, public Interface
 		stats_joined(peer);
 		send(id, "accounts:login_result", pack(std::make_pair(
 				std::make_pair(ss_(), ss_()), name)));
-		m_server->emit_event("accounts:login", new Login(id, name));
+		network::emit_of_peer(m_server, id, "accounts:login",
+				new Login(id, name));
 		send_users_to_staff();
 	}
 
@@ -2513,7 +2520,8 @@ struct Module: public interface::Module, public Interface
 		stats_joined(peer);
 		send(id, "accounts:login_result", pack(std::make_pair(
 				std::make_pair(ss_(), ss_()), name)));
-		m_server->emit_event("accounts:login", new Login(id, name));
+		network::emit_of_peer(m_server, id, "accounts:login",
+				new Login(id, name));
 		send_users_to_staff();
 		return "";
 	}
@@ -2562,7 +2570,8 @@ struct Module: public interface::Module, public Interface
 				(size_t)id, cs(peer.address));
 		send(id, "accounts:login_result", pack(std::make_pair(
 				std::make_pair(ss_(), ss_()), peer.name)));
-		m_server->emit_event("accounts:login", new Login(id, peer.name));
+		network::emit_of_peer(m_server, id, "accounts:login",
+				new Login(id, peer.name));
 		return "";
 	}
 

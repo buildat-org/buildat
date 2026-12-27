@@ -153,10 +153,13 @@ namespace interface
 		// over this, leaving the rest in socket_buffer for the caller's
 		// next turn; 0 drains everything, which is what it did before
 		// there was a budget ([PACKET_STALL]: one update took every
-		// buffered packet, and one of them can be 80 ms).
-		void input(InputBuffer &socket_buffer,
+		// buffered packet, and one of them can be 80 ms). Gives how many
+		// packets it read, those that cb is not told of (a type's
+		// definition, a fragment) with the rest. max_packets stops it after
+		// so many of them, 0 not.
+		size_t input(InputBuffer &socket_buffer,
 				std::function<void(const ss_&name, const ss_&data)> cb,
-				int64_t budget_us = 0);
+				int64_t budget_us = 0, size_t max_packets = 0);
 
 		// [LOAD_IN_FLIGHT] What is arriving and not yet whole: a packet
 		// whose header is in socket_buffer and whose body is not all there,

@@ -222,6 +222,7 @@ server c:take | (item, n, ext)
 server c:teleport | (pos, opts)
 server c:use | (id)
 server c:use_item | (name)
+server c:vibrate | (by, ms)
 server c:voxel_at | (x, y, z)
 server c:voxel_box | (t) [experimental]
 server c:voxels | ()
@@ -667,17 +668,21 @@ type kit/board handlers | on_input on_params on_report on_start on_timer
 type kit/board param cell | {"default": 1, "kind": "number", "max": 16, "min": 0.05}
 type kit/board param columns | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param confirm | {"default": false, "kind": "bool"}
+type kit/board param confirm_after | {"default": 0, "kind": "number", "max": 3600, "min": 0}
 type kit/board param each_seat | {"default": false, "kind": "bool"}
-type kit/board param grid | {"choices": ["square", "hex", "none"], "default": "square", "kind": "string"}
+type kit/board param grid | {"choices": ["square", "hex", "hex_flat", "none"], "default": "square", "kind": "string"}
 type kit/board param hide_moves | {"default": false, "kind": "bool"}
 type kit/board param landing | {"choices": ["take", "stack", "refuse"], "default": "take", "kind": "string"}
+type kit/board param on_timeout | {"choices": ["random", "laid"], "default": "random", "kind": "string"}
 type kit/board param rows | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param setup | {"default": "", "kind": "string"}
 type kit/board param squares | {"default": "#e8d0a8 #7a4a2a", "kind": "string"}
+type kit/board param take_back | {"default": false, "kind": "bool"}
 type kit/board param taken_to | {"default": "", "kind": "string"}
 type kit/board param turn_ends | {"choices": ["move", "done"], "default": "move", "kind": "string"}
 type kit/board param turn_to_me | {"default": true, "kind": "bool"}
 type kit/board param who | {"choices": ["everyone", "owner", "turn"], "default": "everyone", "kind": "string"}
+type kit/board input acts_again | string
 type kit/board input all_done | number
 type kit/board input back | string
 type kit/board input began | any
@@ -691,26 +696,33 @@ type kit/board input roll | any
 type kit/board input rotate | any
 type kit/board input round | number
 type kit/board input shuffle | string
+type kit/board input skipped | string
 type kit/board input take | any
+type kit/board input take_back | none
 type kit/board input timeout | string
 type kit/board input turn | string
 type kit/board output dealt | position
 type kit/board output flipped | position
+type kit/board output laid | position
 type kit/board output moved | position
+type kit/board output moved_back | position
 type kit/board output refused | string
 type kit/board output rolled | string
 type kit/board output rotated | position
 type kit/board output shuffled | string
 type kit/board output stuck | string
 type kit/board output taken | position
+type kit/board output unlaid | position
 type kit/board state faces
 type kit/board state hidden
 type kit/board state labels | shared
 type kit/board state laid
+type kit/board state last | per_player
 type kit/board state lit | per_player
 type kit/board state marks | shared
 type kit/board state mine | per_player
 type kit/board state n
+type kit/board state own_laid | per_player
 type kit/board state pieces | shared
 type kit/board state stock | shared
 type kit/board state view | per_player
@@ -1655,8 +1667,10 @@ type kit/sound | version 1
 type kit/sound handlers | on_input
 type kit/sound param everywhere | {"default": false, "kind": "bool"}
 type kit/sound param merge_parts | {"default": false, "kind": "bool"}
+type kit/sound param only_them | {"default": false, "kind": "bool"}
 type kit/sound param own_look | {"default": true, "kind": "bool"}
 type kit/sound param sound | {"default": "kit/click", "kind": "sound"}
+type kit/sound param vibrate | {"default": 0, "kind": "number", "max": 400, "min": 0}
 type kit/sound input play | none
 type kit/spawn_rule | version 2
 type kit/spawn_rule handlers | migrate on_input on_params on_remove on_start on_timer
@@ -1736,6 +1750,7 @@ type kit/symmetry param slice | {"choices": ["+x", "-x", "+z", "-z", "+x+z", "-x
 type kit/symmetry param slices | {"choices": ["halves", "quadrants"], "default": "halves", "kind": "string"}
 type kit/table | version 1
 type kit/table handlers | on_away on_input on_join on_params on_rise on_sit on_start on_timer on_ui
+type kit/table param away | {"choices": ["timeout", "skip", "wait"], "default": "timeout", "kind": "string"}
 type kit/table param bots | {"default": false, "kind": "bool"}
 type kit/table param follow | {"choices": ["own", "turn", "none"], "default": "own", "kind": "string"}
 type kit/table param late | {"choices": ["watch", "bot", "seat"], "default": "watch", "kind": "string"}
@@ -1756,6 +1771,8 @@ type kit/table input new_game | none
 type kit/table input next | string
 type kit/table input start | none
 type kit/table input stop | any
+type kit/table input undone | none
+type kit/table output acts_again | string
 type kit/table output all_done | number
 type kit/table output back | string
 type kit/table output began | any
@@ -1764,6 +1781,7 @@ type kit/table output frame | entity
 type kit/table output left | string
 type kit/table output round | number
 type kit/table output says | string
+type kit/table output skipped | string
 type kit/table output timeout | string
 type kit/table output turn | string
 type kit/table state at
@@ -1771,6 +1789,7 @@ type kit/table state came | kept
 type kit/table state clock
 type kit/table state first
 type kit/table state held
+type kit/table state limit_at
 type kit/table state mode
 type kit/table state next
 type kit/table state own | per_player
@@ -1784,6 +1803,7 @@ type kit/table state shown | shared
 type kit/table state sure
 type kit/table state taken
 type kit/table state turn | shared
+type kit/table state waits
 type kit/team | version 1
 type kit/team handlers | on_input on_params on_start
 type kit/team param color | {"default": "#d03030", "kind": "string"}
