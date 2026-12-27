@@ -343,7 +343,7 @@ click Button "Upgrade"
 wait_log 20000 kit editor: Package: upgraded alice/lamps from 1.0.0 to 2.0.0
 EOF
 BUILDAT_JOIN_CREATE= BUILDAT_JOIN_NAME=carol client carol upgrade
-want "$t/srvb.log" "Entity 4: $fp/lamp's migrate from version 1: {\"level\":70,\"own_look\":true}" \
+want "$t/srvb.log" "Entity 4: $fp/lamp's migrate from version 1: {\"level\":70,\"merge_parts\":false,\"own_look\":true}" \
 	"Entity 4's $fp/lamp upgraded from version 1 to 2" \
 	"carol upgraded alice/lamps from 1.0.0 to 2.0.0: 1 types, 1 prefabs, 0 voxel types, 1 entities upgraded"
 stop
