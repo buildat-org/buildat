@@ -1250,6 +1250,29 @@
 			send_state(peer);
 	}
 
+	// [WEB_LOAD_TIDY] "kit:whole" once: what a client joining is sent first is
+	// all on its way before it, the scene's nodes (of its voxels, the chunks
+	// whose middle is within 48 of the player: a far one is seen to come)
+	// and two ticks of Kit's own packets (the client's cover over the load
+	// waits for it)
+	void Module::whole_tick()
+	{
+		for(auto &pp : m_peers){
+			int &n = pp.second.whole;
+			if(n < 0 || !pp.second.player)
+				continue;
+			bool has = n > 0;
+			if(!has)
+				replicate::access(m_server, [&](replicate::Interface *irep){
+					has = irep->peer_has_scene(pp.first, 48 * 48);
+				});
+			if(!has || ++n < 3)
+				continue;
+			n = -1;
+			network::send(m_server, pp.first, "kit:whole", "");
+		}
+	}
+
 	void Module::on_tick(const interface::TickEvent &event)
 	{
 		// [KIT_AGENTS] an agent idle so long leaves
@@ -1568,6 +1591,7 @@
 		env_tick();
 		lobby_out_tick();
 		rec_round(); // [KIT_PLAYTEST_REC]
+		whole_tick(); // [WEB_LOAD_TIDY]
 		// simplified: the world's actions looked for once a second, not
 		// as the instances and their parameters change; a change hook is
 		// the upgrade if a world of thousands makes the scan a cost

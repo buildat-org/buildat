@@ -290,13 +290,15 @@ kit.editor{scene = scene, camera = camera_node, ground_y = 1, bar = false,
 -- The pointer taken once Kit knows play or edit mode (kit.mode_settled():
 -- a Create's edit mode comes seconds into the world's load, and on the web
 -- a lock asked for in play and not given in 0.5 s opened the menu over the
--- editor), or after 10 s without its state
-local editing, looking, settled = false, false, false
+-- editor), or after 10 s without its state; and once its load is over: a
+-- lock not given (a page loaded again, no click yet) opens the menu, and
+-- that over the whole game ([WEB_LOAD_TIDY])
+local editing, looking, settled, whole = false, false, false, false
 local menu
 -- ([KIT_RTS_PLAYTEST_1] the rts camera's held pointer, "Prefer pointer
 -- lock": Kit draws its own)
 local function capture(on)
-	ui_utils.mouse_look(on and settled and not TOUCH and
+	ui_utils.mouse_look(on and settled and whole and not TOUCH and
 			(not editing or looking) and
 			(not kit.pointer_free() or kit.pointer_lock()),
 			function()
@@ -310,9 +312,17 @@ menu = pause_menu.new{capture = capture, accounts = accounts,
 -- [WB_EDITOR_VIEW_MEMORY] How this user left the editor in this project,
 -- kept on this machine (Kit's editor's memory), never in the project
 local project = ""
+-- [WEB_LOAD_TIDY] The loading screen on till Kit's load is over
+local function load_cover(name)
+	if ui_utils.load_cover and not kit.whole() then -- (an older client's none)
+		ui_utils.load_cover(kit.whole, name)
+	end
+end
+load_cover()
 buildat.sub_packet("main:project", function(name)
 	project = name
 	kit.remember("workbench_" .. name)
+	load_cover(name)
 end)
 kit.add_menu_items(menu)
 -- [WB_LAN] The Server window at My account (as skeldat's): Open to LAN
@@ -590,9 +600,12 @@ magic.SubscribeToEvent("Update", function(_, d)
 			editing, looking = kit.editing(), kit.looking()
 			log:info("workbench: the mode settled: " .. (editing and "edit" or
 					"play") .. (kit.mode_settled() and "" or " (no state in 10 s)"))
-			if not menu.held() then
-				capture(true)
-			end
+		end
+	end
+	if settled and not whole and kit.whole() then
+		whole = true
+		if not menu.held() then
+			capture(true)
 		end
 	end
 	-- Edit mode frees the pointer for the editor's clicks, but in its

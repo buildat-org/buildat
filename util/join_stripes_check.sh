@@ -6,17 +6,16 @@
 # [JOIN_STRIPES]: the join's wait on the client's two stripes, from the
 # first announce to the game's world loading, and the web page's own wait
 # in the same stripes. The minimal game's vanilla:
-#   1. natively over a link of 300 KB/s (util/netsim.py), an empty cache:
-#      a screenshot at the first "join: Files" line shows
-#      the stripes (amber line, cyan name); the lines count files; vanilla
+#   1. natively over a link of 125 KB/s (util/netsim.py), an empty cache:
+#      a screenshot at the first line that names a file, a second in
+#      ([WEB_LOAD_TIDY]), shows the stripes (amber line, cyan name); the lines count files; vanilla
 #      takes the screen over with no close between, and it closes when
 #      the world is in;
 #   2. again with the cache full: "Starting the game" on the stripes;
 #   3. the floorplanner's join: the screen closes, nobody took it;
 #   4. the web page in Chrome over 2.5 MB/s, as a desktop (1200x800) and
 #      as a phone (400x800 at 2, a finger): the page's stripes count
-#      buildat[_mt].wasm and .data in MB (the two at once, the one that
-#      moved last said), the line fits the width,
+#      buildat[_mt].wasm in MB, the line fits the width,
 #      and they are where the client's join screen has its (a pixel and
 #      a font's rendering apart), in the same colours.
 # simplified: compared with the join's screen, not vanilla's: its F5 row
@@ -38,7 +37,7 @@ VPORT=$SERVER_PORT
 LINK=$(free_port)
 # --delay is the link's latency, not a wait; then a poll for its port
 python3 "$here/util/netsim.py" --listen "$LINK" --to "127.0.0.1:$VPORT" \
-	--delay 0 --rate 2400 > "$t/netsim.log" 2>&1 &
+	--delay 0 --rate 1000 > "$t/netsim.log" 2>&1 &
 CHECK_PIDS+=($!)
 for _ in $(seq 25); do port_taken "$LINK" && break; sleep 0.2; done
 port_taken "$LINK" || fail "netsim did not listen ($t/netsim.log)"
@@ -50,7 +49,7 @@ client(){
 	grep -aq "Command sequence complete" "$t/$1.log" || fail "join $1 ($t/$1.log)"
 }
 # 1, 2
-client 1 "$LINK" "wait_log 120000 join: Files
+client 1 "$LINK" "wait_log 120000 | last file
 screenshot $t/files.png
 wait_log 120000 load: the world is in
 delay 500"
@@ -81,14 +80,14 @@ for n, s in (("1", one), ("2", two)):
     assert "load screen: closed" not in s[:took], "closed before the game took it"
     assert s[-2:] == ["load screen: closed", "load: the world is in"], s[took:]
 files = [l for l in one if l.startswith("join: Files")]
-counts = [int(re.search(r"Files (\d+) of \d+(?: -- \d+ KB/s)?\.\.\. \d+ s", l).group(1)) for l in files]
+counts = [int(re.search(r"Files (\d+) of \d+(?: -- \d+ KB/s)?\.\.\.", l).group(1)) for l in files]
 assert len(counts) >= 2 and max(counts) > counts[0], counts
 assert any(l.startswith("join: Starting the game") for l in two), two
 print("join 3: %s" % three)
 assert three[0] == "load screen: made for the join" and "load screen: closed" in three and \
     "load screen: taken over by the game" not in three, three
 im = Image.open(t + "/files.png").convert("RGB")
-col = [im.getpixel((5, y)) for y in range(im.height)]
+col = [im.getpixel((im.width - 5, y)) for y in range(im.height)] # (past the bar)
 runs = []
 for y, c in enumerate(col):
     if runs and runs[-1][0] == c:
@@ -138,7 +137,7 @@ t = sys.argv[1]
 DARK, PAGE = (21, 21, 26), (27, 27, 34)
 def stripes(path):
     im = Image.open(path).convert("RGB")
-    col = [im.getpixel((2, y)) for y in range(im.height)]
+    col = [im.getpixel((im.width - 3, y)) for y in range(im.height)] # (past the bar)
     runs = []
     for y, c in enumerate(col):
         near = [k for k in (DARK, PAGE) if max(abs(a - b) for a, b in zip(c, k)) <= 2]
@@ -169,13 +168,15 @@ for name in ("desktop", "phone"):
             break
     eng, colors = stripes("%s/%s/engine.png" % (t, name))
     print("%s: the page's stripes %s, the engine's %s" % (name, page, eng))
-    assert page and len(eng) == 2, "not two stripes on both"
+    # simplified: stripe one alone: stripe two comes a second into a wait
+    # ([WEB_LOAD_TIDY]), and the join's here is over by then
+    assert page and eng, "no stripes"
     # A CSS pixel: two of the phone's
     px = 2 if name == "phone" else 1
     for (a0, b0), (a1, b1) in zip(page, eng):
         assert abs(a0 - a1) <= px and abs(b0 - b1) <= px, "the stripes moved"
-# The two come at once, and stripe two says the one that moved last
-assert named == {"wasm", "data"}, named
+# (.data, a third of it, is mostly here before a file is named)
+assert "wasm" in named, named
 print("ok: the page's stripes where the engine's are")
 PY
 echo "PASS: the join's wait on the client's stripes, taken over by vanilla, closed for the floorplanner; the page's in the same places"

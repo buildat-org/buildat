@@ -18,7 +18,7 @@ trap check_cleanup EXIT
 line(){ grep -a "synth self-check:" "$1" | head -3; }
 echo quit > "$t/c.cmds"
 (cd "$here/Build" && timeout 60 bin/buildat -C "$t/c" -D "$t/u" -w 320x240 \
-	-l 3 -o sound_mute=1 -c @"$t/c.cmds" > "$t/native.log" 2>&1)
+	-l 4 -o sound_mute=1 -c @"$t/c.cmds" > "$t/native.log" 2>&1)
 echo "native: $(line "$t/native.log")"
 grep -aq "synth self-check: ok" "$t/native.log" || fail "native ($t/native.log)"
 if [ ! -f "$here/web/buildat.wasm" ] ||
@@ -27,7 +27,7 @@ if [ ! -f "$here/web/buildat.wasm" ] ||
 fi
 cat > "$t/steps.json" <<'J'
 [
-	["nav", "${URL}"],
+	["nav", "${URL}?log=4"],
 	["waitlog", "synth self-check:", 120]
 ]
 J

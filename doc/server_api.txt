@@ -802,7 +802,7 @@ them all. builtin/client_lua and builtin/client_data are built on it.
 builtin/replicate/api.h -- replicate::Interface: a scene mirrored to peers.
 assign_scene_to_peer(scene, peer), find_peers_on_scene,
 find_peers_that_know_node, set_node_filter (which nodes a peer gets),
-refresh_peer_nodes, sync_node_immediate; events
+refresh_peer_nodes, sync_node_immediate, peer_has_scene; events
 PeerJoinedScene / PeerLeftScene.
 
 builtin/accounts/api.h -- accounts::Interface: who may join and as whom,
@@ -1140,7 +1140,7 @@ builtin/luanti_mapgen/api.h: chunk_index, chunk_blockseed, Params, NodeProps, Bi
 builtin/main_context/api.h: SceneReference, SceneDeleted, Interface, get_context, find_scene, check_scene, create_scene, delete_scene, sub_magic_event, access
 builtin/moderation/api.h: Host, save, name, subject, members, severity, thresholds, held, bucket, auto_act, uphold, undo_auto, reverse, decided, event, notify, Interface, add_report, open_group, audit, statement, queue, open_groups, group, decide, audit_log, appeal, appeals, decide_appeal, key_hash, report_status, moderator_command, access
 builtin/network/api.h: PeerId, address_bin, address_key, PeerInfo, Id, Packet, Type, NewClient, BulkRoom, OldClient, ResumeAsk, HttpRequest, header, param, query_value, RateTable, Rate, ok, query_value_self_check, public_origin, public_origin_self_check, r, Interface, send, list_peers, has_peer, pending_bytes, set_send_policy, declare, disconnect, http_respond, listen_on, claim_http_path, claim_ws_path, set_page_has_no_game, ws_send, ws_close, set_favicon, set_page_title, lan_announce, set_ws_origins, health_json, set_has_admin, set_uncounted, send_bulk, bulk_bytes, Sink, add_local_peer, remove_local_peer, page_hosts, let_guests, guest_named, http_again, http_take, let_resume, resume_answer, access, emit_of_peer, event, answer_request, serve_brand
-builtin/replicate/api.h: SceneReference, PeerId, PeerJoinedScene, PeerLeftScene, Interface, assign_scene_to_peer, find_peers_on_scene, find_peers_that_know_node, set_node_filter, set_named_node_filter, set_node_priority, refresh_peer_nodes, refresh_peer_node_ids, sync_node_immediate, access
+builtin/replicate/api.h: SceneReference, PeerId, PeerJoinedScene, PeerLeftScene, Interface, assign_scene_to_peer, find_peers_on_scene, find_peers_that_know_node, set_node_filter, set_named_node_filter, set_node_priority, refresh_peer_nodes, refresh_peer_node_ids, sync_node_immediate, peer_has_scene, access
 builtin/starport_announce/api.h: IdLogin, Interface, accepts_ids, ids_mode, starports, set_game, set_ids_mode, is_blocked, announce_soon, verify_id_token, id_listings, public_host, access
 builtin/storage/api.h: Store, ~Store, get, set, remove, list, batch, Save, ~Save, store, path, bytes, checkpoint, compact, copy_to, Usage, total, OverLimit, SaveInfo, TrashInfo, trash_info, Interface, open, create, close, list_unsized, rename, trash, trash_copy, list_trash, remove_trashed, restore, valid_name, usage, used_bytes, limit_bytes, room_bytes, remeasure, access, pack, os, ar, unpack, is
 builtin/voice/api.h: Place, Interface, set_places, remove, talking, set_muted, is_muted, access

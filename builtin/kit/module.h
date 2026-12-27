@@ -2252,6 +2252,7 @@ struct Module: public interface::Module, public Interface
 	void rec_flush(Rec &r);
 	bool rec_body(size_t peer, double pos[3], ss_ &scene);
 	void rec_round();
+	void whole_tick();
 	void rec_tick(int64_t t0);
 	void rec_end(size_t peer);
 	static ss_ rec_client_text(const json::Value &h);

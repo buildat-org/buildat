@@ -11,6 +11,7 @@
 #include "interface/packet_stream.h"
 #include "lua_bindings/tree_depth.h"
 #include <algorithm>
+#include <cmath>
 #include "interface/magic_event.h"
 #include <Object.h>
 #include <Context.h>
@@ -45,6 +46,8 @@ struct PeerState
 	PeerId peer_id = 0;
 	main_context::SceneReference scene_ref = nullptr;
 	magic::SceneReplicationState scene_state;
+	// peer_has_scene()'s: the priority its scene has been sent to
+	float sent_to = -INFINITY;
 };
 
 struct Module: public interface::Module, public replicate::Interface
@@ -302,9 +305,9 @@ struct Module: public interface::Module, public replicate::Interface
 				// it *changed* -- a dug voxel -- goes by the same order.
 				static const int64_t SYNC_BUDGET_US = 20000;
 				sv_<uint> order;
+				sv_<std::pair<float, uint>> by;
 				auto prit = m_node_priorities.find(ps.scene_ref);
 				if(prit != m_node_priorities.end()){
-					sv_<std::pair<float, uint>> by;
 					by.reserve(nodes_to_process.Size());
 					for(auto it = nodes_to_process.Begin();
 							it != nodes_to_process.End(); ++it)
@@ -326,6 +329,10 @@ struct Module: public interface::Module, public replicate::Interface
 							interface::os::time_us() - t0 > SYNC_BUDGET_US)
 						break;
 				}
+				if(nodes_to_process.Empty())
+					ps.sent_to = INFINITY;
+				else if(next < by.size())
+					ps.sent_to = std::max(ps.sent_to, by[next].first);
 			}
 		});
 
@@ -784,6 +791,14 @@ struct Module: public interface::Module, public replicate::Interface
 		PeerState &ps = m_peers[peer];
 		ps.peer_id = peer;
 		ps.scene_ref = scene_ref;
+		ps.sent_to = -INFINITY;
+	}
+
+	bool peer_has_scene(PeerId peer, float within)
+	{
+		auto it = m_peers.find(peer);
+		return it != m_peers.end() && it->second.scene_ref &&
+				it->second.sent_to > within;
 	}
 
 	sv_<PeerId> find_peers_on_scene(

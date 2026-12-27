@@ -629,6 +629,9 @@ struct Peer
 	double ok_pos[3] = {0, 0, 0};
 	bool has_ok = false;
 	int64_t told_us = 0;
+	// [WEB_LOAD_TIDY] Ticks since they have the whole scene; -1: "kit:whole"
+	// was sent
+	int whole = 0;
 	// [KIT_INPUT_ACTIONS] The actions they hold: when pressed and when
 	// "held" last came (game_us); their allowance of acts (time_us)
 	std::map<ss_, std::pair<int64_t, int64_t>> held;

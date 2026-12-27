@@ -3508,10 +3508,14 @@ end
 -- frame_time (98% of the way), a new framing's at once (its blend eases);
 -- [KIT_FIRST_PICTURE] at once too for half a second after the screen's size
 -- changed (C.reshaped): a board laying itself out for the new screen, which a
--- part may look at 4 times a second, is not eased to
+-- part may look at 4 times a second, is not eased to; and [WEB_LOAD_TIDY] at
+-- once till the load is over (M.whole(), under its cover)
+function M.frame_said()
+	return C.fit_said
+end
 local function eased_box(b, fkey, dt, len)
 	local e = C.fease
-	if not e or e.key ~= fkey or len <= 0 or
+	if not e or e.key ~= fkey or len <= 0 or not M.whole() or
 			buildat.get_time_us() < (C.reshaped or 0) then
 		C.fease = {key = fkey, c = magic.Vector3(b.c.x, b.c.y, b.c.z),
 			half = magic.Vector3(b.half.x, b.half.y, b.half.z)}

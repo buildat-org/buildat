@@ -2883,6 +2883,9 @@ struct CApp: public App, public magic::Application
 		L = m_script->GetState();
 		if(L == nullptr)
 			throw Exception("m_script.GetState() returned null");
+		// [WEB_LOAD_TIDY] A round of it at four times the heap, not two, till
+		// Urho3D's LuaScript steps it and sets this back
+		lua_gc(L, LUA_GCSETPAUSE, 400);
 		g_watchdog_L = L;
 		interface::debug::watchdog_on_freeze(watchdog_freeze);
 
@@ -3343,12 +3346,18 @@ struct CApp: public App, public magic::Application
 
 	void on_update(magic::StringHash event_type, magic::VariantMap &event_data)
 	{
+		// [WEB_LOAD_TIDY] A client started for a server has the join's
+		// loading screen from its first frame
+		static int frame = 0;
+		if(frame < 3)
+			frame++;
+		if(frame == 1 && !g_client_config.get<ss_>("server_address").empty())
+			run_script_no_sandbox("__buildat_join_screen('connect')");
 #ifdef __EMSCRIPTEN__
-		// The page's "Starting the engine..." ends at the first frame
-		// ([LOAD_SHOWN]); what a join does next says its own
-		static bool started = false;
-		if(!started){
-			started = true;
+		// The page's "Starting the engine..." ends ([LOAD_SHOWN]) at the
+		// second frame, the first that has the join's own screen (above)
+		// at the page's size (update_ui_fit())
+		if(frame == 2){
 			EM_ASM({
 				Module.buildatUp = 1;
 				if(Module.setStatus)
