@@ -893,11 +893,14 @@ local function beside(e)
 	end
 end
 
--- Whether a tap is there: on no cell, place or piece
+-- Whether a tap is there, on the tinted ground: outside the board's box, on no
+-- place or piece
 local function is_beside(e, hit)
 	local o = beside(e)
 	local x, z = at_height(e, hit, 0)
+	local q = e.box
 	return o ~= nil and x > o[1] and x < o[3] and z > o[2] and z < o[4] and
+			(x < q[1] or x > q[3] or z < q[2] or z > q[4]) and
 			not piece_under(e, hit) and not spot_under(e, x, z)
 end
 
@@ -974,7 +977,7 @@ local function draw_ticks(e)
 	kit.shapes(e.ticks, t)
 end
 
--- The ring of the tick as it empties: a few times a second while it runs.
+-- The ring of the tick as it empties: in 60 steps, at most ten a second.
 -- Seconds till it is to be drawn next; nil: it stands
 local function tick_clock(e)
 	local left, v = own_left(e)
@@ -983,11 +986,12 @@ local function tick_clock(e)
 		e.left = n
 		draw_ticks(e)
 	end
-	-- (paused: looked at now and then)
+	-- (paused: looked at now and then; else at the ring's next step: no frame
+	-- between)
 	local now = K.shared_time()
 	local still = now == e.left_at
 	e.left_at = now
-	return left and (still and 1 or math.max(0.1, math.min(0.25, v.s / 60))) or nil
+	return left and (still and 1 or math.max(0.1, (left * 60 - n + 1) * v.s / 60 + 0.01)) or nil
 end
 
 local function draw_marks(e)
@@ -1363,13 +1367,16 @@ local part = {
 		local x, z = at_height(e, hit, 0)
 		local id, spot = piece_under(e, hit), nil
 		spot = type(id) == "string" and id or id and e.P[id].spot or spot_under(e, x, z)
+		-- (another piece they picked, let go by this tap: it confirms nothing)
+		e.let_go = not spot and e.pick and e.pick ~= laid(e) and
+				(e.pick ~= e.auto or e.known == e.pick)
 		if not spot then
 			if e.pick then
 				e.pick = nil
 				truth(e)
 			end
 			-- (a finger's at its lift: on_click, so that a pan or a pinch stays one)
-			e.press = not TOUCH and is_beside(e, hit) and {beside = true} or nil
+			e.press = not TOUCH and not e.let_go and is_beside(e, hit) and {beside = true} or nil
 			return e.press ~= nil
 		end
 		local b = e.b
@@ -1448,7 +1455,7 @@ local part = {
 		end
 	end,
 	on_click = function(e, hit)
-		if not e.b or not TOUCH or not is_beside(e, hit) then
+		if not e.b or not TOUCH or e.let_go or not is_beside(e, hit) then
 			return false
 		end
 		kit.report({confirm = true})
