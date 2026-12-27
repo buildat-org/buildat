@@ -2330,7 +2330,7 @@
 									!fog_hides(p.first, t.id) ? 't' : '-';
 				}
 			const ss_ key = sees.find('t') == ss_::npos ? ss_() :
-					itos(ps.gen)+sees;
+					itos(m_active)+" "+itos(ps.gen)+sees;
 			if(key == pe.ui_links_sent)
 				continue;
 			pe.ui_links_sent = key;

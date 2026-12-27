@@ -2611,6 +2611,7 @@
 		const size_t comp = s.maker_comp;
 		log_i(MODULE, "Session %s ended%s", cs(itos(id)),
 				by.empty() ? "" : cs(" by "+by));
+		m_ui_presses.erase(id);
 		m_sessions.erase(it);
 		save_sessions();
 		if(tell && maker && m_entities.count(maker)){
