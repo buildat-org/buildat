@@ -1762,6 +1762,8 @@ type kit/table param min_seats | {"default": 1, "kind": "number", "max": 32, "mi
 type kit/table param mode | {"choices": ["all", "order", "free"], "default": "all", "kind": "string"}
 type kit/table param new_game | {"default": false, "kind": "bool"}
 type kit/table param order | {"choices": ["join", "random", "name", "chair"], "default": "join", "kind": "string"}
+type kit/table param ready | {"default": false, "kind": "bool"}
+type kit/table param ready_buttons | {"default": true, "kind": "bool"}
 type kit/table param rounds | {"default": 0, "kind": "number", "max": 10000, "min": 0}
 type kit/table param seat_type | {"default": "", "kind": "string"}
 type kit/table param settle | {"default": 1, "kind": "number", "max": 60, "min": 0}
@@ -1772,9 +1774,11 @@ type kit/table input act | any
 type kit/table input done | none
 type kit/table input new_game | none
 type kit/table input next | string
+type kit/table input ready | any
 type kit/table input start | any
 type kit/table input stop | any
 type kit/table input undone | none
+type kit/table input unready | any
 type kit/table output acts_again | string
 type kit/table output all_done | number
 type kit/table output back | string
@@ -1782,6 +1786,7 @@ type kit/table output began | any
 type kit/table output ended | string
 type kit/table output frame | entity
 type kit/table output left | string
+type kit/table output ready_list | any
 type kit/table output round | number
 type kit/table output says | string
 type kit/table output skipped | string
@@ -1798,6 +1803,7 @@ type kit/table state next
 type kit/table state own | per_player
 type kit/table state phase | shared
 type kit/table state picked
+type kit/table state ready | shared
 type kit/table state round | shared
 type kit/table state said
 type kit/table state seats | shared

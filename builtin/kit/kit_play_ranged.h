@@ -2157,7 +2157,7 @@
 			comp = i;
 			// [KIT_AIRSHIPS_2] a pause menu's item (kit/pause_menu_action);
 			// [KIT_SCENE_PACKAGES] a list's row
-			const ss_ kind = jstr(t.decl.get("ui"), "kind");
+			const ss_ kind = jstr(ui_of(it->second.comps[i]), "kind");
 			list = kind == "list";
 			button = (kind == "button" || kind == "menu" || list) &&
 					t.handlers.count("on_ui");
@@ -2184,8 +2184,7 @@
 				row ? cs(", row "+itos(row)) : "");
 		// [KIT_PLAYTEST_REC] a press, a pause menu action's as "menu"
 		if(Rec *rc = down ? rec_of(peer) : nullptr){
-			const ss_ kind = jstr(m_types[it->second.comps[comp].type].decl.get(
-					"ui"), "kind");
+			const ss_ kind = jstr(ui_of(it->second.comps[comp]), "kind");
 			json::Value ev = json::object();
 			ev.set("kind", "event");
 			ev.set("what", kind == "menu" ? "menu" : "ui");

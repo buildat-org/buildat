@@ -961,7 +961,7 @@
 				continue;
 			for(const Instance &in : e.comps){
 				const Type &t = m_types[in.type];
-				const json::Value &ui = t.decl.get("ui");
+				const json::Value &ui = ui_of(in);
 				const ss_ kind = jstr(ui, "kind");
 				if((kind != "button" && kind != "menu" && kind != "list") ||
 						!t.handlers.count("on_ui"))
@@ -989,7 +989,11 @@
 					o.set("in", "the pause menu");
 				if(kind == "list"){
 					json::Value rows = json::array();
-					const json::Value &v = in.state.get("value");
+					// ([KIT_TABLE_READY] each player's own: {title, rows})
+					const json::Value &owns = in.state.get("own");
+					const json::Value &own = owns.is_object() ? owns.get("player:"+
+							itos(pe.player)).get("value").get("rows") : json::Value();
+					const json::Value &v = own.is_array() ? own : in.state.get("value");
 					for(unsigned i = 0; v.is_array() && i < v.size() && i < 20; i++)
 						rows.append(v.at(i).is_array() && v.at(i).size() &&
 								v.at(i).at(0u).is_string() ?
@@ -1115,7 +1119,7 @@
 			if(!e.kind.empty() || r.size() >= 30)
 				continue;
 			for(const Instance &in : e.comps){
-				const json::Value &d = m_types[in.type].decl.get("ui");
+				const json::Value &d = ui_of(in);
 				if(!d.is_object())
 					continue;
 				const json::Value u = look_of(in, d);
@@ -1134,6 +1138,8 @@
 				if(own.is_object() && !own.get("value").is_undefined() &&
 						!own.get("value").is_null())
 					value = own.get("value");
+				if(value.is_object() && value.get("title").is_string())
+					value = json::Value(value.get("title")); // (a list's {title, rows})
 				auto pi = m_entities.find(pe.player);
 				if(jstr(u, "source") == "health" && pi != m_entities.end())
 					for(const Instance &pin : pi->second.comps)
