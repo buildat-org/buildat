@@ -122,7 +122,6 @@ function buildat.sub_packet(name, cb, frame_s)
 	packet_subs[name] = cb
 	packet_gap[name] = tonumber(frame_s) and frame_s * 1e6 or nil
 end
-buildat.safe.sub_packet = buildat.sub_packet
 
 function buildat.unsub_packet(cb)
 	for name, cb1 in pairs(packet_subs) do
@@ -143,7 +142,40 @@ function buildat.send_packet(name, data)
 	end
 	__buildat_send_packet(name, data)
 end
-buildat.safe.send_packet = buildat.send_packet
+
+-- **The login page's packets** ([ACCOUNTS_STEP_1]): what goes to and comes
+-- from builtin/accounts and builtin/starport_announce is its alone
+-- (sandbox.lua's LOGIN_FILE), as they act with the account's rights and
+-- carry its tokens. buildat.safe refuses them, so every sandboxed
+-- environment does but the login page's (api.lua's
+-- __buildat_login_overrides). A "core:" packet, which gives the others
+-- their type ids, is sent by no sandboxed code.
+local refusal_logged = {}
+local function gated(verb, f, login)
+	return function(name, ...)
+		if type(name) ~= "string" then
+			error(verb .. ": the name is a string")
+		end
+		local of = name:match("^[^:]*")
+		if of == "core" or not login and
+				(of == "accounts" or of == "starport") then
+			local why = verb .. ": " .. of .. ": packets are " ..
+					(of == "core" and "the client's" or "the login page's")
+			if not refusal_logged[why] then
+				refusal_logged[why] = true
+				log:warning(why .. " (" .. name .. ")")
+			end
+			return false, why
+		end
+		return f(name, ...)
+	end
+end
+buildat.safe.send_packet = gated("send_packet", buildat.send_packet)
+buildat.safe.sub_packet = gated("sub_packet", buildat.sub_packet)
+__buildat_login_overrides.send_packet =
+		gated("send_packet", buildat.send_packet, true)
+__buildat_login_overrides.sub_packet =
+		gated("sub_packet", buildat.sub_packet, true)
 
 -- buildat.serverless(): whether this app runs with no server, until it
 -- is left ([SERVERLESS_PLAY])

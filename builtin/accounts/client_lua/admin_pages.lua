@@ -12,8 +12,8 @@ local admin_public_address, back_button, button, DIM =
 		A.admin_public_address, A.back_button, A.button, A.DIM
 local draw_sidebar, dropdown, field, health =
 		A.draw_sidebar, A.dropdown, A.field, A.health
-local log, M, magic, open_page =
-		A.log, A.M, A.magic, A.open_page
+local admin, log, M, magic, open_page =
+		A.admin, A.log, A.M, A.magic, A.open_page
 local page_text, page_window, rgb, row =
 		A.page_text, A.page_window, A.rgb, A.row
 local ui_utils, WARN =
@@ -291,7 +291,7 @@ starport_page = function(back, panel, confirm_remove)
 			-- public address of a starport.json that names no Starport yet
 			local mode = next_ids[ids] or "off"
 			local addr = ids == "off" and admin_public_address()
-			M.admin("setting", "starport_ids", addr and mode .. " " .. addr or
+			admin("setting", "starport_ids", addr and mode .. " " .. addr or
 					mode)
 		end)
 		page_text(w, "Approved only: an ID's first join waits for an admin "..
@@ -514,7 +514,7 @@ end
 --
 -- **An admin's Health page** ([SERVER_ADMIN_PAGE]): what keeps a server
 -- working, each a reading or a button with its answer. The server sends
--- "accounts:health" JSON for M.admin("health"), the box checked when `on`;
+-- "accounts:health" JSON for admin("health"), the box checked when `on`;
 -- a test mail's answer comes later in one of its own. An app adds rows by
 -- M.health_rows(w).
 --
@@ -577,7 +577,7 @@ assert(duration(90061) == "1 d 1 h" and duration(3720) == "1 h 2 min")
 
 --
 -- **Statistics** ([SERVER_STATS]): a moderator's and the admin's history of
--- the server, "accounts:stats" JSON for M.admin("stats"). Its rows are
+-- the server, "accounts:stats" JSON for admin("stats"). Its rows are
 -- [unit, minutes, min, average, max, joins, made, names, tick gap ms,
 -- memory], the unit a unix hour or day (UTC).
 --
@@ -753,7 +753,7 @@ stats_page = function(back)
 	local w = open_page("stats", "Statistics", back)
 	graphs = {}
 	local r0 = row(w)
-	button(r0, "Refresh", function() M.admin("stats") end)
+	button(r0, "Refresh", function() admin("stats") end)
 	local v = stats
 	if not v then
 		page_text(w, "Waiting for the server...")
@@ -846,7 +846,7 @@ health_page = function(back)
 		page_text(w, t, WARN)
 	end
 	local r0 = row(w)
-	button(r0, "Refresh", function() M.admin("health") end)
+	button(r0, "Refresh", function() admin("health") end)
 	if M.message and M.message ~= "" then
 		page_text(r0, M.message, WARN):SetWordwrap(false)
 	end
@@ -879,13 +879,13 @@ health_page = function(back)
 	page_text(w, sm.password_set and "A password is set; leave it empty to "..
 			"keep it." or "No password set.", DIM)
 	button(w, "Save the mail server", function()
-		M.admin("smtp", "", encode({url = url:GetText(), from = from:GetText(),
+		admin("smtp", "", encode({url = url:GetText(), from = from:GetText(),
 				user = user:GetText(), password = pass:GetText()}))
 		hp.draft.password = ""
 	end)
 	local to = edit("to", "Send to", "")
 	button(w, "Send a test mail", function()
-		M.admin("test_mail", "", to:GetText())
+		admin("test_mail", "", to:GetText())
 	end)
 	if h.mail then
 		page_text(w, h.mail, h.mail:sub(1, 5) == "Sent:" and nil or WARN)
@@ -897,7 +897,7 @@ health_page = function(back)
 	head("The server's sandbox")
 	page_text(w, "Layers: " .. tostring(h.box ~= nil and h.box ~= "" and
 			h.box or "?"))
-	button(w, "Check the sandbox", function() M.admin("health", "", "", true) end)
+	button(w, "Check the sandbox", function() admin("health", "", "", true) end)
 	local bc = h.box_check
 	if type(bc) == "table" then
 		page_text(w, (bc.inside_ok and "OK: " or "FAIL: ") ..
@@ -917,7 +917,7 @@ health_page = function(back)
 			page_text(w, "Not on any Starport (see the Starports panel).", DIM)
 		end
 		button(w, "Announce now", function()
-			M.admin("announce_now")
+			admin("announce_now")
 			-- The answers come in the next seconds
 			buildat.send_packet("starport:config_get", "")
 		end)
@@ -989,7 +989,7 @@ health_page = function(back)
 	back_button(w)
 end
 M.health_page = function(back)
-	M.admin("health")
+	admin("health")
 	if M.hello.announce == 1 then
 		buildat.send_packet("starport:config_get", "")
 	end
@@ -1020,7 +1020,7 @@ updates_page = function(back)
 			page_text(w, "Update now was pressed: everyone on is told, and " ..
 					"the server restarts a minute later.")
 		else
-			button(w, "Update now", function() M.admin("update_now") end, true)
+			button(w, "Update now", function() admin("update_now") end, true)
 		end
 	else
 		page_text(w, "No update is waiting. This server runs Buildat " ..
@@ -1041,7 +1041,7 @@ updates_page = function(back)
 				" min", ""})
 	end
 	ui_utils.dropdown(w, choices, current, function(v)
-		M.admin("setting", "update_policy", v)
+		admin("setting", "update_policy", v)
 	end, {label = "Updates"})
 	page_text(w, "A new release, or a new version of this app, is prepared " ..
 			"while the server keeps running. Then the server restarts onto " ..

@@ -859,6 +859,27 @@ server_window(key, nil, accounts.ask_exit) gives it a × asking "Exit to
 launcher?", passed where accounts.can_exit() ([STARPORT_CLOSE]);
 accounts.health_rows(w) adds rows to Health.
 
+**The login page's packets** ([ACCOUNTS_STEP_1]): on the client, "accounts:"
+and "starport:" packets are sent and received by accounts/accounts.lua alone
+(client_api.txt's send_packet).
+- For app authors: what an app's client code may do goes through what
+  accounts.lua returns, as above: start(), logout(), who(), users, its pages.
+  Its admin() and passwd() do nothing any more (they act with the account's
+  rights and asked nobody), and its requester() takes the app's own packets
+  only. An app that has a login form of its own sends it by
+  accounts.send_login(name, password, ...), with start() called before. A
+  Kit type needs none of it.
+- An agent token made (accounts:agent:req "make"), a Starport ID linked or
+  unlinked and TOTP turned on ask for the account's password again: the
+  server answers with accounts:confirm_ask and refuses the request, the
+  client sends accounts:confirm, {"password", the password}, and then the
+  request again. It counts for one request, in a minute, on that connection.
+  An account with a Starport ID alone sends {"starport", a token of its ID
+  made in the last 10 minutes}. Wrong passwords wait as a login's do. The
+  launcher's own user (is_local) is not asked. A script of one's own that
+  makes these requests by packets sends accounts:confirm before each
+  (util/raw_client.py's confirm()); OAuth's sign-in asks on its own page.
+
 builtin/moderation/api.h -- moderation::Interface: reports, their groups
 and weights, the queue, a moderator's decision, the audit log, statements
 of reasons and appeals, for any app (Starport's). It holds no state: each

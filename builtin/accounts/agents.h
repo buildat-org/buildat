@@ -140,6 +140,8 @@
 				m_store ? "" : "the server is starting",
 				[&](const json::Value &req){
 			const ss_ account = jstr(req, "account");
+			if(jstr(req, "cmd") == "make" && !confirmed(packet.sender))
+				throw Exception(CONFIRM_TEXT);
 			if(account.empty() || account == name)
 				return agent_request(name, req);
 			if(!is_admin(name))

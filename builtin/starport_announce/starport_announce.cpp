@@ -1143,6 +1143,8 @@ struct Module: public interface::Module, public Interface
 		out->name = p.get("name").as_string();
 		out->starport = host;
 		out->adult = p.get("adult").is_true();
+		// A Starport gives 30 days (apps/starport's id_token())
+		out->made_s = (int64_t)exp.as_number() - 30 * 86400;
 		if(p.get("prev_sub").is_string()){
 			out->prev_sub = p.get("prev_sub").as_string();
 			out->moved_from = p.get("moved_from").is_string() ?

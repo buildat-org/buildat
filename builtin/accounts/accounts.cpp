@@ -407,6 +407,13 @@ struct KeptLogin
 	}
 };
 static const int64_t KEEP_US = 90LL * 24 * 3600 * 1000000;
+// [ACCOUNTS_STEP_1] How long a password asked again counts, how old the
+// Starport ID's token in its place may be, and the answer to a request that
+// came without (Module::confirmed()); accounts.lua knows it by its start
+static const int64_t CONFIRM_US = 60LL * 1000000;
+static const int64_t CONFIRM_ID_S = 600;
+static const char *CONFIRM_TEXT = "This asks for your password again "
+		"(accounts:confirm)";
 
 // [KIT_AGENTS] **An agent token's record** (api.h's AgentToken), stored as
 // agent/<the token's sha256>: its account, scope and label, when it was
@@ -538,6 +545,11 @@ struct Peer
 	// A guest chosen there: the account it was proved as, which a kick or
 	// a ban of reaches it too
 	ss_ guest_of;
+	// [ACCOUNTS_STEP_1] The account whose password was asked again on this
+	// connection, and when, for the one request after it; or what was
+	// wrong with it (on_confirm())
+	ss_ confirmed, confirm_error;
+	int64_t confirmed_us = 0;
 };
 
 struct Module: public interface::Module, public Interface
@@ -684,7 +696,7 @@ struct Module: public interface::Module, public Interface
 				"accounts:unlink_starport", "accounts:open_lan",
 				"accounts:ntfy", "accounts:guest", "accounts:agent:req",
 				"accounts:agent_token", "accounts:here", "accounts:invited",
-				"accounts:invite_link"})
+				"accounts:invite_link", "accounts:confirm"})
 			m_server->sub_event(this,
 					Event::t(ss_("network:packet_received/")+name));
 		m_server->sub_event(this, Event::t("accounts:agent_revoked"));
@@ -707,6 +719,8 @@ struct Module: public interface::Module, public Interface
 		EVENT_TYPEN("network:packet_received/accounts:admin", on_admin,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/accounts:passwd", on_passwd,
+				network::Packet)
+		EVENT_TYPEN("network:packet_received/accounts:confirm", on_confirm,
 				network::Packet)
 		EVENT_TYPEN("network:packet_received/accounts:logout", on_logout,
 				network::Packet)
@@ -3011,6 +3025,92 @@ struct Module: public interface::Module, public Interface
 		result("");
 	}
 
+	// **The password asked again** ([ACCOUNTS_STEP_1]) before what outlives
+	// the login or opens another way in: an agent token, a Starport ID
+	// linked or unlinked, TOTP turned on. accounts:confirm, {"password", the
+	// password} or, for an account with no password of its own,
+	// {"starport", a token of its ID made just now}, counts for the one such
+	// request after it on this connection, as this account.
+	void on_confirm(const network::Packet &packet)
+	{
+		auto it = m_peers.find(packet.sender);
+		sv_<ss_> req;
+		if(!m_store || it == m_peers.end() || it->second.name.empty() ||
+				it->second.guest || !it->second.agent_id.empty() ||
+				!unpack(packet.data, req) || req.size() != 2)
+			return;
+		Peer &peer = it->second;
+		const ss_ name = peer.name;
+		peer.confirmed = peer.confirm_error = "";
+		const int64_t now = interface::os::wall_us();
+		// The login's waits, by the network, and the password change's
+		const ss_ bin = network::address_bin(peer.address);
+		const int64_t wait = std::max(failure_wait(m_name_failures, name, now),
+				failure_wait(m_address_failures, bin, now));
+		if(wait > 0){
+			peer.confirm_error = "Too many failed attempts: try again in "+
+					itos((int)((wait + 999999) / 1000000))+" s";
+			return;
+		}
+		Account account;
+		if(!get_account(name, account))
+			return;
+		if(req[0] != confirm_how(name)){
+			peer.confirm_error = "This account is not confirmed by a "+req[0];
+		} else if(req[0] == "starport"){
+			starport_announce::IdLogin id;
+			ss_ why = "This server does not accept Starport IDs";
+			starport_announce::access(m_server,
+					[&](starport_announce::Interface *s){
+				why = s->verify_id_token(req[1], &id);
+			});
+			ss_ linked;
+			if(why.empty() && (!m_store->get("starport/"+id.starport+"/"+
+					id.sub, linked) || linked != name))
+				why = "That Starport ID is not this account's";
+			else if(why.empty() && now / 1000000 - id.made_s > CONFIRM_ID_S)
+				why = "That Starport login is too old: log in again";
+			peer.confirm_error = why;
+		} else if(req[1].size() > 100 || !account.password_is(req[1])){
+			note_failure(m_name_failures, name, now);
+			note_failure(m_address_failures, bin, now);
+			peer.confirm_error = "Wrong password";
+		}
+		if(!peer.confirm_error.empty()){
+			log_i(MODULE, "%s: not confirmed: %s", cs(name),
+					cs(peer.confirm_error));
+			return;
+		}
+		peer.confirmed = name;
+		peer.confirmed_us = now;
+	}
+
+	// What an account is confirmed by: one made by its Starport ID has a
+	// password nobody knows
+	ss_ confirm_how(const ss_ &name)
+	{
+		ss_ x;
+		return !links_of(name).empty() &&
+				!m_store->get("own_password/"+name, x) ? "starport" : "password";
+	}
+
+	// Whether the request may go on; used up by it. Else the client is told
+	// what to ask, and the request is to answer CONFIRM_TEXT, for a script
+	// that knows nothing of accounts:confirm. Not asked of the launcher's own
+	// user, whose password is a random one.
+	bool confirmed(PeerId peer_id)
+	{
+		Peer &peer = m_peers[peer_id];
+		const bool ok = is_local(peer_id) || (!peer.confirmed.empty() &&
+				peer.confirmed == peer.name && interface::os::wall_us() -
+				peer.confirmed_us < CONFIRM_US);
+		if(!ok)
+			send(peer_id, "accounts:confirm_ask", pack(sv_<ss_>{
+					confirm_how(peer.name), peer.confirm_error}));
+		peer.confirmed = peer.confirm_error = "";
+		return ok;
+	}
+
 	// A kept login ended by its user ([ACC_KEEP]): the token, which must be
 	// this peer's account's
 	void on_logout(const network::Packet &packet)
@@ -3021,6 +3121,7 @@ struct Module: public interface::Module, public Interface
 				it->second.guest ||
 				!unpack(packet.data, tok))
 			return;
+		it->second.confirmed = "";
 		const ss_ key = "token/"+interface::sha256::hex(
 				interface::sha256::calculate(tok));
 		KeptLogin kept;
@@ -3048,6 +3149,8 @@ struct Module: public interface::Module, public Interface
 		auto result = [&](const ss_ &text){
 			send(packet.sender, "accounts:link_result", pack(text));
 		};
+		if(!confirmed(packet.sender))
+			return result(CONFIRM_TEXT);
 		starport_announce::IdLogin id;
 		ss_ why = "This server does not accept Starport IDs";
 		starport_announce::access(m_server,
@@ -3096,6 +3199,9 @@ struct Module: public interface::Module, public Interface
 			return send(packet.sender, "accounts:link_result", pack(ss_(
 					"This account logs in only with its Starport ID: "
 					"set a password first")));
+		if(!confirmed(packet.sender))
+			return send(packet.sender, "accounts:link_result",
+					pack(ss_(CONFIRM_TEXT)));
 		m_store->remove(link);
 		m_store->remove(key);
 		log_i(MODULE, "%s unlinked a Starport ID of %s", cs(name),
@@ -3208,6 +3314,8 @@ struct Module: public interface::Module, public Interface
 			// A session (a kept login's, which skips the code) does not
 			// swap the secret for one of its own: off first, by a code
 			r.error = "TOTP is on: turn it off with a code first";
+		} else if(req.cmd == "begin" && !confirmed(packet.sender)){
+			r.error = CONFIRM_TEXT;
 		} else if(req.cmd == "begin"){
 			r.secret = totp_begin(name);
 			r.uri = totp_uri(name, r.secret);

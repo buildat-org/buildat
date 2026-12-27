@@ -14,7 +14,9 @@
 # neither the listing's nor in web_clients is refused, and so is a password
 # login from any page but the Starport's own (an Origin header not its
 # Host). Then the ID's own page, /id, in the same browser: logged in still,
-# its sessions, and "Log out everywhere else" leaving this one. Then an ID
+# its sessions, and "Log out everywhere else" leaving this one; and
+# /authorize, which asks for the login by again=1 only ([ACCOUNTS_STEP_1]).
+# Then an ID
 # whose name in the community is a local account's: the refusal logged,
 # the reason shown, another name picked in the Starport's window; and
 # another such ID's "That's my account" with the account's password,
@@ -200,6 +202,9 @@ WEB_DRIVE_URL="http://127.0.0.1:$AN/" "$here/util/web_drive.sh" firefox hearth \
 	fail "the drive ($tmp/drive.txt, $tmp/drive)"
 grep -aq "Settings of webid: 1 sessions" "$tmp/drive/page.log" ||
 	fail "Starport's /id page ($tmp/drive/page.log)"
+grep -aq "authorize, logged in: the login form hidden" "$tmp/drive/page.log" &&
+	grep -aq "authorize again: the login form shown" "$tmp/drive/page.log" ||
+	fail "/authorize's again=1 asks no login ($tmp/drive/page.log)"
 grep -aq "Joined as webname" "$tmp/drive/page.log" ||
 	fail "the web client did not join by the ID ($tmp/drive/page.log)"
 

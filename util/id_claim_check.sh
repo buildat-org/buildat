@@ -166,6 +166,46 @@ has id_b "Joined as erin"
 join id_a3 "linked Starport IDs: " BUILDAT_HEARTH_STARPORT=$tok_a
 has id_a3 "Joined as erin"
 echo "ok: a second Starport's ID linked beside the first, each joins"
+# [ACCOUNTS_STEP_1] An account of an ID alone is asked for a token of that
+# ID's made just now, and one with a password for that
+python3 -I - util "$AN" "$t/h/apps/hearth/starport_state.json" 2> "$t/again.err" <<'PY' ||
+import base64, hashlib, hmac, json, struct, sys, time
+sys.path.insert(0, sys.argv[1])
+from raw_client import Raw, strs
+l = next(iter(json.load(open(sys.argv[3])).values()))
+def token(sub, name, age_s=0):
+    p = base64.urlsafe_b64encode(json.dumps({"v": 1, "typ": "server",
+            "aud": l["id"], "listing": l["id"], "sub": sub, "name": name,
+            "exp": int(time.time()) + 30 * 86400 - age_s}).encode()).rstrip(b"=")
+    return (p + b"." + hmac.new(bytes.fromhex(l["secret"]),
+            b"buildat-token-1\n" + p, hashlib.sha256).hexdigest().encode()).decode()
+c = Raw(int(sys.argv[2]), join=None)
+c.send("accounts:login", b"\1\2" + strs("", "", "", "") + b"\0" +
+        strs("", token("subonly", "idonly")) + b"\0\0")
+r = c.result()
+assert r[0] == "" and r[2] == "idonly", r
+def totp(why): # refused, asking for the Starport ID and saying why; None: done
+    c.send("accounts:totp", b"\1" + strs("begin", ""))
+    if why is not None:
+        while "accounts:totp_result" not in [n for n, _ in c.got]:
+            c.read()
+        assert "accounts:confirm_ask" in [n for n, _ in c.got], "not asked"
+        d = c.wait("accounts:confirm_ask")
+        assert b"starport" in d and why.encode() in d, d
+    d = c.wait("accounts:totp_result")
+    assert (b"otpauth" in d) == (why is None), d
+totp("")
+c.confirm("somepassword")
+totp("not confirmed by a password")
+c.confirm(token("subonly", "idonly", 700), "starport")
+totp("too old")
+c.confirm(token("other", "other"), "starport")
+totp("not this account's")
+c.confirm(token("subonly", "idonly"), "starport")
+totp(None)
+PY
+	fail "an ID's account asked again: $(tail -1 "$t/again.err") ($t/again.err, $t/h2.log)"
+echo "ok: an ID's own account is asked for a new login of it before TOTP's setup"
 join ban "admin script: done" BUILDAT_HEARTH_NAME=admin BUILDAT_HEARTH_PASSWORD=adminpass1 \
 	BUILDAT_HEARTH_ADMIN="ban erin on"
 has ban "admin result: erin was banned"

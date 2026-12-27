@@ -37,7 +37,11 @@ run their own. The official one is https://starport.buildat.org.
   the page there takes it by POSTing `{"code"}` to `/api/v1/id/redeem`,
   which answers only a page of that origin (its Origin header), once,
   within a minute, with what the token call gives (`token`, `name`,
-  `listing`, `exp`). A site's window (below) has no such way. `/id` is
+  `listing`, `exp`). A site's window (below) has no such way. With
+  `again=1` the ID logs in there though the page has a session of it: what
+  a server's page asks for where it would ask an account's password again
+  (server_api.txt, "The login page's packets"); the server takes a token
+  under 10 minutes old, its `exp` less the 30 days a token lasts. `/id` is
   the ID's page: its sessions and last 20 logins with "Log out everywhere
   else", TOTP, the e-mail, the password and the age, and making an ID.
   The age setting asks "18 or over?" first and asks for the birth year

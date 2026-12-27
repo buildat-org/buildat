@@ -21,6 +21,7 @@ namespace starport_announce
 		ss_ prev_sub;
 		ss_ moved_from;
 		ss_ moved_to;
+		int64_t made_s = 0; // when the token was made (unix time)
 	};
 
 	struct Interface

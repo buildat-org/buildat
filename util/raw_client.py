@@ -103,6 +103,8 @@ class Raw: # a client's connection; xff: over a WebSocket, as a proxy's client t
 		return out
 	def invited(self, name, secret, token=""):
 		self.send("accounts:invited", {"secret": secret, "name": name, "token": token})
+	def confirm(self, secret, how="password"): # for the one request after it
+		self.send("accounts:confirm", b"\1" + struct.pack("<Q", 2) + strs(how, secret))
 	def login(self, name, password): # of an account there is
 		self.send("accounts:login", b"\1\2" + strs(name, password, "", "") + b"\0" +
 			strs("", "") + b"\0\0")

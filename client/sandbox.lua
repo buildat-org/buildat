@@ -517,6 +517,8 @@ local served_globals = {}
 -- code of the server's may run the file and call what it returns, but its
 -- environment is its own.
 local LOGIN_FILE = "accounts/accounts.lua"
+-- Its other pages, which it runs itself: the login page's when it does
+local LOGIN_PAGES = "accounts/admin_pages.lua"
 local login_globals = {}
 local function run_served(code, chunkname, globals, owner)
 	local status, err, retval = run_code_in_sandbox(
@@ -535,7 +537,8 @@ function __buildat_run_served_code(code, chunkname)
 	return run_served(code, chunkname, served_globals, "=served")
 end
 
-function buildat.run_script_file(name)
+-- by_login: it is the login page that runs the file
+local function run_script_file(name, by_login)
 	local code = __buildat_get_file_content(name)
 	if not code then
 		log:error("Failed to load script file: "..name)
@@ -544,10 +547,13 @@ function buildat.run_script_file(name)
 	log:info("buildat.run_script_file("..name.."): code length: "..#code)
 	-- A chunk a server served, which the gates in api.lua read as well
 	__buildat_served_chunks[name] = true
-	if name == LOGIN_FILE then
+	if name == LOGIN_FILE or by_login and name == LOGIN_PAGES then
 		return run_served(code, name, login_globals, "=login")
 	end
 	return __buildat_run_served_code(code, name)
+end
+function buildat.run_script_file(name)
+	return run_script_file(name)
 end
 buildat.safe.run_script_file = buildat.run_script_file
 
@@ -584,6 +590,9 @@ do
 	end
 	for k, v in pairs(__buildat_login_overrides) do
 		l[k] = v
+	end
+	l.run_script_file = function(name)
+		return run_script_file(name, true)
 	end
 	login_globals.buildat = view(l)
 end

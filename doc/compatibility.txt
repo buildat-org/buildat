@@ -29,6 +29,10 @@ client/core/starport's semver_cmp for precedence).
   builtin/ground_plane_lighting; interface/noise.h's Minetest noise
   (NoiseParams, Noise, PseudoRandom, v3f, noise2d_*), its place taken by
   interface::noise ([NOISE_API]). engine_api stays 2.
+  And one for the accounts' safety, after 0.8.49 ([ACCOUNTS_STEP_1]): a
+  server's client code outside the login page no longer sends or gets
+  "accounts:" and "starport:" packets (server_api.txt, "The login page's
+  packets"). No app in this repository did.
 - A minor may break: it may raise the protocol minimum, the engine API
   minimum and a save's format.
 - A pre-release (1.2.0-rc.1) is offered as an update only to a client

@@ -30,5 +30,11 @@
  ["eval", "[...document.querySelectorAll('#sessions li')].length"],
  ["eval", "document.getElementById('others').click(), new Promise(r => setTimeout(r, 1500)).then(() => console.log('Settings of ' + document.querySelector('.me').textContent + ': ' + document.querySelectorAll('#sessions li').length + ' sessions'))"],
  ["wait", 500],
- ["shot", "${OUT}/05_others.png"]
+ ["shot", "${OUT}/05_others.png"],
+ ["nav", "http://127.0.0.1:29671/authorize?address=127.0.0.1:29672&state=0123456789abcdef"],
+ ["wait", 1000],
+ ["eval", "console.log('authorize, logged in: the login form ' + (document.getElementById('login').classList.contains('hide') ? 'hidden' : 'shown'))"],
+ ["nav", "http://127.0.0.1:29671/authorize?address=127.0.0.1:29672&state=0123456789abcdef&again=1"],
+ ["wait", 1000],
+ ["eval", "console.log('authorize again: the login form ' + (document.getElementById('login').classList.contains('hide') ? 'hidden' : 'shown'))"]
 ]
