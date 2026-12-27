@@ -259,6 +259,13 @@ setp_play() # as setp, in the editor for as long
 	await "$CL" "$m" 10 "kit: ui $RULES button at .* shown:"
 	cmd "frames 5" "sync 5000"
 }
+# (a panel's button: the panel is the UI's top there, not the button)
+ed '{"op": "mode", "on": true}'; setp $MENU action '""'
+setp_play $CLEAR action '"pause_menu"'
+menu_is no "beside the game's own in a panel"
+ed '{"op": "mode", "on": true}'; setp $CLEAR action '""'
+setp_play $MENU action '"pause_menu"'
+echo "ok: 2. the same with the game's own in a panel"
 
 # 3. The cover, by finger
 cover_up() # <tap|click>

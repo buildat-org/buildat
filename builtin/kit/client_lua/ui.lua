@@ -1555,13 +1555,18 @@ function M.keep_clear(list, V, bw, bh, pad, lift, frame)
 end
 
 -- Whether a finger can press button r now: big enough, seen (op: its opacity,
--- its panels' in it) and the top element at its middle (no window, no other
--- element, no bar over it)
+-- its panels' in it) and it, or the panel it is in, the top at its middle (no
+-- window, no other element, no bar over it)
+-- simplified: what lies over it within its own panel is not looked at
+-- (GetTopElementAt hands out the root's children alone)
 function M.ui_in_reach(r, op)
-	local sc, p = magic.ui.scale, r.el.screenPosition
+	local sc, p, top = magic.ui.scale, r.el.screenPosition, r
+	while top.pr do
+		top = top.pr
+	end
 	local _, t = M.over_ui((p.x + r.w / 2) * sc, (p.y + r.h / 2) * sc)
 	return op >= 0.2 and r.w >= 16 and r.h >= 16 and t ~= nil and
-			t:GetVar("kit_ui") == tostring(r.id)
+			t:GetVar("kit_ui") == tostring(top.id)
 end
 
 -- [KIT_LOBBY] The layer a UI element is on: a screen's id, or "hud" (nil: no
