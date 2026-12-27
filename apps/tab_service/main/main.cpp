@@ -161,8 +161,8 @@ static const sm_<ss_, int64_t> CAPS = {
 	{"relay_mb_day", 40 * 1024},
 	{"relay_mb_month", 1024 * 1024},
 	{"relay_credential_hours", 6},
-	{"relay_offers_per_address_hour", 20},
-	{"relay_offers_per_network_hour", 40},
+	{"relay_offers_per_address_hour", 60},
+	{"relay_offers_per_network_hour", 120},
 	{"log_days", 7},
 };
 
@@ -250,7 +250,7 @@ struct Module: public interface::Module
 	ss_ m_month;
 	sm_<ss_, int64_t> m_counts;
 	int64_t m_relay_day = 0, m_relay_month = 0; // bytes
-	struct Used { ss_ key, net; int64_t bytes = 0; };
+	struct Used { ss_ key, net; int64_t bytes = 0, offered_s = 0; };
 	sm_<ss_, Used> m_used; // by game, today
 	sm_<ss_, int64_t> m_used_from; // by the host's address and network, today
 	int64_t m_start_us = 0;
@@ -748,7 +748,7 @@ struct Module: public interface::Module
 
 		json::Value r = op("hosting");
 		r.set("game", game);
-		r.set("relay", json::Value(relay_why(game).empty()));
+		r.set("relay", json::Value(relay_why(c).empty()));
 		json::Value caps = json::object();
 		caps.set("joining", cap("joins_per_game"));
 		caps.set("relay_mb", cap("relay_game_mb_day"));
@@ -824,17 +824,13 @@ struct Module: public interface::Module
 			return true;
 		a.state = Attempt::ACCEPTED;
 		a.since_us = now_us();
-		// Each offer is two credentials, with allocations of the relay's
-		// total to hold with them
-		ss_ why = relay_why(a.game);
-		if(why.empty() && (!m_rates.ok("relay", c.key,
-				cap("relay_offers_per_address_hour"), 3600) ||
-				!m_rates.ok("relaynet", c.net,
-				cap("relay_offers_per_network_hour"), 3600)))
-			why = "relay_off";
+		const ss_ why = relay_why(c);
 		if(why.empty()){
-			m_used[a.game].key = c.key;
-			m_used[a.game].net = c.net;
+			offers_left(c, true);
+			Used &u = m_used[a.game];
+			u.key = c.key;
+			u.net = c.net;
+			u.offered_s = wall_s();
 			m_counts["relay_offered"]++;
 		}
 		json::Value ice = op("ice"), accepted = op("accepted");
@@ -987,13 +983,26 @@ struct Module: public interface::Module
 				unreported() ? "unreported" : "on";
 	}
 
-	// Why the game gets no relay; "" when it does
-	ss_ relay_why(const ss_ &game)
+	// Each offer is two credentials, with allocations of the relay's total to
+	// hold with them
+	bool offers_left(const Conn &host, bool count)
 	{
+		return m_rates.ok("relay", host.key,
+				cap("relay_offers_per_address_hour"), 3600, count) &&
+				m_rates.ok("relaynet", host.net,
+				cap("relay_offers_per_network_hour"), 3600, count);
+	}
+
+	// Why the host's game gets no relay; "" when it does
+	ss_ relay_why(const Conn &host)
+	{
+		const ss_ &game = host.game;
 		if(relay_state() != "on" || relay_spent() ||
 				(m_used.size() >= MAX_COUNTED && !m_used.count(game)))
 			return "relay_off";
-		return relay_left(game) > 0 ? "" : "relay_game_cap";
+		if(relay_left(game) == 0)
+			return "relay_game_cap";
+		return offers_left(host, false) ? "" : "relay_off";
 	}
 
 	void set_servers(json::Value &v, const ss_ &game, const char *side,
@@ -1208,10 +1217,11 @@ struct Module: public interface::Module
 			write_day();
 			m_day = wall_s() / 86400;
 			m_relay_day = 0;
-			// A game that is still relayed keeps whose it is, though its
-			// host may be gone
+			// A game that is still relayed, or has a credential to be,
+			// keeps whose it is, though its host may be gone
+			const int64_t old = wall_s() - cap("relay_credential_hours") * 3600;
 			for(auto it = m_used.begin(); it != m_used.end();){
-				if(it->second.bytes == 0){
+				if(it->second.bytes == 0 && it->second.offered_s < old){
 					it = m_used.erase(it);
 				} else {
 					it->second.bytes = 0;

@@ -589,8 +589,27 @@ assert use((h3.game, 150 * MB)) == [h3.game] and servers() == "relay_game_cap"
 sv.settings(relay_mb_day=1000, relay_offers_per_address_hour=2)
 sv.later()
 assert [servers() for i in range(3)] == ["", "", "relay_off"]
+hosting("192.0.2.1", token(), relay=False).close()
 sv.later()
 assert servers() == ""
+# Refused by the network's limit, it does not count to the address's
+sv.settings(relay_mb_day=1000, relay_offers_per_address_hour=2, relay_offers_per_network_hour=1)
+sv.later()
+assert [servers() for i in range(3)] == ["", "relay_off", "relay_off"]
+sv.settings(relay_mb_day=1000, relay_offers_per_address_hour=2)
+assert [servers() for i in range(2)] == ["", "relay_off"]
+# A game offered a relay just before the day's change, with nothing sent before it
+sv.settings(relay_mb_day=1000)
+sv.later(86400 - int(time.time() + sv.offset) % 86400 - 5)
+x = hosting(new(), token(), relay=True)
+g = join(new(), x.game)
+finish(x, g, introduce(x, g)[0])
+x.close()
+until(lambda: stats()["games"] == 1, "that game gone")
+sv.later(10)
+sv.settings(relay_game_mb_day=900, relay_address_mb_day=100, relay_mb_day=1000)
+assert use((x.game, 101 * MB)) == [x.game]
+sv.later(86400)
 sv.settings(relay_game_mb_day=100, relay_address_mb_day=150, relay_network_mb_day=120, relay_mb_day=1000)
 a, b, c = (hosting(f"2001:db8:{i}::1", token(), relay=True) for i in ("8:1", "8:2", "9:1"))
 assert use((a.game, 90 * MB)) == [] and use((b.game, 40 * MB), (c.game, 40 * MB)) == [b.game]

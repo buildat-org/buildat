@@ -582,6 +582,9 @@ assert x.read()
 os.statvfs = lambda p: os.statvfs_result([4096] * 2 + [0] * 8)
 assert not x.read()
 os.statvfs = statvfs
+x.day -= 1 # a rotation is no trouble, though coturn has not made the new log yet
+assert x.read() and not os.path.exists(log)
+os.rename(log + ".1", log)
 x.line(b"2026-12-27T12:00:00.000+0200 INFO peer usage: realm=<rel2026-12-27T12:00:09.000+0200 INFO allocation new, x\n")
 assert x.read()
 x.line(b"2026-12-27T12:00:00.000+0200 INFO peer usage: of another kind\n")

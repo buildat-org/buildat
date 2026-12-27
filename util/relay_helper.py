@@ -262,7 +262,7 @@ class Helper:
 			elif self.pos >= self.s["log_mb"] * MB or self.day != self.today():
 				os.rename(path, old)
 				self.day = self.today()
-			v = os.statvfs(path)
+			v = os.statvfs(os.path.dirname(path) or ".") # just renamed, it is not there
 			if v.f_bavail * v.f_frsize < MB:
 				raise Failed("its disk is full: what coturn cannot write is not counted")
 			self.fine("log")

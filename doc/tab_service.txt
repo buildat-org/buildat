@@ -116,9 +116,10 @@ reported in the server's log and has its default.
   relay_mb_month              1048576   in all
   relay_credential_hours            6   and the longest a relayed connection
                                         lasts: the helper ends it then
-  relay_offers_per_address_hour    20   of one host's address: guests let in
-                                        with a relay to fall back on
-  relay_offers_per_network_hour    40   of one host's network
+  relay_offers_per_address_hour    60   of one host's address: guests let in
+                                        with a relay to fall back on, used
+                                        or not
+  relay_offers_per_network_hour   120   of one host's network
   log_days                          7   0 for no log
 
 A day is a UTC day. The service holds 450 connections besides the hosts';
@@ -127,7 +128,10 @@ when they are full, one that has said nothing gives way.
 What the limits do not stop: somebody with 40 IPv4 addresses or 10 IPv6 /48s
 can still take the 400 games, and with 15 or 5 the other 450 connections, for
 as long as they stay. The games that run are not touched. The log shows the
-addresses to block in the web server.
+addresses to block in the web server. Three IPv4 addresses or two IPv6 /48s
+can fill the relay's total-quota (below) within some hours, by hosting and
+joining games of their own, and hold it until their credentials expire. Nobody
+else gets a relay then; those who can connect directly still do.
 
 The relay
 ---------
@@ -162,7 +166,7 @@ The relay needs a public IPv4 address that is on the machine itself. With
     no-multicast-peers
     no-tcp-relay
     user-quota=6
-    total-quota=6000
+    total-quota=12000
     max-bps=262144
     unauthorized-ratelimit
     # What the helper reads, and ends sessions by
@@ -200,9 +204,12 @@ The relay needs a public IPv4 address that is on the machine itself. With
   the expiry: the seventh allocation is refused. A guest let in is two such
   names, so 12 allocations, held until the credential's expiry. total-quota is
   in all, and has to be well over what one visitor can hold who hosts and joins
-  games of their own: with the limits above up to 7 hours' offers, 1680 from an
-  address and 3360 from a network. An allocation took 24 KB of memory, a file
-  and a port of the 16384.
+  games of their own: with the limits above up to 7 hours' offers, 5040 from an
+  address and 10080 from a network. An allocation took a port of
+  the 16384, and 24 KB of memory and a file; over TLS 90 KB and two files. All
+  12000 are then some 300 MB, over TLS 1.1 GB, and 24000 files. coturn raises
+  its own limit of files up to the hard one: have that at 32768 or more
+  (LimitNOFILE in a systemd unit).
 - max-bps is bytes a second, each way, of one allocation; what is over is
   dropped. Leave bps-capacity out: coturn takes the whole max-bps of each
   allocation from it, used or not.
