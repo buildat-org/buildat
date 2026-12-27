@@ -1182,7 +1182,7 @@ interface/server.h: ServerConfig, TickEvent, ModuleModifiedEvent, ModuleLoadedEv
 interface/server_config.h: ServerConfig, launch_param, launch_param_self_check
 interface/sha1.h: calculate, hex
 interface/sha256.h: calculate, hex, unhex, is_hex, hmac
-interface/tcpsocket.h: TCPSocket, ~TCPSocket, fd, good, release_fd, close_fd, listen_fd, connect_fd, bind_fd, accept_fd, send_fd, set_nonblocking, send_some, wait_data, get_local_address, get_remote_address, createTCPSocket, probe_connect, set_nonblocking_fd, connect_wait, local_lan_address, lan_socket, lan_send, lan_recv, lan_close
+interface/tcpsocket.h: TCPSocket, ~TCPSocket, fd, good, release_fd, close_fd, listen_fd, connect_fd, bind_fd, accept_fd, send_fd, set_nonblocking, send_some, wait_data, get_local_address, get_remote_address, createTCPSocket, probe_connect, set_nonblocking_fd, send_at_once_fd, connect_wait, local_lan_address, lan_socket, lan_send, lan_recv, lan_close
 interface/text_util.h: format_bytes
 interface/thread.h: ThreadedThing, ~ThreadedThing, run, on_crash, Thread, ~Thread, set_name, start, is_running, request_stop, stop_requested, join, get_name, ref_backtraces, set_caller_thread, get_caller_thread, get_current_thread, createThread, ThreadLocalKey, set, get
 interface/thread_pool.h: Task, ~Task, pre, thread, thread_until, post, again, urgent, background, ThreadPool, ~ThreadPool, add_task, start, get_num_threads, request_stop, join, run_post, get_backlog, get_unfinished, take_times, createThreadPool
