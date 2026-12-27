@@ -760,11 +760,13 @@ namespace interface
 //   limit runs, no turn or round begins, no timeout comes, until one of them is
 //   back, or a newcomer takes a seat (late).
 //   [KIT_TABLE_START_WHO] start takes a list of bys (or of seats, as began has
-//   them): those alone are seated, the others watch; what is wrong in it is in
-//   the table's log. [KIT_TABLE_READY] ready: between games each player has a Ready
-//   button (their own `own`, at the screen's lower edge), and whoever is ready a
-//   Start, which seats the ready; cleared as a game begins. A game that draws its
-//   own (ready_buttons false) sends the inputs ready, unready (a player's own;
+//   them) with one by in it at least: those alone are seated, the others watch
+//   (late too, till the next start); any other value, {} too: everybody. What is
+//   wrong in it is in the table's log. [KIT_TABLE_READY] ready: between games
+//   each player has a Ready button (their own `own`, at the screen's lower
+//   edge), and whoever is ready a Start, which seats the ready; cleared as a
+//   game begins. start by a bot, or by the app with no person ready, begins
+//   none. A game that draws its own (ready_buttons false) sends the inputs ready, unready (a player's own;
 //   by "app" for the by in the value) and start, and reads the state ready (a list
 //   of bys, shared) or the roster's ready = true; its rules hear ready_list.
 //   The outputs are by "app" (no player) or a player: link them
