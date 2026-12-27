@@ -2097,6 +2097,7 @@ type kit/ui_text param border | {"default": "#808080a0", "kind": "string"}
 type kit/ui_text param clear_after | {"default": 0, "kind": "number", "max": 3600, "min": 0}
 type kit/ui_text param color | {"default": "#ffffff", "kind": "string"}
 type kit/ui_text param height | {"default": 0, "kind": "number", "max": 400, "min": 0}
+type kit/ui_text param keep_clear | {"default": false, "kind": "bool"}
 type kit/ui_text param on_change | {"choices": ["none", "pop", "pop_words"], "default": "none", "kind": "string"}
 type kit/ui_text param order | {"default": 0, "kind": "number", "max": 40, "min": -40}
 type kit/ui_text param shown | {"default": true, "kind": "bool"}

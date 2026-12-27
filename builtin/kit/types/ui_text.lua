@@ -20,7 +20,11 @@
 -- nor height: not drawn in play (no empty plate). Edit mode draws every UI component where it
 -- would be, to click on. [KIT_UI_EMPHASIS] `appear` (fade, slide, pop) as
 -- it is shown, `on_change` pop as its text changes (pop_words: not as its
--- numbers alone do), on the client (client_lua/ui.lua)
+-- numbers alone do), on the client (client_lua/ui.lua). [KIT_TEXT_KEEPS_CLEAR]
+-- `keep_clear`, of a text out of a panel with a top or bottom anchor: where
+-- another element shown at that edge would be over it, it wraps in the width
+-- left beside them, or goes past them (under them at the top) if less than a
+-- third of the screen is left
 local function view(c, by)
 	if (c.params.to ~= "player" and c.params.to ~= "team") or
 			not c.player then
@@ -54,7 +58,7 @@ return {
 		background = "param:background", border = "param:border",
 		style = "param:style", order = "param:order",
 		clear_after = "param:clear_after", appear = "param:appear",
-		on_change = "param:on_change"},
+		on_change = "param:on_change", keep_clear = "param:keep_clear"},
 	params = {
 		text = {cat = "hud", type = "string", default = "Score: {value}"},
 		anchor = {cat = "hud", type = "string", default = "top",
@@ -85,6 +89,7 @@ return {
 			choices = {"none", "fade", "slide", "pop"}},
 		on_change = {cat = "hud", type = "string", default = "none",
 			choices = {"none", "pop", "pop_words"}},
+		keep_clear = {cat = "hud", type = "bool", default = false},
 	},
 	state = {
 		shown = {default = true, shared = true, param = "shown"},
@@ -120,6 +125,7 @@ return {
 			shown = "Whether it is up at the start.",
 			clear_after = "Seconds each value is shown before it is cleared on the screen (0: never).",
 			appear = "How it comes up as it is shown: at once (none), fading in, sliding in or popping up.",
+			keep_clear = "At a top or bottom anchor: it stays clear of the other elements shown at that edge, wrapped narrower beside them, or past them if less than a third of the screen is free.",
 			on_change = "pop: it pops as its text changes; pop_words: as its words do, not its numbers alone (a clock's tick); none: never.",
 		},
 	},

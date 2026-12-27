@@ -1862,6 +1862,11 @@
 				"presser's client without waiting for the server. Links by "
 				"to_name or through a kit/gate wait for it; keep one between "
 				"when the link itself is a secret (the right answer).\n"
+				// [KIT_TEXT_KEEPS_CLEAR]
+				"- A line of text at the top with a button in the corner: "
+				"keep_clear on the kit/ui_text wraps it beside the button (or "
+				"puts it under it) where a phone's upright screen has no room "
+				"for both.\n"
 				// [KIT_PIECES]
 				"- Boards and pieces (checkers, a hex board, tiles) need no "
 				"code: kit/board on the table's entity (grid square, hex or hex_flat, setup \"1b1b1b1b/"

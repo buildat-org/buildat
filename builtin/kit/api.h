@@ -414,7 +414,9 @@ namespace interface
 //                               "fade", "slide", "pop"; a panel's not
 //                               pop), on_change ("none", "pop",
 //                               "pop_words"), a bar's pulse_below (a
-//                               fraction); x, y and the sizes in
+//                               fraction); [KIT_TEXT_KEEPS_CLEAR] a
+//                               text's keep_clear (kit/ui_text); x, y
+//                               and the sizes in
 //                               percent of the screen's shorter side;
 //                               prefix: its parameters' names' start, for
 //                               edit mode's drags (kit/arena's "hud_");

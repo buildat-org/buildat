@@ -37,6 +37,7 @@
 --   [KIT_RECORDS] {value:time1} (12.3, 1:02.3; none yet: 0.0); a
 --   kit/stopwatch's running value counts on here (shown_text()), and a
 --   text's clear_after clears each value set after that many seconds.
+--   [KIT_TEXT_KEEPS_CLEAR] `keep_clear`: M.keep_clear().
 --   [KIT_STUNTS] A text showing nothing with no width or height is not
 --   drawn (no empty plate), and leaves no gap in a stack.
 --   **Stacking**: a panel's `layout` "column" or "row" stacks its shown
@@ -1409,6 +1410,150 @@ function M.own_menu_button()
 	return full_menu
 end
 
+-- Where the layout puts element r of its size (r.w, r.h) in its box
+function M.place_of(r, V, lift)
+	if r.whole then
+		return 0, 0
+	end
+	-- ([KIT_SCENE_PACKAGES] in a full screen above the touch Menu over it)
+	return place(r.ui, r.w, r.h, r.pw, r.ph,
+			r.pr and (r.pr.whole and not E.editing and lift or 0) or
+			r.own and function(x0, x1)
+				return own_lift(r.own, V, x0, x1)
+			end or lift, V)
+end
+
+-- [KIT_TEXT_KEEPS_CLEAR] Whether a `keep_clear` text's own size (r.clear.w, h)
+-- is still that of these: not fitted twice a layout then. ("" r.wrap: another
+-- size's font put on it, a pop's)
+function M.clear_kept(r, text, px, W, H, pw, ph)
+	local key = table.concat({text, px, W, H, pw, ph}, "|")
+	if r.clear and r.clear.w and r.clear.key == key and r.wrap then
+		return true
+	end
+	r.clear = {key = key}
+	return false
+end
+
+-- [KIT_TEXT_KEEPS_CLEAR] The kit/ui_texts of `keep_clear` out of a panel, at
+-- the top or the bottom, moved clear of the other elements shown at that edge
+-- where one is over them as placed: wrapped in the width free beside them, as
+-- tall as that takes; with less than a third of the box free (and less than it
+-- needs), past them instead, as wide as it is. They move for the rest, which
+-- move for none, and among themselves the later (before()) for the earlier: no
+-- two for each other. Leaves r.w, r.h and r.kx, r.ky, what it is moved by.
+-- Framed edit mode has them as placed.
+-- simplified: for where the layout puts the others, not where a client part or
+-- an animation moves them to; Kit's own HUD at the edge but its hotbar, slots
+-- and health (the kill feed, the hint) is not looked at
+function M.keep_clear(list, V, bw, bh, pad, lift, frame)
+	local texts, boxes = {}, {}
+	local function box(r, edge, x, y)
+		boxes[#boxes + 1] = {edge = edge, x = x, y = y, w = r.w, h = r.h}
+	end
+	for _, id in ipairs(list) do
+		local r = U[id]
+		r.kx, r.ky = nil, nil
+		local edge = tostring(r.ui.anchor or ""):match("^%a+")
+		if r.el and not r.pr and r.on and not r.skip and not r.empty and
+				r.layer == "hud" and (edge == "top" or edge == "bottom") then
+			if r.ui.keep_clear and r.kind == "text" and not frame then
+				texts[#texts + 1] = {r = r, edge = edge}
+			else
+				local x, y = M.place_of(r, V, lift)
+				box(r, edge, x, y + (r.dy or 0))
+				r.clear = nil
+			end
+		else
+			r.clear = nil
+		end
+	end
+	table.sort(texts, function(a, b) return before(a.r, b.r) end)
+	local gap = math.floor(math.max(4, 0.8 * V))
+	for _, t in ipairs(texts) do
+		local r, c, top = t.r, t.r.clear, t.edge == "top"
+		if not c.w then
+			c.w, c.h, c.px = r.w, r.h, r.px
+		end
+		local x, y = M.place_of(r, V, lift)
+		local near, key = {}, {x, y}
+		local function over(b, y0, h)
+			return b.y < y0 + h and y0 < b.y + b.h
+		end
+		local function across(b)
+			return b.x < x + c.w and x < b.x + b.w
+		end
+		local hit = false
+		for _, b in ipairs(boxes) do
+			if b.edge == t.edge then
+				near[#near + 1] = b
+				key[#key + 1] = table.concat({b.x, b.y, b.w, b.h}, ",")
+				hit = hit or (across(b) and over(b, y, c.h))
+			end
+		end
+		key = table.concat(key, " ")
+		if c.near ~= key then
+			c.near, c.nw, c.nh, c.kx, c.ky = key, c.w, c.h, 0, 0
+			local W, H = num(r.ui.width, 0, 0, 400) * V, num(r.ui.height, 0, 0, 400) * V
+			local room, lo, hi
+			local h = c.h
+			-- (a narrower one is taller, and may meet more of them)
+			for _ = 1, hit and #near + 1 or 0 do
+				lo, hi = 0, bw
+				for _, b in ipairs(near) do
+					if over(b, top and y or y + c.h - h, h) then
+						if b.x + b.w / 2 < x + c.w / 2 then
+							lo = math.max(lo, b.x + b.w + gap)
+						else
+							hi = math.min(hi, b.x - gap)
+						end
+					end
+				end
+				if hi - lo < math.min(c.w, bw / 3) then
+					room = nil
+					break
+				elseif room == hi - lo then
+					break
+				end
+				room = hi - lo
+				fit_text(r, r.text, c.px, nil, nil, room, pad)
+				c.nw = math.floor(math.min(room, W > 0 and W or r.tw + 2 * pad))
+				c.nh = math.max(H, r.t.height + math.floor(pad * 0.7) * 2)
+				h = math.max(h, c.nh)
+			end
+			if room then
+				r.w, r.h = c.nw, c.nh
+				local px = M.place_of(r, V, lift)
+				c.kx = math.max(lo, math.min(hi - c.nw, px)) - px
+			else
+				-- (as it is by itself; under them, or at the bottom over them)
+				c.nw, c.nh = c.w, c.h
+				fit_text(r, r.text, c.px, W > 0 and W - 2 * pad or nil,
+						W > 0 and H > 0 and H - 2 or nil, bw, pad)
+				local at = y
+				for _ = 1, hit and #near or 0 do
+					for _, b in ipairs(near) do
+						if across(b) and over(b, at, c.h) then
+							at = top and b.y + b.h + gap or b.y - c.h - gap
+						end
+					end
+				end
+				c.ky = math.max(0, math.min(bh - c.h, at)) - y
+			end
+			local said = not hit and "nothing over it" or room and
+					"beside the others, in a width of " .. math.floor(room) or
+					"past the others, by " .. math.floor(c.ky)
+			if r.clear_said ~= said then
+				r.clear_said = said
+				log:info("kit: ui " .. tostring(r.id) .. " keeps clear: " .. said)
+			end
+		end
+		r.w, r.h, r.kx, r.ky = c.nw, c.nh, c.kx, c.ky
+		x, y = M.place_of(r, V, lift)
+		box(r, t.edge, x + r.kx, y + r.ky)
+	end
+end
+
 -- Whether a finger can press button r now: big enough, seen (op: its opacity,
 -- its panels' in it) and the top element at its middle (no window, no other
 -- element, no bar over it)
@@ -2236,6 +2381,9 @@ local function update()
 					w = math.min(W > 0 and W or 48 * V, pw)
 					h = math.min(H > 0 and H or 27 * V, ph)
 					fit_text(r, text, px, w - 2 * pad, nil, pw, pad)
+				elseif u.keep_clear and u.kind == "text" and
+						M.clear_kept(r, text, px, W, H, pw, ph) then
+					w, h = r.clear.w, r.clear.h
 				elseif W > 0 then
 					fit_text(r, text, px, W - 2 * pad, H > 0 and H - 2 or nil, pw, pad)
 					w = math.min(W, pw)
@@ -2325,6 +2473,7 @@ local function update()
 			at = at + r.h + math.floor(0.4 * V)
 		end
 	end
+	M.keep_clear(list, V, bw, bh, pad, lift, frame)
 	-- Then each one's place and looks
 	local now = buildat.get_time_us() / 1e6
 	local hud_now = {}
@@ -2358,23 +2507,13 @@ local function update()
 			if r.sx then
 				x, y = r.sx, r.sy
 			else
-				if r.whole then
-					x, y = 0, 0
-				else
-					-- ([KIT_SCENE_PACKAGES] in a full screen above the touch
-					-- Menu over it)
-					x, y = place(u, w, h, r.pw, r.ph,
-							pr and (pr.whole and not E.editing and lift or 0) or
-							r.own and function(x0, x1)
-								return own_lift(r.own, V, x0, x1)
-							end or lift, V)
-				end
+				x, y = M.place_of(r, V, lift)
 				if pr then
 					x, y = x + pad, y + pad + r.top
 				else
 					x, y = x + bx, y + by
 				end
-				y = y + (r.dy or 0)
+				x, y = x + (r.kx or 0), y + (r.dy or 0) + (r.ky or 0)
 			end
 			-- [KIT_UI_CLIENT_PART] its client part's offset, kept in its box
 			local cp = not frame and r.n and r.n.ui_set
@@ -2431,7 +2570,7 @@ local function update()
 				else
 					px, py = px - bx, py - by
 				end
-				py = py - (r.dy or 0)
+				px, py = px - (r.kx or 0), py - (r.dy or 0) - (r.ky or 0)
 				return from_place(u, nw or w, nh or h, r.pw, r.ph, px, py, V)
 			end
 			if drag and drag.id == id and drag.at then
