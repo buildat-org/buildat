@@ -95,7 +95,7 @@ static void text()
 	UIElement root = root_styled();
 	Text t = root.CreateChild("Text").as<Text>();
 	t.SetStyleAuto();
-	t.SetFont(cache().GetResource("Font", "Fonts/BlueHighway.ttf").as<Font>(), 40);
+	t.SetFont(cache().GetResource("Font", "Fonts/Overpass-Regular.ttf").as<Font>(), 40);
 	t.text("The quick brown fox jumps over the lazy dog 0123456789");
 	t.Remove();
 }
@@ -104,10 +104,10 @@ static void resources()
 {
 	const char *const r[][2] = {
 		{"Image", "Textures/StoneDiffuse.png"},
-		{"Image", "Textures/Jack_face.jpg"},
-		{"Model", "Models/Jack.mdl"},
+		{"Image", "deep/noise.jpg"},
+		{"Model", "Models/Torus.mdl"},
 		{"Material", "Materials/StoneTiled.xml"},
-		{"Texture2D", "Textures/LogoLarge.png"},
+		{"Texture2D", "Textures/UI.png"},
 		{"XMLFile", "RenderPaths/PBRDeferred.xml"},
 		{"Font", "Fonts/Anonymous Pro.ttf"},
 		{"Technique", "Techniques/DiffNormalSpecEmissive.xml"},
