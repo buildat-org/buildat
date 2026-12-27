@@ -506,7 +506,8 @@ def new_link():
 	until(lambda: tab.link() != old, "the page told")
 	link = tab.link()
 	assert link["secret"] == i["secret"] and i["tab"] == link["game"] == game_of(link["token"])
-	assert not {old[k] for k in old} & {link[k] for k in link}, (old, link)
+	assert link["name"] == old["name"] == "world", link
+	assert not any(old[k] == link[k] for k in ("token", "game", "secret")), (old, link)
 	assert [g["name"] for g in i["guests"]] == ["Dan"], i
 	_, err, _, _ = invited("Eve", old["secret"])
 	assert err.startswith("This invite link is not valid any more"), err
@@ -555,7 +556,7 @@ def restart():
 	tab.wait("The guest Cat's place is given up")
 	tab.say("host on")
 	tab.wait('tab: link {"')
-	assert tab.link() == link, (tab.link(), link)
+	until(lambda: tab.link() == link, "the same link, with the name of the game that opened")
 	h = Raw(tab.page, join=b"main/init.lua")
 	for t_ in token["Cat"], "":
 		_, err, _, _ = invited("Cat", link["secret"], t_)
