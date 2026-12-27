@@ -621,7 +621,12 @@ CHECK_PIDS+=($SERVER_PID)
 python3 -I - > "$t/steps.json" <<'P'
 import json
 host = """(function(){
-	const p = Module.buildatPipe, early = p.guest('early', {});
+	// (the page's own part, util/tab_host_check.sh's, put aside)
+	Module.buildatTabHost = () => null;
+	const p = Module.buildatPipe;
+	p.on_host = null;
+	p.host(false);
+	const early = p.guest('early', {});
 	p.on_host = l => { window.LINK = l; console.log('tab: link ' + (l ? 'made' : l)); };
 	p.host(true);
 	return 'a guest before hosting: ' + early;

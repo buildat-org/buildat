@@ -503,6 +503,8 @@ static const std::pair<ss_, ss_>* web_file(const ss_ &target)
 		{"/play", {"index.html", "text/html; charset=utf-8"}},
 		{"/app", {"index.html", "text/html; charset=utf-8"}},
 		{"/index.html", {"index.html", "text/html; charset=utf-8"}},
+		// [TAB_HOST] the page's part of a game in a tab, played by friends
+		{"/tab_host.js", {"tab_host.js", "application/javascript"}},
 		{"/buildat.js", {"buildat.js", "application/javascript"}},
 		{"/buildat.wasm", {"buildat.wasm", "application/wasm"}},
 		{"/buildat.data", {"buildat.data", "application/octet-stream"}},
@@ -1737,6 +1739,30 @@ struct Module: public interface::Module, public network::Interface
 		return r.empty() ? r : r+"}";
 	}
 
+	// [TAB_HOST] The introduction service that games in a tab are joined
+	// through, and its privacy text: BUILDAT_CONNECT_DEFAULT, an origin as
+	// above, and BUILDAT_CONNECT_PRIVACY, a link. A JS object, "" with
+	// neither set
+	static ss_ tab_service()
+	{
+		ss_ r;
+		for(const char *k : {"CONNECT", "PRIVACY"}){
+			const bool link = k[0] == 'P';
+			const char *v = getenv(link ? "BUILDAT_CONNECT_PRIVACY" :
+					"BUILDAT_CONNECT_DEFAULT");
+			const ss_ s = v ? v : "";
+			const size_t host = s.find("://") + 3;
+			if((s.rfind("https://", 0) != 0 && s.rfind("http://", 0) != 0) ||
+					s.size() <= host || s.find_first_not_of(
+					ss_("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+					"0123456789.-[]:")+(link ? "/_?=&#%~" : ""), host) !=
+					ss_::npos)
+				continue;
+			r += (r.empty() ? "{" : ", ")+ss_(k)+": '"+s+"'";
+		}
+		return r.empty() ? r : r+"}";
+	}
+
 	// A web client file, read again when its ETag changes, and its deflated
 	// copy started on a thread of its own; null if it cannot be read.
 	// title: index.html's ([PAGE_TITLE]), "" for the others
@@ -1747,11 +1773,12 @@ struct Module: public interface::Module, public network::Interface
 		const ss_ apps = index && m_page_has_no_game ? local_apps() : "";
 		const ss_ needs = index && !m_page_has_no_game ? app_needs() : "";
 		const ss_ hosts = index ? default_hosts() : "";
+		const ss_ tab = index ? tab_service() : "";
 		struct stat st;
 		const ss_ etag = stat(path.c_str(), &st) == 0 ? "\""+
 				itos((int64_t)st.st_mtime)+"-"+itos((int64_t)st.st_size)+
 				(index ? "-"+itos((int64_t)(std::hash<ss_>()(title+
-				(m_page_has_no_game ? "\n"+apps : "\n"+needs)+"\n"+hosts) >> 1)) :
+				(m_page_has_no_game ? "\n"+apps : "\n"+needs)+"\n"+hosts+"\n"+tab) >> 1)) :
 				"")+
 				"\"" : "";
 		WebFile &wf = m_web_files[name];
@@ -1797,6 +1824,10 @@ struct Module: public interface::Module, public network::Interface
 		if(hl != ss_::npos)
 			body.replace(hl, HOSTS_LINE.size(),
 					"var default_hosts = "+hosts+";");
+		static const ss_ TAB_LINE = "var tab_service = null;";
+		const size_t tl = tab.empty() ? ss_::npos : body.find(TAB_LINE);
+		if(tl != ss_::npos)
+			body.replace(tl, TAB_LINE.size(), "var tab_service = "+tab+";");
 		wf.body.reset(new ss_(std::move(body)));
 		wf.deflated.reset(new Deflated());
 		wf.etag = etag;

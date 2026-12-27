@@ -198,7 +198,10 @@ end
 -- in the client's storage for this server, which brings them back as the
 -- same guest. inv.asked: the name of a join by it under way; inv.name:
 -- the one typed last
-local inv = {secret = buildat.server_invite and buildat.server_invite() or ""}
+-- [TAB_HOST] inv.tab: by a link to a game in somebody's browser, which has
+-- no accounts; the page has asked the name (BUILDAT_TAB_NAME)
+local inv = {secret = buildat.server_invite and buildat.server_invite() or "",
+		tab = (buildat.server_address() or ""):match("^tab:") ~= nil}
 function inv.kept()
 	local token = buildat.storage_read("guest_token") or ""
 	return token ~= "" and (buildat.storage_read("guest_name") or "") or nil
@@ -503,11 +506,11 @@ function inv.show(error_text)
 		end
 	end
 	magic.SubscribeToEvent(e, "TextFinished", go)
-	for _, b in ipairs({{"Join", go}, {"Log in with an account instead",
-			function()
+	for _, b in ipairs({{"Join", go}, not inv.tab and
+			{"Log in with an account instead", function()
 		inv.secret = ""
 		show_login(nil)
-	end}}) do
+	end} or nil}) do
 		local bb = w:CreateChild("Button")
 		bb:SetStyleAuto()
 		bb.minHeight = b[1] == "Join" and 40 or 30
@@ -900,10 +903,12 @@ local function on_hello(data)
 		M.name = buildat.storage_read("name") or ""
 		log:info("Logging in as " .. M.name .. " with the kept login")
 		send_login(M.name, "", "", token)
-	elseif inv.kept() and not inv.tried then
-		-- (first even with a link's secret: the same guest, the same seat)
+	elseif not inv.tried and (inv.kept() or inv.tab and
+			buildat.get_env("BUILDAT_TAB_NAME")) then
+		-- (first even with a link's secret: the same guest, the same seat;
+		-- a name just asked by the page before it)
 		inv.tried = true
-		inv.join(inv.kept())
+		inv.join(inv.tab and buildat.get_env("BUILDAT_TAB_NAME") or inv.kept())
 	elseif M.hello.starport == 1 and M.hello["local"] ~= 1 and
 			not M.id_join_tried then
 		-- Joined by the client's own "Discuss", or the ID signed in here
@@ -958,6 +963,13 @@ local function on_login_result(data)
 				inv.secret = ""
 			end
 			inv.asked = nil
+			-- [TAB_HOST] No login to fall back on: out, and the page says why
+			-- with its Reconnect
+			if inv.tab and (inv.secret == "" or
+					err:find("; reconnect", 1, true)) then
+				buildat.set_leave_reason(err .. ".")
+				return buildat.leave()
+			end
 			return show_login(err)
 		end
 		-- [ACC_ALREADY_HERE] Proved, the account here already: the kept
@@ -1226,6 +1238,11 @@ buildat.sub_packet("accounts:kicked", function(data)
 	buildat.set_reload_on_return(false)
 	if M.on_kicked then
 		M.on_kicked(text)
+	end
+	-- [TAB_HOST] The page joins a lost game again by itself, and all it sees
+	-- of this is its channel closed: out at once, with why
+	if (buildat.server_address() or ""):find("^tab:") then
+		buildat.leave()
 	end
 end)
 
@@ -3365,12 +3382,47 @@ function M.invite_page(back)
 	local w = open_page("invite", "Invite friends", back, 460)
 	local i = inv.info
 	-- [TAB_HOST] i.tab: the server is in this page, and the link leads to it
-	-- by that id
-	-- simplified: such a link is without the page's own address in front,
-	-- which nothing gives here; nothing turns the hosting on yet
-	local base = i.tab and "" or M.invite_base(buildat.server_address() or "",
-			buildat.connection_encrypted(), i.lan)
-	if i.here_only then
+	-- by that id; the page turns the hosting on, asked in its own panel
+	local st = i.tab and buildat.tab_host("state")
+	local base = i.tab and (st and st.base or "") or M.invite_base(buildat.server_address() or
+			"", buildat.connection_encrypted(), i.lan)
+	if st then
+		local t = page_text(w, st.on and st.text or st.text ~= "" and st.text or
+				"Friends can play this game with you, from a phone, a tablet " ..
+				"or a computer of theirs, while it is open in this tab.")
+		-- How it stands and who is in, as they change
+		local sub
+		local asked = buildat.get_time_us()
+		sub = magic.SubscribeToEvent("Update", function()
+			if M.page ~= w then
+				magic.UnsubscribeFromEvent("Update", sub)
+				return
+			end
+			local now = buildat.tab_host("state")
+			if now and now.on ~= st.on then
+				M.invite_page(page_back)
+			elseif now and now.on and now.text ~= st.text then
+				st = now
+				t:SetText(now.text)
+			end
+			if buildat.get_time_us() - asked > 2000000 then
+				asked = buildat.get_time_us()
+				inv.ask("get")
+			end
+		end)
+		-- (a link made as it is first on: "End the link" is Stop here)
+		if st.on and i.secret == "" and not inv.making then
+			inv.making = true
+			inv.ask("new")
+		end
+	end
+	if st and not st.on then
+		button(w, "Let friends join...", function()
+			buildat.tab_host("ask")
+		end, true)
+	elseif st and i.secret == "" then
+		page_text(w, "Making the link...", DIM)
+	elseif i.here_only then
 		page_text(w, "Only this computer reaches this game now. Open it to " ..
 				"your network (the LAN), and those in it can join:")
 		if i.owner then
@@ -3388,7 +3440,7 @@ function M.invite_page(back)
 				"or password. They play; they cannot edit.")
 		button(w, "Make an invite link", function() inv.ask("new") end, true)
 	else
-		local link = i.tab and "#tab=" .. i.tab .. "." .. i.secret or
+		local link = i.tab and base .. "#tab=" .. i.tab .. "." .. i.secret or
 				base .. "/#invite=" .. i.secret
 		page_text(w, "Whoever has this link can join and play, with a " ..
 				"name alone:")
@@ -3402,15 +3454,29 @@ function M.invite_page(back)
 			M.copy(link, "Copied the invite link")
 			log:info("accounts: the invite link copied")
 		end)
+		if st and st.share then
+			button(w, "Share...", function() buildat.tab_host("share") end)
+		end
 		local q = qr_image(w, link, math.min(w.width - 32,
-				magic.ui.root.height - 360 - 30 * math.min(#i.guests, 4)))
+				magic.ui.root.height - (st and 420 or 360) - 30 * math.min(#i.guests, 4)))
 		if q then
 			q:SetAlignment(magic.HA_CENTER, magic.VA_TOP)
 		end
 		local r = row(w)
 		button(r, "New link", function() inv.ask("new") end)
-		button(r, "End the link", function() inv.ask("end") end)
-		page_text(w, "Either one stops this link and forgets everybody who " ..
+		button(r, st and "Stop" or "End the link", function()
+			if st then
+				buildat.tab_host("stop")
+			else
+				inv.ask("end")
+			end
+		end)
+		page_text(w, st and "New link ends this one: those in the game stay, " ..
+				"and whoever comes later, or comes back, needs the new one. " ..
+				"Stop closes the game to friends: " ..
+				"those in it are out, and the link works again when you let " ..
+				"friends join again." or
+				"Either one stops this link and forgets everybody who " ..
 				"is not in the game now: their names and places. Those in it " ..
 				"stay; after End, until they leave or reload the page.", DIM)
 	end
@@ -3418,7 +3484,8 @@ function M.invite_page(back)
 	if #i.guests > 0 then
 		if i.secret ~= "" then
 			page_text(w, "Remove takes somebody out. They can come back by " ..
-					"the link until you end it or make a new one.", DIM)
+					"the link until you " .. (st and "" or "end it or ") ..
+					"make a new one.", DIM)
 		end
 		local list = w:CreateChild("ListView")
 		list:SetStyleAuto()
@@ -3458,11 +3525,13 @@ end
 -- has it from the next join on
 function M.add_invite_item(menu)
 	buildat.sub_packet("accounts:invite_link", function(data)
-		local had = inv.info
+		local had, same = inv.info, inv.data == data
+		inv.data = data
 		inv.info = buildat.parse_json(data)
+		inv.making = inv.info.secret == "" and inv.making or nil
 		if not had then
 			menu.refresh()
-		elseif page_kind == "invite" then
+		elseif page_kind == "invite" and not (same and inv.info.tab) then
 			M.invite_page(page_back)
 		end
 	end)

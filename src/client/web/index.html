@@ -52,6 +52,28 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh;
 	text-align: center; color: #ddd; font: 16px 'Overpass Mono', monospace; }
 #name input, #name button { font: inherit; padding: 6px 10px; margin: 6px; }
 #name a { color: #26d9ff; cursor: pointer; }
+/* [TAB_HOST] What a host or a guest is asked and told (tab_host.js) */
+#tab { position: fixed; display: none; left: 8px; right: 8px; top: 8px;
+	max-width: 480px; max-height: calc(100vh - 16px);
+	max-height: calc(100dvh - 16px); margin: 0 auto; padding: 4px 16px;
+	box-sizing: border-box; overflow: auto; touch-action: pan-y;
+	background: #1b1b22; border: 1px solid #667; color: #ddd;
+	font: 16px/1.35 sans-serif; z-index: 6; }
+#tab p { margin: 12px 0; }
+#tab.small { text-align: center; max-width: 360px; pointer-events: none; }
+#tab b { font-size: 20px; }
+#tab small { color: #aab; font-size: 14px; }
+#tab a { color: #26d9ff; }
+#tab span { color: #ff9e1f; }
+#tab label { display: block; }
+#tab input[name=relay] { width: 20px; height: 20px; vertical-align: -4px; }
+#tab input[name=name] { display: block; width: 100%; box-sizing: border-box;
+	margin-top: 6px; padding: 10px; font: inherit; color: #ddd;
+	background: #111; border: 1px solid #667; }
+#tab button { font: inherit; min-width: 96px; height: 44px; padding: 0 16px;
+	margin-right: 8px; color: #ddd; background: #333340;
+	border: 1px solid #667; border-radius: 3px; }
+#tab button[type=submit] { background: #1f5f7a; border-color: #26d9ff; color: #fff; }
 </style>
 </head>
 <body>
@@ -71,6 +93,8 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh;
 games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</button>
 <div id="name_why"></div></div><div id="name_as">Playing as <span></span> &middot;
 <a id="name_change">change</a></div></form>
+<form id="tab" autocomplete="off"></form>
+<script src="tab_host.js"></script>
 <script>
 (function(){
 	var status = document.getElementById('status');
@@ -232,6 +256,14 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	// server for packages (local/_aitta/) runs it, the files sent to it
 	// once the client's storage is read (start_package below)
 	var local_pkg = PACKAGE_ID.exec(query.get('local') || '');
+	// [TAB_HOST] #tab=<GAME>.<SECRET>: a game in another browser's tab,
+	// which tab_host.js reaches: once its guest() has a channel, the client
+	// reads it as it reads a local server's. By the game's id in the
+	// client's address, each such game has a storage of its own here. The
+	// secret stays out of the log
+	var tab = !!window.BuildatTab && location.hash.indexOf('#tab=') === 0;
+	if(tab)
+		local_app = local_pkg = null;
 	if(local_app || local_pkg)
 		server = 'pipe:page';
 	// [KIT_BOARD_START] &menu=<a word>: the launch's menu (Workbench's
@@ -253,6 +285,10 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	// buildat server writes in here from its BUILDAT_*_DEFAULT:
 	// {STARPORT, AITTA, HEARTH}
 	var default_hosts = null;
+	// [TAB_HOST] The introduction service of games in a tab, and its privacy
+	// text, from BUILDAT_CONNECT_DEFAULT and BUILDAT_CONNECT_PRIVACY:
+	// {CONNECT, PRIVACY}
+	var tab_service = null;
 	var args = ['-P', '/buildat', '-U', '/urho', '-C', '/buildat/cache',
 		'-D', '/buildat/user',
 		'-w', window.innerWidth + 'x' + window.innerHeight];
@@ -262,10 +298,20 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	// the page of a game already open it changes only the fragment
 	var INVITE = /^#invite=([A-Z0-9]{1,64})$/;
 	var invite = INVITE.exec(location.hash);
+	if(tab){
+		var link = location.hash.substring(5).split('.');
+		server = 'tab:' + link[0];
+		invite = [null, link[1]];
+	}
 	if(server)
 		args.push('-s', server + (invite ? '#invite=' + invite[1] : ''));
+	var first_hash = location.hash;
+	function other_link(){
+		return location.hash !== first_hash && (INVITE.test(location.hash) ||
+				location.hash.indexOf('#tab=') === 0);
+	}
 	window.addEventListener('hashchange', function(){
-		if(INVITE.test(location.hash))
+		if(other_link())
 			location.reload();
 	});
 	// [PLAY_LINKS] the play page's ?server=host:port, a Starport's link:
@@ -288,7 +334,7 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	var run = null;
 	var nav = performance.getEntriesByType &&
 			performance.getEntriesByType('navigation')[0];
-	if(location.hash && location.hash.indexOf('#invite=') !== 0 &&
+	if(location.hash && location.hash.indexOf('#invite=') !== 0 && !tab &&
 			!(nav && nav.type === 'reload')){
 		var om = /^#open=(\/(topic|t|m|p|u)\/[A-Za-z0-9_.\-\/]{1,200})$/
 				.exec(location.hash);
@@ -546,7 +592,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 	var leaving = false;
 	window.addEventListener('popstate', function(){
 		var m = window.Module;
-		if(leaving)
+		// (an invite link pasted over the page is one too, but no Back)
+		if(leaving || other_link())
 			return;
 		if(m && (m.buildatBackDepth | 0) > 1){
 			if(back_pos() == 0)
@@ -659,6 +706,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 					Module.addRunDependency('name');
 				}
 				start_named();
+				if(tab)
+					Module.addRunDependency('tab');
 				Module.removeRunDependency('idbfs');
 			});
 			var syncing = false, again = false, after = [], dirty = false;
@@ -794,6 +843,18 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		print: function(t){ console.log(t); },
 		printErr: function(t){ console.warn(t); },
 		setStatus: set_status,
+		// [TAB_HOST] A guest's last wait: all else is loaded, and the
+		// panel says what is waited for
+		monitorRunDependencies: function(left){
+			if(tab && idb_read && left === 1 && !tab_ready){
+				tab_ready = true;
+				load.style.display = 'none';
+				setTimeout(tab_guest.ready, 0);
+			}
+		},
+		// The client's (buildat.tab_host()): what the host's side answers,
+		// or null where this page hosts nothing
+		buildatTabHost: function(what){ return tab_host && tab_host(what); },
 		// buildat.wasm read as a stream, for stripe two; the size a
 		// compressed answer has is not the file's, so then none
 		instantiateWasm: function(imports, done){
@@ -835,6 +896,8 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		onDisconnected: function(reason, restarting){
 			load.style.display = 'none';
 			reason = reason || 'the connection was lost';
+			if(tab_guest && tab_guest.lost(reason, restarting))
+				return;
 			status.innerHTML = '';
 			status.appendChild(document.createTextNode(
 				'Disconnected: ' + reason + '.\n\n'));
@@ -964,7 +1027,7 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				w.postMessage({op: 2});
 		};
 		// [TAB_HOST] **Guests**: other browsers' clients in this page's
-		// game, each by a data channel. Nothing calls these yet. host()
+		// game, each by a data channel (tab_host.js's). host()
 		// turns hosting on or off (off drops them all), and on_host, set
 		// before, is given what lets guests in, {token, game, secret}, or
 		// null: at first, as it changes, and when the server is gone (its
@@ -1189,14 +1252,40 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 		input.focus();
 		input.select();
 	}
+	// [TAB_HOST] Workbench's own games may be opened to friends; an
+	// installed package's not, as its server is somebody else's code
+	var tab_host = null, tab_guest = null, tab_ready = false;
+	if(window.BuildatTab)
+		BuildatTab.configure(tab_service && tab_service.CONNECT,
+				tab_service && tab_service.PRIVACY);
+	if(tab){
+		var tab_name = '';
+		try { tab_name = localStorage.getItem(NAME_KEY) || ''; } catch(e){}
+		tab_guest = BuildatTab.guest(location.hash, {
+			name: tab_name,
+			name_ok: NAME_RE,
+			named: function(n){
+				try { localStorage.setItem(NAME_KEY, n); } catch(e){}
+				Module.ENV.BUILDAT_TAB_NAME = n;
+			},
+			joined: function(){
+				canvas.focus();
+				load.style.display = '';
+				Module.removeRunDependency('tab');
+			},
+		});
+		Module.buildatPipe = tab_guest.pipe;
+	}
 	// A package's files are read from the client's storage first
 	function start_named(){
 		if(local_started || local_name === null || (local_pkg && !idb_read))
 			return;
 		local_started = true;
-		if(local_app)
+		if(local_app){
 			start_local(local_app[0], null, local_name);
-		else
+			if(local_app[0] === 'workbench' && window.BuildatTab)
+				tab_host = BuildatTab.host(Module.buildatPipe);
+		} else
 			start_package(local_pkg);
 		if(name_waited)
 			Module.removeRunDependency('name');
