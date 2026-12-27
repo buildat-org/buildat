@@ -1986,6 +1986,18 @@
 		return 1;
 	}
 
+	// local_server_loopback_port() -> string, "" without one: where this
+	// client listens for a server joined by a pipe ([MCP_LOCAL_WINDOWS])
+	static int l_local_server_loopback_port(lua_State *L)
+	{
+		lua_getfield(L, LUA_REGISTRYINDEX, "__buildat_app");
+		CApp *self = (CApp*)lua_touserdata(L, -1);
+		lua_pop(L, 1);
+		const ss_ s = self->m_state ? self->m_state->get_loopback_port() : "";
+		lua_pushlstring(L, s.c_str(), s.size());
+		return 1;
+	}
+
 	// local_server_running() -> bool
 	// game_storage_dir() -> the directory under the user path where the
 	// game code of the server this client is connected to keeps what it

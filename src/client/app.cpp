@@ -2747,6 +2747,7 @@ struct CApp: public App, public magic::Application
 		DEF_BUILDAT_FUNC(local_server_running)
 		DEF_BUILDAT_FUNC(keep_local_server)
 		DEF_BUILDAT_FUNC(local_server_port)
+		DEF_BUILDAT_FUNC(local_server_loopback_port)
 		DEF_BUILDAT_FUNC(game_storage_dir)
 		DEF_BUILDAT_FUNC(set_client_keys)
 		DEF_BUILDAT_FUNC(server_address)

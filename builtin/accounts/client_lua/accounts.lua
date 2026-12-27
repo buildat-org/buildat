@@ -2166,8 +2166,6 @@ end
 -- The address is the one this client joined by, whose port serves the web
 -- too; joined by TLS (a hosted server's HTTPS proxy, which passes /api/),
 -- https, which is what a cloud agent reaches.
--- simplified: a Windows client's boxed local server ("pipe:...") has no
--- address a tool reaches, and the URL shown is a wrong one
 local ag = {scope = "builder", label = "My agent"}
 function own.mcp_url(address, tls)
 	local a = address:gsub("^%a+://", ""):gsub("/.*$", "")
@@ -2186,6 +2184,43 @@ assert(own.mcp_url("wb.example.org:8443", true) ==
 assert(own.mcp_url("localhost:29731", false) ==
 		"http://localhost:29731/api/v1/mcp")
 assert(own.mcp_url("[::1]", false) == "http://[::1]:29500/api/v1/mcp")
+-- [MCP_LOCAL_WINDOWS] The address for it: the one this client joined by, or,
+-- for its own server joined by a pipe (Windows, boxed), this client's own on
+-- 127.0.0.1, as local_server_state() gives its port; then a warning where
+-- that is not the server's kept port. An IP address and not localhost: that
+-- is ::1 first there, whose refusal takes some tools 2 s a request
+function own.agent_address(address, port, loopback)
+	if not address:match("^pipe:") then
+		return address
+	end
+	port = port or "?"
+	return "127.0.0.1:" .. (loopback or port), not loopback and
+			"This address does not answer now: port " .. port .. " of this " ..
+			"computer could not be opened. Start the game again." or
+			loopback ~= port and "Port " .. port .. ", this game's own, is " ..
+			"taken by another program on this computer: an agent set up with " ..
+			"it needs the address below until the game is started again." or nil
+end
+do
+	local a, why = own.agent_address("localhost:29731", "29731", nil)
+	assert(a == "localhost:29731" and not why)
+	a, why = own.agent_address("pipe:x", "29731", "29731")
+	assert(a == "127.0.0.1:29731" and not why)
+	a, why = own.agent_address("pipe:x", "29731", "29732")
+	assert(a == "127.0.0.1:29732" and why:find("29731"))
+	a, why = own.agent_address("pipe:x", "29731", nil)
+	assert(a == "127.0.0.1:29731" and why:find("does not answer"))
+end
+-- The endpoint's URL for the page `w`, warned about there
+function ag.url(w)
+	local port, _, loopback = buildat.local_server_state()
+	local a, why = own.agent_address(buildat.server_address() or "", port,
+			loopback)
+	if why then
+		page_text(w, why, WARN)
+	end
+	return own.mcp_url(a, buildat.connection_encrypted())
+end
 -- The examples by their buttons' labels
 function ag.example(kind, url, token)
 	if kind == "Claude Code" then
@@ -2234,7 +2269,7 @@ function ag.draw()
 	end
 	if ag.token then
 		local tls = buildat.connection_encrypted()
-		local url = own.mcp_url(buildat.server_address() or "", tls)
+		local url = ag.url(w)
 		page_text(w, "For your agent, shown once: copy it now. If it leaks, " ..
 				"revoke the token on this page.", WARN)
 		for _, v in ipairs({{"MCP URL", "URL", url}, {"Token", "token", ag.token}}) do
@@ -2285,8 +2320,7 @@ function ag.draw()
 				"are shown to the others at once") .. " and are logged as its own.",
 				DIM)
 		-- [KIT_AGENTS_OAUTH] A tool that signs in by OAuth makes its own
-		local url = own.mcp_url(buildat.server_address() or "",
-				buildat.connection_encrypted())
+		local url = ag.url(w)
 		local e, fr = field(w, "MCP URL", false, nil, url)
 		e.cursorPosition = 0
 		ag.copy(fr, "URL", url)

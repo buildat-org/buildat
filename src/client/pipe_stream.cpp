@@ -20,7 +20,7 @@
 #include "interface/os.h"
 #include <algorithm>
 #include <atomic>
-#include <mutex>
+#include <list>
 #include <thread>
 #define MODULE "pipe"
 
@@ -134,7 +134,8 @@ bool pipe_ready(const ss_ &path)
 // firewall prompt lets in this program by its path, and the box's process
 // is not it. Each player accepted here gets a pipe of its own to the
 // server, started "BUILDAT-RELAY <address>\n" (network.cpp relay_head()),
-// and the bytes go both ways as they come.
+// and the bytes go both ways as they come. On 127.0.0.1 the same for an
+// agent's tool on this machine ([MCP_LOCAL_WINDOWS]).
 // simplified: a thread a player, polling the pipe every 2 ms as the server
 // polls its end; overlapped I/O when a LAN game has more than a handful
 struct CLanRelay: public LanRelay
@@ -143,17 +144,21 @@ struct CLanRelay: public LanRelay
 	ss_ m_pipe;
 	std::atomic<bool> m_stop{false};
 	std::thread m_accept;
-	std::mutex m_mutex;
-	sv_<std::thread> m_players;
+	// The accept thread's, and the destructor's after it
+	struct Player
+	{
+		std::thread thread;
+		std::atomic<bool> gone{false};
+	};
+	std::list<Player> m_players;
 
 	~CLanRelay()
 	{
 		m_stop = true;
 		if(m_accept.joinable())
 			m_accept.join();
-		std::lock_guard<std::mutex> lock(m_mutex);
-		for(auto &t : m_players)
-			t.join();
+		for(Player &p : m_players)
+			p.thread.join();
 	}
 
 	void accept_loop()
@@ -168,8 +173,26 @@ struct CLanRelay: public LanRelay
 			sp_<interface::TCPSocket> s(interface::createTCPSocket());
 			if(!s->accept_fd(*m_listener))
 				continue;
-			std::lock_guard<std::mutex> lock(m_mutex);
-			m_players.emplace_back([this, s](){ relay(s); });
+			// An agent's tool makes a connection a request: the ended ones'
+			// threads go here
+			for(auto it = m_players.begin(); it != m_players.end();){
+				if(it->gone){
+					it->thread.join();
+					it = m_players.erase(it);
+				} else {
+					++it;
+				}
+			}
+			if(m_players.size() >= 200){
+				log_w(MODULE, "200 connections relayed: refusing more");
+				continue;
+			}
+			m_players.emplace_back();
+			Player &p = m_players.back();
+			p.thread = std::thread([this, s, &p](){
+				relay(s);
+				p.gone = true;
+			});
 		}
 	}
 
@@ -179,11 +202,11 @@ struct CLanRelay: public LanRelay
 		std::unique_ptr<Wss> pipe(create_pipe_stream());
 		const ss_ err = pipe->start(m_pipe, "", "");
 		if(!err.empty() || !pipe->send("BUILDAT-RELAY "+from+"\n")){
-			log_w(MODULE, "LAN player %s not relayed: %s", cs(from),
+			log_w(MODULE, "%s not relayed: %s", cs(from),
 					cs(err.empty() ? ss_("the pipe went") : err));
 			return;
 		}
-		log_i(MODULE, "LAN player %s relayed to the server", cs(from));
+		log_v(MODULE, "%s relayed to the server", cs(from));
 		const SOCKET fd = (SOCKET)s->fd();
 		char buf[65536];
 		ss_ out, why;
@@ -203,7 +226,7 @@ struct CLanRelay: public LanRelay
 			if(!out.empty() && !s->send_fd(out))
 				break;
 		}
-		log_i(MODULE, "LAN player %s gone", cs(from));
+		log_v(MODULE, "%s gone", cs(from));
 	}
 };
 
@@ -213,6 +236,11 @@ LanRelay* start_lan_relay(const ss_ &address, const ss_ &port,
 	std::unique_ptr<CLanRelay> r(new CLanRelay());
 	r->m_pipe = pipe;
 	r->m_listener.reset(interface::createTCPSocket());
+	// (bind_fd()'s SO_REUSEADDR binds beside another program here)
+	if(address == "127.0.0.1" && interface::probe_connect(address, port)){
+		*error = address+":"+port+" is another program's";
+		return nullptr;
+	}
 	if(!r->m_listener->bind_fd(address, port) || !r->m_listener->listen_fd()){
 		*error = "cannot listen at "+address+":"+port;
 		return nullptr;

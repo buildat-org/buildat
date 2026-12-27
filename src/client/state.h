@@ -46,6 +46,9 @@ namespace client
 		// [SERVER_VERSION_SHOWN] The server's Buildat version, as its hello
 		// said it; "" before one
 		virtual ss_ get_server_version() = 0;
+		// [MCP_LOCAL_WINDOWS] The port on 127.0.0.1 this client listens at for
+		// the local server it is connected to by a pipe; "" without one
+		virtual ss_ get_loopback_port() = 0;
 		// 0 while it runs, 1 when it is connected, -1 when it failed, with
 		// the reason in error. The connect's thread is joined here.
 		virtual int connect_poll(ss_ *error = nullptr) = 0;

@@ -136,6 +136,9 @@
 		const ss_ name = it == m_peers.end() || it->second.guest ||
 				!it->second.agent_id.empty() ? "" :
 				it->second.name;
+		// (before the answer: the page shows the address with it)
+		if(!name.empty())
+			open_loopback(packet.sender);
 		network::answer_request(m_server, packet, "accounts:agent:res", name,
 				m_store ? "" : "the server is starting",
 				[&](const json::Value &req){
