@@ -349,10 +349,10 @@ struct Module: public interface::Module, public Interface
 	// [KIT_GENERATORS] a build's call under way (box_call(): its budget)
 	bool m_building = false;
 	// [KIT_BUILD_SLICED] a sliced build's units left of its BUILD_CAP (0:
-	// one call's), and the box's count (start_box(): a new box knows no
-	// build under way)
+	// one call's), and the box's number (start_box(), m_box_last the last
+	// one's: a new box knows no build under way)
 	int64_t m_build_left = 0;
-	uint64_t m_box_n = 0;
+	uint64_t m_box_n = 0, m_box_last = 0;
 	// Those that did not load (logged once), and those loading now (a
 	// prefab naming itself is none)
 	std::set<ss_> m_bad_prefabs, m_prefab_loading;
@@ -3672,6 +3672,23 @@ struct Module: public interface::Module, public Interface
 	};
 	void swap_ctx(Ctx &c);
 
+	// [KIT_DRAFT_TYPES] What a session's types are: the game's, or a draft's
+	// own from its first type edit on (GameSession::own_types). The table at
+	// hand is in the members, as the round's are; each has a box of its own
+	struct TypeTable
+	{
+		sm_<ss_, ss_> sources;
+		sm_<ss_, Type> types;
+		sm_<ss_, json::Value> local_types;
+		std::set<ss_> palette;
+		sv_<ss_> player_types;
+		TypesSent types_sent;
+		uint64_t types_gen = 0;
+		up_<interface::WasmBox> box;
+		uint64_t box_n = 0;
+	};
+	void swap_types(TypeTable &t);
+
 	struct GameSession
 	{
 		uint64_t id = 0;
@@ -3682,6 +3699,7 @@ struct Module: public interface::Module, public Interface
 		size_t maker_comp = 0;
 		Ctx ctx;
 		up_<OverlayStore> store;
+		up_<TypeTable> own_types; // null: the game's
 		// A draft's: the entities its edits changed (Publish's)
 		std::set<uint64_t> touched;
 		// The app's scenes made for it, by their names
@@ -3718,6 +3736,9 @@ struct Module: public interface::Module, public Interface
 	// The default round's members while a session is entered
 	Ctx m_default_ctx;
 	uint64_t m_active = 0;
+	// The game's types while a draft's own are in the members (m_types_of's)
+	TypeTable m_game_types;
+	uint64_t m_types_of = 0;
 	uint64_t m_next_session = 1;
 	// The peers in a session (none: the default)
 	std::map<size_t, uint64_t> m_peer_session;

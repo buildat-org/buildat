@@ -205,7 +205,7 @@ namespace kit {
 			b.reset(m_server->create_wasm_box(MODULE, "box", why));
 		}
 		m_box = std::move(b);
-		m_box_n++;
+		m_box_n = ++m_box_last;
 		if(!m_box)
 			return false;
 		// [KIT_RTS] c:voxel_at, c:voxels_at (box.c's box_voxels)

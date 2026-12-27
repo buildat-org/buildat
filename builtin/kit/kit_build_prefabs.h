@@ -3005,6 +3005,7 @@
 	// The box's coroutine of b gone
 	void Module::build_drop_box(SlicedBuild &b)
 	{
+		SessionScope sc(*this, b.session); // (its box, [KIT_DRAFT_TYPES])
 		if(m_box && b.box == m_box_n){
 			ss_ a, e;
 			box_call("X"+itos(b.n), a, e);

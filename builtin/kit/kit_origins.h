@@ -2104,6 +2104,20 @@
 		swap(m_projectiles, c.projectiles);
 	}
 
+	void Module::swap_types(TypeTable &t)
+	{
+		using std::swap;
+		swap(m_sources, t.sources);
+		swap(m_types, t.types);
+		swap(m_local_types, t.local_types);
+		swap(m_palette, t.palette);
+		swap(m_player_types, t.player_types);
+		swap(m_types_sent, t.types_sent);
+		swap(m_types_gen, t.types_gen);
+		swap(m_box, t.box);
+		swap(m_box_n, t.box_n);
+	}
+
 	// The members the session's (0: the default round's) from here on
 	void Module::enter_session(uint64_t id)
 	{
@@ -2114,6 +2128,13 @@
 		swap_ctx(stash_of(m_active));
 		swap_ctx(stash_of(id));
 		m_active = id;
+		// [KIT_DRAFT_TYPES]
+		const uint64_t types_of = id && m_sessions[id]->own_types ? id : 0;
+		if(types_of == m_types_of)
+			return;
+		for(uint64_t t : {m_types_of, types_of})
+			swap_types(t ? *m_sessions[t]->own_types : m_game_types);
+		m_types_of = types_of;
 	}
 
 	// [KIT_BROADCAST_SESSION] f in the default session's scope and then in
