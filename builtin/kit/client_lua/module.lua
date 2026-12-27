@@ -2577,10 +2577,13 @@ buildat.sub_packet("kit:you", function(data)
 	if M.music_entered then
 		M.music_entered()
 	end
-	-- [KIT_AGENT_NEXT_1] The server's camera: it says it is in
+	-- [KIT_AGENT_NEXT_1] The server's camera: it says it is in, once for each
+	-- of these, as its load is over: its picture and tap were the load's
+	-- cover's ([WEB_LOAD_TIDY])
 	if type(y) == "table" and y.camera == true then
 		log:info("kit: the server's camera is in")
-		buildat.send_packet("kit:camera_ready", "")
+		P.camera_in = (P.camera_in or 0) + 1
+		M.say_camera_in()
 		WK.log = WK.log or {}
 	end
 end)
@@ -5223,6 +5226,12 @@ do
 	function M.whole()
 		return done
 	end
+	function M.say_camera_in()
+		for _ = 1, done and P.camera_in or 0 do
+			buildat.send_packet("kit:camera_ready", "")
+		end
+		P.camera_in = done and 0 or P.camera_in
+	end
 	magic.SubscribeToEvent("PostRenderUpdate", function()
 		if done then
 			return
@@ -5238,6 +5247,7 @@ do
 			done = true
 			log:info(string.format("kit: the load is over, %.2f s%s",
 					(now - t0) / 1e6, late and " (late)" or ""))
+			M.say_camera_in()
 		end
 	end)
 end
