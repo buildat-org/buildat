@@ -8,7 +8,8 @@
 # shows kept (web_drive's "film"):
 #   - the first visit: the cover, then the login page;
 #   - a chess game loaded again, the CPU slowed 4 times: the cover's
-#     frames, its bar never going back, and then the game's, each as the
+#     frames, its bar never going back, its two stripes where the page
+#     has them, and then the game's, each as the
 #     last one: no sky, no half board and no notice between;
 #   - an empty game: its cover goes as whole, not by the 5 s limit;
 #   - a desktop's first-person game loaded again, no click for the pointer
@@ -107,6 +108,7 @@ cat > "$t/steps.json" <<'J'
 	["waitlog", "kit: the load is over", 60],
 	["waitlog", "load cover: gone, whole", 10], ["frames", 30],
 	["film", ""], ["cpu", 1],
+	["eval", "console.log('CHECK: stripes ' + ['load1', 'load2'].map(function(n){ var s = document.getElementById(n).style; return parseFloat(s.top) + ' ' + (parseFloat(s.top) + parseFloat(s.height)); }).join(' ')), 'mark'"],
 
 	["tap", "Button", "Menu"], ["waitlog", "pause: the menu shown", 10], ["frames", 5],
 	["tap", "Button", "Games..."],
@@ -183,6 +185,13 @@ def bar(im):
             n += 1
         best = max(best, n)
     return best / w
+def two(im):
+    """the two stripes' rows, or None: by the last columns, past the bar"""
+    w, h = im.size
+    on = [sum(sum(im.getpixel((x, y))) for x in range(w - 12, w - 4)) / 24 > 0x1a for y in range(h - 1)]
+    at = [y for y in range(1, h - 1) if on[y] != on[y - 1]]
+    return at if len(at) == 4 else None
+both = []
 def film(name):
     fs = sorted(glob.glob("%s/%s/*.jpg" % (out, name)))
     ims = [Image.open(f).convert("RGB") for f in fs]
@@ -206,6 +215,8 @@ def film(name):
             b = bar(im)
             assert b > at - .02, "%s: the bar back from %.2f to %.2f at %s" % (name, at, b, f)
             at = max(at, b)
+            if two(im):
+                both.append(two(im))
     assert re.fullmatch("[^c]*c{5,}w+", kinds), name + ": " + kinds
     first = int(os.path.basename(fs[kinds.index("c")])[:-4])
     whole = int(os.path.basename(fs[kinds.rindex("c") + 1])[:-4])
@@ -213,7 +224,14 @@ def film(name):
         (name, kinds.count("c"), at, (whole - first) / 1000))
 film("login")
 film("chess")
+
+# The client's two (the second the game's name) where the page would put
+# its own (its second comes a second into a wait, which no load here has)
 log = open(out + "/page.log", errors="replace").read()
+page = [float(v) for v in re.search("CHECK: stripes (.*)", log).group(1).split()]
+eng = both[-1]
+print("the stripes: the page's %s, the client's %s" % (page, eng))
+assert all(abs(a - b) <= 1 for a, b in zip(page, eng)), "the stripes moved"
 end = log[log.index("CHECK: empty"):]
 assert re.search("load cover: gone, whole", end), "the empty game's cover: " + \
     str(re.findall("load cover: .*|kit: the load is over.*", end))

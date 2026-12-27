@@ -13,12 +13,11 @@
 #      the world is in;
 #   2. again with the cache full: "Starting the game" on the stripes;
 #   3. the floorplanner's join: the screen closes, nobody took it;
-#   4. the web page in Chrome over 2.5 MB/s, as a desktop (1100x800) and
+#   4. the web page in Chrome over 2.5 MB/s, as a desktop (1200x800) and
 #      as a phone (400x800 at 2, a finger): the page's stripes count
 #      buildat[_mt].wasm in MB, the line fits the width,
 #      and they are where the client's join screen has its (a pixel and
-#      a font's rendering apart), in the same colours; the desktop's two
-#      also where 1's screenshot, of the same size, has them.
+#      a font's rendering apart), in the same colours.
 # simplified: compared with the join's screen, not vanilla's: its F5 row
 # is wider than a 1200 px window and the client fits the UI down for it
 # simplified: the hand-over is read off the log, not from every frame
@@ -119,7 +118,7 @@ for _ in $(seq 25); do port_taken "$FAST" && break; sleep 0.2; done
 port_taken "$FAST" || fail "netsim did not listen ($t/netsim_fast.log)"
 look='["eval", "[document.getElementById(\"load1\").textContent, document.getElementById(\"load2\").textContent, document.getElementById(\"load\").style.display, document.getElementById(\"load1\").scrollWidth <= document.getElementById(\"load1\").clientWidth].join(\" | \")"]'
 # The 400 ms waits sample the page's own stripes as the download goes
-for v in desktop:1100x800@1:0 phone:400x800@2:1; do
+for v in desktop:1200x800@1:0 phone:400x800@2:1; do
 	IFS=: read -r name vp touch <<< "$v"
 	steps="[[\"nav\", \"\${URL}\"]"
 	for i in 1 2 3 4 5 6; do
@@ -169,21 +168,13 @@ for name in ("desktop", "phone"):
             break
     eng, colors = stripes("%s/%s/engine.png" % (t, name))
     print("%s: the page's stripes %s, the engine's %s" % (name, page, eng))
-    # (the engine's stripe two comes a second into a wait
-    # ([WEB_LOAD_TIDY]), and the join's here is over by then: the native
-    # client's, in a slower join, has both)
+    # simplified: stripe one alone: stripe two comes a second into a wait
+    # ([WEB_LOAD_TIDY]), and the join's here is over by then
     assert page and eng, "no stripes"
-    both = [(page, eng)]
-    if name == "desktop":
-        nat, _ = stripes(t + "/files.png")
-        print("the native client's %s" % nat)
-        assert len(nat) == 2, "no two stripes natively"
-        both.append((page, nat))
     # A CSS pixel: two of the phone's
     px = 2 if name == "phone" else 1
-    for one, other in both:
-        for (a0, b0), (a1, b1) in zip(one, other):
-            assert abs(a0 - a1) <= px and abs(b0 - b1) <= px, "the stripes moved"
+    for (a0, b0), (a1, b1) in zip(page, eng):
+        assert abs(a0 - a1) <= px and abs(b0 - b1) <= px, "the stripes moved"
 # (.data, a third of it, is mostly here before a file is named)
 assert "wasm" in named, named
 print("ok: the page's stripes where the engine's are")
