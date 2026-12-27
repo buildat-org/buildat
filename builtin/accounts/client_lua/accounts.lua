@@ -1126,6 +1126,14 @@ local function on_login_result(data)
 			if r[1] == "tokens" then
 				M.agent_tokens_page(r[2])
 			else
+				-- One's own password: the old one with it, as the page asks
+				local pw = r[1] == "password" and r[2] == M.name and
+						buildat.get_env((opts.env or "BUILDAT_JOIN") ..
+						"_PASSWORD") or ""
+				if pw ~= "" then
+					buildat.send_packet("accounts:confirm", cereal.binary_output(
+							{"password", pw}, {"array", "string"}))
+				end
 				own.admin(r[1], r[2], r[3], r[1] == "priv" or r[3] == "on")
 			end
 		end
