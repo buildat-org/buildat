@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~3 min (2026-12-26)
+# cost: ~4 min (2026-12-27)
 # covers: builtin/kit/types/board.lua builtin/kit/types/board.client.lua builtin/kit/types/piece.lua builtin/kit/types/spot.lua builtin/kit/types/table.lua builtin/kit/client_lua/board.lua builtin/kit/client_lua/module.lua builtin/kit/client_lua/effects.lua builtin/kit/box/box.c builtin/kit/kit_play.cpp builtin/kit/kit_packages.h builtin/kit/kit_agents.cpp
 # [KIT_PIECES] [KIT_PIECE_RULES] kit/board, kit/piece, kit/spot. A fresh
 # Workbench project built by kitboss's agent over MCP, clients on a headless
@@ -36,8 +36,13 @@
 #      with a bot; dice rolled;
 #  12. a game whose turns begin with a roll, two bots to its end; b:near,
 #      b:lines and b:world on squares and hexes.
-# The server is started again between parts a (1-3), b (4-5), d (9-10), e (11)
-# and c (6-8);
+#  13. chess and a hex board: [KIT_TABLE_READY] who is ready, by a button each,
+#      Start by the ready alone, the others watch; [KIT_TABLE_START_WHO] start with
+#      a list; no dots; a tap beside the board confirms, by mouse and finger, not
+#      a drag, one where cells meet or one that lets another go; confirm_after's clock at the tick, still after; the take-back's
+#      arrow over a tall piece.
+# The server is started again between parts a (1-3), b (4-5), d (9-10), e (11),
+# f (13) and c (6-8);
 # PARTS=c runs c alone. KEEP_TMP=1 keeps the pictures.
 #   util/kit_board_check.sh
 set -u
@@ -1198,6 +1203,299 @@ elif part == "e":
         call("delete", {"id": b})
     ok("b:near, b:lines and b:world on squares and hexes, a board turned")
     save_ids()
+elif part == "f":
+    # ---- 13. Chess's look and a hex board: who is ready, the tick's clock, a tap
+    # beside the board, no dots, the arrow over a tall piece
+    boss = join("kitboss", "1280x800")
+    rpc("tools/call", {"name": "stop", "arguments": {}})
+    begin()
+    put("steps", """return {version = 1, component = true, inputs = {moved = "any", ready_list = "any", began = "any"},
+        spots_for = function(c, p)
+            local l = {}
+            for _, s in ipairs(c.board:near(p.spot)) do
+                local o = c.board:at(s)
+                l[#l + 1] = not (o and o.side == p.side) and s or nil
+            end
+            return l
+        end,
+        on_input = function(c, i, v, by)
+            if i == "moved" then
+                c:log("moved to " .. v.x .. "," .. v.y)
+                c:send(c.id, "done", nil, by)
+            else
+                c:log(i .. " " .. #v)
+            end
+        end}""")
+    def army(b, s=1):
+        """Turned pieces: a foot, a body, a head, each kind its own height"""
+        for side, c, edge in (1, "#f0e2c4", "#b89868"), (2, "#3a3230", "#807068"):
+            for key, name, h in ("P", "pawn", 0.4), ("R", "rook", 0.55), ("N", "knight", 0.65), ("B", "bishop", 0.75), \
+                    ("Q", "queen", 0.95), ("K", "king", 1.05):
+                i = disc(edge, 0.34 * s, 0.1 * s, 45, b)
+                call("rename", {"id": i, "name": name})
+                disc(c, 0.2 * s, h * s, 45 + h * s / 2, i)
+                disc(c, 0.26 * s, 0.14 * s, 45 + h * s, i)
+                disc(edge, 0.12 * s, 0.1 * s, 45 + (h + 0.1) * s, i)
+                add(i, "kit/piece", {"key": key if side == 1 else key.lower(), "side": side})
+    table = placed("kit/part", {"size": [8.9, 0.3, 8.9], "color": "#4a2c18"}, pos=AT)
+    add(table, "kit/board", {"setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR", "who": "owner",
+        "turn_ends": "done", "confirm": True})
+    army(table)
+    add(table, "local/spy")
+    add(table, "kit/table", {"mode": "all", "max_seats": 2, "min_seats": 2, "settle": 0.1, "follow": "none",
+        "ready": True, "new_game": True})
+    add(table, "local/steps")
+    placed("kit/ui_text", {"text": "White begins", "anchor": "top"}, pos=AT)
+    set_p(ctl, {"frame": table})
+    call("start")
+    has("the chess set", "P1,2", "k5,8")
+    bob = join("kitbob", "412x915", BUILDAT_TOUCH="1") # (after Play: the second to come, seat 2)
+    has("the chess set by touch", "P1,2", l=bob)
+    # (who is ready: each one's own button by touch and by mouse, the names, Start)
+    def ready(l, label, *people):
+        l.cmd("frames 5", 'click Button "%s"' % label)
+        until(lambda: sorted(s["name"] for s in state(table, "kit/table")["seats"] if s.get("ready")) ==
+            sorted(people), "%s: ready are %s" % (label, people))
+    boss.cmd("frames 20")
+    bob.cmd("frames 20")
+    boss.shot("ready_none")
+    bob.shot("ready_none_phone")
+    srv.mark()
+    ready(bob, "Ready", "kitbob")
+    srv.wait("local/steps %d: ready_list 1" % table)
+    bob.cmd("frames 20")
+    bob.shot("ready_one_phone")
+    log = "kit/table %d: " % table
+    call("try_input", {"id": table, "input": "start", "as": "kitboss"})
+    srv.wait(log + "start: not by kitboss who is not ready")
+    call("try_input", {"id": table, "input": "start"})
+    srv.wait(log + "start: 1 ready here, 2 needed")
+    ready(boss, "Ready", "kitbob", "kitboss")
+    boss.cmd("frames 20")
+    bob.cmd("frames 20")
+    boss.shot("ready_two")
+    bob.shot("ready_two_phone")
+    ready(bob, "Not ready", "kitboss")
+    boss.still("the ready list")
+    set_p(table, {"min_seats": 1}, 3)
+    boss.cmd("frames 5", 'click Button "Start"')
+    srv.wait(log + "began kitboss$")
+    assert state(table, "kit/table")["ready"] == [], "ready cleared by a start"
+    boss.cmd("frames 20")
+    bob.cmd("frames 20")
+    boss.shot("ready_play")
+    bob.shot("ready_watch_phone")
+    srv.mark()
+    boss.cmd('click Button "New game"')
+    srv.wait(log + "ended stopped")
+    srv.none("began ")
+    # (an agent sees the buttons and presses them, and is told that it watches)
+    agent_join()
+    a = play([{"press": table, "row": 1}, {"wait": 0.5}])
+    assert '"Not ready"' in a and '"Start"' in a and "Ready (1 of 3): " in a, a
+    boss.cmd("frames 5", 'click Button "Ready"', "frames 10", 'click Button "Start"')
+    srv.wait(log + r"began .*, .*")
+    call("try_input", {"id": table, "input": "stop"})
+    boss.cmd("frames 5", 'click Button "Ready"', "frames 10", 'click Button "Start"')
+    srv.mark()
+    srv.wait(log + "began kitboss$")
+    a = play([{"wait": 0.5}])
+    assert "You are watching this game" in a, a
+    call("play_leave")
+    # (the game's own ready buttons: Kit's New game stays)
+    set_p(table, {"ready_buttons": False}, 3)
+    srv.mark()
+    boss.cmd("frames 20", 'click Button "New game"')
+    srv.wait(log + "ended stopped")
+    ok("who is ready: a button each, the names, Start by the ready alone; the others watch; asked again after")
+    # (start's own list of who is to play)
+    call("try_input", {"id": table, "input": "stop"})
+    set_p(table, {"ready": False, "min_seats": 2, "new_game": False}, 3)
+    by = {s["name"]: s["by"] for s in until(lambda: [s for s in [state(table, "kit/table")["seats"]] if len(s) == 2],
+        "two watching")[0]}
+    srv.mark()
+    call("try_input", {"id": table, "input": "start", "value": [by["kitbob"], "player:99999"]})
+    srv.wait(log + "start: player:99999 +is no player's by")
+    srv.wait(log + "start: 1 of those listed here, 2 needed")
+    set_p(table, {"min_seats": 1}, 3)
+    call("try_input", {"id": table, "input": "start", "value": [by["kitbob"]]})
+    srv.wait(log + "began kitbob$")
+    call("try_input", {"id": table, "input": "stop"})
+    srv.mark()
+    call("try_input", {"id": table, "input": "start", "value": 7})
+    srv.wait(log + "began kitboss, kitbob$")
+    for v in {}, [], [3, "red"]: # (no by in it)
+        call("try_input", {"id": table, "input": "stop"})
+        srv.mark()
+        call("try_input", {"id": table, "input": "start", "value": v})
+        if v: # (an empty one is what a start without a value carries)
+            srv.wait(log + "start: its value is no list of bys")
+        srv.wait(log + "began kitboss, kitbob$")
+    ok("start with a list seats those alone, else everybody; a wrong by and too few said")
+    # (the dots; none by the setting, what is under a drag marked all the same)
+    boss.fit()
+    bob.fit()
+    def near(l, spot, color, r=26, flip=False, tol=24):
+        """How many pixels of a colour round a cell's middle"""
+        im = Image.open(l.shot("near")).convert("RGB")
+        x, y = l.px(spot, flip)
+        return sum(1 for u in range(max(0, x - r), min(im.width, x + r)) for v in range(max(0, y - r), min(im.height, y + r))
+            if max(abs(a - b) for a, b in zip(im.getpixel((u, v)), color)) < tol)
+    GOOD, PICK = (0x48, 0xb0, 0x70), (0xf4, 0xd0, 0x60)
+    boss.tap("2,2")
+    until(lambda: near(boss, "2,3", GOOD) > 20, "a dot")
+    boss.shot("dots")
+    set_p(table, {"dots": False}, 1)
+    until(lambda: near(boss, "2,3", GOOD) == 0, "no dot with dots off")
+    assert near(boss, "2,2", PICK, r=40, tol=30) > 20, "the piece no more picked"
+    boss.shot("dots_off")
+    boss.mark()
+    boss.drag("2,2", "2,3", hold="dots_off_drag")
+    im = Image.open(out + "/dots_off_drag.png").convert("RGB")
+    x, y = boss.px("2,3")
+    n_ = sum(1 for u in range(x - 40, x + 40) for v in range(y - 40, y + 40) if im.getpixel((u, v))[2] < 140 and
+        max(abs(a - b) for a, b in zip(im.getpixel((u, v)), PICK)) < 30)
+    assert n_ > 20, "the cell under a drag not marked"
+    boss.wait(r"spy pieces .*P2,3\|\?2,2")
+    ok("dots off: none, the cell under a drag marked")
+    # (a tap beside: nothing, by the setting off; on: that and the tint, no drag)
+    srv.mark()
+    beside = (-6.2, 0.5) # (a wide screen has its room at the sides)
+    def tint(l, name):
+        im = Image.open(l.shot(name)).convert("RGB")
+        return im.getpixel(l.px(beside))
+    plain = tint(boss, "beside_off")
+    boss.tap(beside)
+    boss.shot("near") # (its taps done: cmd only queues)
+    assert "?2,2" in state(table, "kit/board")["pieces"], "confirmed with confirm_beside off"
+    set_p(table, {"confirm_beside": True}, 1)
+    boss.cmd("frames 10")
+    tinted = until(lambda: (lambda c: max(abs(a - b) for a, b in zip(c, plain)) > 12 and c)(tint(boss, "beside_on")), "the tint")
+    print("    beside the board:", plain, tinted)
+    boss.drag(list(boss.px(beside)), [boss.px(beside)[0] + 90, boss.px(beside)[1]])
+    boss.shot("near") # (its taps done: cmd only queues)
+    assert "?2,2" in state(table, "kit/board")["pieces"], "confirmed by a drag"
+    boss.tap((0, 0)) # (where four empty cells meet: no tint there)
+    boss.shot("near")
+    assert "?2,2" in state(table, "kit/board")["pieces"], "confirmed by a tap where cells meet"
+    boss.tap("5,2", beside) # (another picked: let go)
+    boss.shot("near")
+    assert "?2,2" in state(table, "kit/board")["pieces"], "confirmed by the tap that let another go"
+    boss.tap(beside)
+    srv.wait("local/steps %d: moved to 2,3" % table)
+    until(lambda: max(abs(a - b) for a, b in zip(tint(boss, "beside_done"), plain)) < 6, "the tint gone")
+    boss.still("confirmed beside")
+    # (by a finger; a pan is none, nor the tap on a button)
+    bob.tap("7,7", "7,6", flip=True)
+    until(lambda: "?7,7" in state(table, "kit/board")["pieces"], "kitbob's laid")
+    bob.shot("beside_phone")
+    below = (0.5, -5.6)
+    p = list(bob.px(below))
+    bob.drag(p, [p[0] + 90, p[1] + 40])
+    bob.shot("near") # (its taps done: cmd only queues)
+    assert "?7,7" in state(table, "kit/board")["pieces"], "confirmed by a pan"
+    bob.tap((0, 0))
+    bob.shot("near")
+    assert "?7,7" in state(table, "kit/board")["pieces"], "confirmed by a finger where cells meet"
+    bob.tap("5,7", flip=True)
+    bob.tap(below)
+    bob.shot("near")
+    assert "?7,7" in state(table, "kit/board")["pieces"], "confirmed by the finger that let another go"
+    bob.tap(below)
+    srv.wait("local/steps %d: moved to 7,6" % table)
+    ok("a tap beside the board confirms, by mouse and finger; not off, not by a drag")
+    # (the own clock: its ring at the tick empties, to its player alone)
+    set_p(table, {"confirm_after": 48, "confirm_beside": False}, 1) # (the server's clock runs 8 times as fast)
+    srv.wait(log + "round 2")
+    srv.mark()
+    boss.tap("4,2", "4,3")
+    boss.wait(r"spy pieces .*P4,3\|\?4,2")
+    def ring(l):
+        return near(l, "4,3", (0x30, 0x34, 0x3c), 14 if l.touch else 70, l.touch, 12)
+    boss.shot("clock_full")
+    a = until(lambda: (lambda n: n > 5 and n)(ring(boss)), "the clock's ring, begun to empty")
+    assert ring(bob) == 0, "another's clock shown"
+    n_ = [a]
+    while not srv.text().count("moved to 4,3"):
+        n_.append(ring(boss))
+        boss.shot("clock_%d" % min(len(n_), 6))
+    print("    the ring's dark part as it empties:", n_)
+    n_ = [q for q in n_ if q] # (the last picture may be after its end)
+    assert n_ == sorted(n_) and n_[-1] > a + 150, "the ring does not empty"
+    boss.still("the clock is up")
+    until(lambda: ring(boss) == 0, "the ring gone")
+    # (none drawn but at its steps as it runs)
+    set_p(table, {"confirm_after": 80}, 1)
+    call("try_input", {"id": table, "input": "stop"})
+    call("try_input", {"id": table, "input": "start"})
+    boss.tap("4,2", "4,3")
+    boss.wait(r"spy pieces .*P4,3\|\?4,2")
+    boss.cmd("frames 40")
+    boss.mark()
+    boss.cmd("wait_log_absent 1000 never said")
+    n_ = int(boss.wait(r"not seen in 1000 ms, (\d+) frames drawn")[1])
+    print("    frames in a second of the clock:", n_)
+    assert n_ <= 2, n_ # (a step of its 60 is 1.3 s)
+    boss.tap("4,3") # (confirmed)
+    boss.still("confirmed before its time")
+    ok("confirm_after's clock at the tick: empties, to its player alone, no frames after")
+    # (taking back: the arrow over a tall piece)
+    call("try_input", {"id": table, "input": "stop"})
+    set_p(table, {"confirm": False, "confirm_after": 0, "take_back": True}, 1)
+    srv.mark()
+    call("try_input", {"id": table, "input": "start"})
+    srv.wait("kit/table %d: began" % table) # (its reset before the move)
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "5,2", "to": "5,3"}, "as": "kitboss"})
+    has("a pawn out of the way", "P5,3")
+    boss.cmd("frames 30")
+    a = near(boss, "5,3", (0x4a, 0x55, 0x68), 40, tol=12)
+    boss.shot("arrow_low")
+    call("try_input", {"id": table, "input": "stop"})
+    set_p(table, {"setup": "rnbqkbnr/pppppppp/8/8/8/8/PPPP1PPP/RNBQKBNR"}, 1)
+    srv.mark()
+    call("try_input", {"id": table, "input": "start"})
+    srv.wait("kit/table %d: began" % table) # (its reset before the move)
+    call("try_input", {"id": table, "input": "move", "value": {"piece": "5,1", "to": "5,2"}, "as": "kitboss"})
+    has("the king moved", "K5,2")
+    boss.cmd("frames 30")
+    b = near(boss, "5,2", (0x4a, 0x55, 0x68), 60, tol=12)
+    boss.shot("arrow_tall")
+    print("    the arrow's pixels on a pawn, on the king:", a, b)
+    assert b > 0.8 * a > 20, "the arrow in the piece"
+    ok("a take back's arrow lies over the piece it is for")
+    # (a hex board of light cells, a tap beside it)
+    call("stop")
+    call("delete", {"id": table})
+    table = placed("kit/part", {"size": [9.8, 0.3, 9], "color": "#d8c8a0"}, pos=AT)
+    add(table, "kit/board", {"grid": "hex", "setup": "1p1p1/p4p/7/8/9/8/7/P4P/1P1P1", "squares": "#f4ead0", "who": "owner",
+        "turn_ends": "done", "confirm": True, "confirm_beside": True, "confirm_after": 80})
+    army(table)
+    add(table, "local/spy")
+    add(table, "kit/table", {"mode": "all", "max_seats": 2, "settle": 0.1, "follow": "none"})
+    add(table, "local/steps")
+    set_p(ctl, {"frame": table})
+    srv.mark()
+    call("start")
+    call("try_input", {"id": table, "input": "start"})
+    srv.wait("kit/table %d: began" % table)
+    boss.cmd("frames 40")
+    bob.cmd("frames 40")
+    # (their seats as Play told them come, either way)
+    seats = {q["name"]: q["seat"] for q in state(table, "kit/table")["seats"]}
+    for n_, (l, name) in enumerate(((boss, "kitboss"), (bob, "kitbob")), 1):
+        side = seats[name]
+        to = side == 1 and "2,3" or "2,7"
+        p = [q for q in entity_pieces(boss) if q.startswith("1,2" if side == 1 else "1,8")][0]
+        call("try_input", {"id": table, "input": "move", "value": {"piece": p, "to": to},
+            "as": name})
+        until(lambda: re.search(re.escape(to) + r"[^;]*\|\?", state(table, "kit/board")["pieces"]), "laid")
+        l.cmd("frames 30")
+        l.shot("hex" + "_phone" * l.touch)
+        l.cmd(*(["tap 206 60", "frames 5"] if l.touch else
+            ["mouse_pos 60 300", "frames 2", "mouse_down left", "frames 2", "mouse_up left", "frames 5"]))
+        srv.wait("local/steps %d: moved to %s" % (table, to))
+    ok("a hex board: a tap beside it, by mouse and finger")
+    save_ids()
 else:
     # ---- 6. Hidden faces: never told
     boss = join("kitboss", "1280x800")
@@ -1770,7 +2068,7 @@ sys.exit(n != 1)
 PY
 export WESTON_X=$d
 FIRST=1
-for part in ${PARTS:-a b d e c}; do
+for part in ${PARTS:-a b d e f c}; do
 	if [ -z "$FIRST" ] || [ "$part" != a ]; then
 		# (part a's client is the one that asked for the token)
 		[ -n "$FIRST" ] && printf 'quit\n' >&3
@@ -1787,4 +2085,4 @@ for part in ${PARTS:-a b d e c}; do
 		fail "see above ($SL, the clients' logs in $t)"
 	[ "$part" = a ] && printf 'quit\n' >&3
 done
-echo "PASS: kit/board: moves by drag, tap and agent, rules, a restart, a bot's game, a hostile client, a wrong setup, hidden faces, hands of cards, dice, a board a seat, in a room ($t)"
+echo "PASS: kit/board: moves by drag, tap and agent, rules, a restart, a bot's game, a hostile client, a wrong setup, hidden faces, hands of cards, dice, who is ready, a tap beside, a board a seat, in a room ($t)"

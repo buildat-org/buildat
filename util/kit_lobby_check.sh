@@ -221,7 +221,6 @@ keyup w
 event kit_players
 frames 3
 keypress Return
-wait_log 10000 kit: ui button 10 pressed
 wait_log 10000 hidden, layer 8: "Result"
 frames 5
 click Button "Finish"

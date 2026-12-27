@@ -329,6 +329,15 @@ static const std::set<ss_> ENTITY_KEYS = {"id", "parent", "name", "kind",
 static const std::set<ss_> COMPONENT_KEYS = {"type", "version", "params",
 		"old_params", "overrides", "links"};
 
+// [KIT_DRAFT_TYPES] Whether two custom types' rows have the same files (not
+// an object: no type)
+static inline bool same_type(const json::Value &a, const json::Value &b)
+{
+	return a.is_object() == b.is_object() &&
+			jstr(a, "source") == jstr(b, "source") &&
+			jstr(a, "client") == jstr(b, "client");
+}
+
 struct Type
 {
 	json::Value decl;
@@ -387,6 +396,7 @@ struct Type
 	bool regions = false;
 	// Its client part, <name>.client.lua beside it ("" none)
 	ss_ client;
+	bool client_input = false; // [KIT_UI_PRESS_LOCAL] it names on_input
 	bool usable = false, owns_voxel = false;
 	// It provides the players' inventory (inventory = true)
 	bool inventory = false;
@@ -631,6 +641,8 @@ struct Peer
 	// [KIT_PLAYER_PARAMS] "kit:pparams" as last sent ("": none; "-" nothing
 	// sent yet: a joining client is told, what it had from elsewhere dropped)
 	ss_ pparams_sent = "-";
+	// [KIT_UI_PRESS_LOCAL] what of its session's "kit:ui_links" they were told
+	ss_ ui_links_sent = "-";
 	// [KIT_EDIT_MODE_FPS] kit:edit_state's keys as last sent (JSON): one the
 	// same again goes by name in "same", not again (about 100 KB a state
 	// in edit mode, the types' declarations most of it)
@@ -747,6 +759,9 @@ struct Change
 	// and its row before (not an object: there was none)
 	ss_ local_type;
 	json::Value local_before;
+	// [KIT_DRAFT_TYPES] a publish's custom types, in the same undo as its
+	// entities: each one's row before it (not an object: none)
+	sv_<std::pair<ss_, json::Value>> types;
 	// [CRAG_BEST_RESET] a clear_kept's instance (kept_id 0: none) and its
 	// kept state before
 	uint64_t kept_id = 0;

@@ -166,6 +166,129 @@ has id_b "Joined as erin"
 join id_a3 "linked Starport IDs: " BUILDAT_HEARTH_STARPORT=$tok_a
 has id_a3 "Joined as erin"
 echo "ok: a second Starport's ID linked beside the first, each joins"
+# The Starport's token says when it was made and when the ID logged in
+python3 -I - "$tok_a" <<'PY' || fail "a token without iat and auth_time"
+import base64, json, sys, time
+p = json.loads(base64.urlsafe_b64decode(sys.argv[1].split(".")[0] + "=="))
+assert abs(p["iat"] - time.time()) < 900 and p["exp"] == p["iat"] + 30 * 86400, p
+assert 0 <= p["iat"] - p["auth_time"] < 60, p
+PY
+# [ACCOUNTS_STEP_1] An account of an ID alone is asked for a token of that
+# ID's after a new login, and one with a password for that; an older
+# Starport's token goes by when it was made. And wrong TOTP codes wait, an
+# admin's own password is asked again, and a confirm is no other request's
+python3 -I - util "$AN" "$t/h/apps/hearth/starport_state.json" 2> "$t/again.err" <<'PY' ||
+import base64, hashlib, hmac, json, re, struct, sys, time
+sys.path.insert(0, sys.argv[1])
+from raw_client import Raw, strs
+l = next(iter(json.load(open(sys.argv[3])).values()))
+def token(sub, name, age_s=0, **claims): # claims: ages, in seconds
+    now = int(time.time())
+    p = base64.urlsafe_b64encode(json.dumps({"v": 1, "typ": "server",
+            "aud": l["id"], "listing": l["id"], "sub": sub, "name": name,
+            "exp": now + 30 * 86400 - age_s,
+            **{k: now - v for k, v in claims.items()}}).encode()).rstrip(b"=")
+    return (p + b"." + hmac.new(bytes.fromhex(l["secret"]),
+            b"buildat-token-1\n" + p, hashlib.sha256).hexdigest().encode()).decode()
+def login():
+    c = Raw(int(sys.argv[2]), join=None)
+    c.send("accounts:login", b"\1\2" + strs("", "", "", "") + b"\0" +
+            strs("", token("subonly", "idonly")) + b"\0\0")
+    r = c.result()
+    assert r[0] == "" and r[2] == "idonly", r
+    return c
+c = login()
+def totp(why): # refused, asking for the Starport ID and saying why; None: done
+    c.send("accounts:totp", b"\1" + strs("begin", ""))
+    if why is not None:
+        while "accounts:totp_result" not in [n for n, _ in c.got]:
+            c.read()
+        assert "accounts:confirm_ask" in [n for n, _ in c.got], "not asked"
+        d = c.wait("accounts:confirm_ask")
+        assert b"starport" in d and why.encode() in d, d
+    d = c.wait("accounts:totp_result")
+    assert (b"otpauth" in d) == (why is None), d
+totp("")
+c.confirm("somepassword")
+totp("not confirmed by a password")
+def by_id(why, *a, **k):
+    c.confirm(token("subonly", "idonly", *a, **k), "starport")
+    totp(why)
+by_id("too old", 1000)
+by_id("a time to come", -400)
+by_id("too old", iat=0, auth_time=1000)
+by_id("a time to come", iat=0, auth_time=-400)
+by_id("a time to come", iat=-400, auth_time=0)
+c.confirm(token("other", "other"), "starport")
+totp("not this account's")
+by_id(None)
+by_id(None, iat=-200, auth_time=-200) # (the clocks apart)
+by_id(None, iat=0, auth_time=800)
+by_id(None, 800)
+ASK = b"This asks for your password again: send accounts:confirm {"
+def confirm_asks():
+    c.got = [g for g in c.got if g[0] != "accounts:confirm_ask"]
+c.send("accounts:totp", b"\1" + strs("begin", ""))
+d = c.wait("accounts:totp_result")
+assert ASK + b'"starport"' in d, d
+c.confirm(token("subonly", "idonly"), "starport")
+c.send("accounts:unlink_starport", "elsewhere:1")
+assert b"No Starport ID" in c.wait("accounts:link_result")
+confirm_asks()
+totp("") # (the refused one's confirm is no other request's)
+# A wrong code of the key waits, the next one too, as a login's do
+def code(k):
+    h = hmac.new(k, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+    o = h[19] & 15
+    return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7fffffff) % 1000000)
+def coded(cmd, v):
+    c.send("accounts:totp", b"\1" + strs(cmd, v))
+    return c.wait("accounts:totp_result")
+def begin():
+    c.confirm(token("subonly", "idonly"), "starport")
+    key = re.search(rb"secret=([A-Z2-7]+)", coded("begin", "")).group(1)
+    return base64.b32decode(key + b"=" * (-len(key) % 8))
+key = begin()
+# The key is not another connection's, which was not asked
+c.s.close()
+time.sleep(0.5)
+c = login()
+for v in ("", code(key)):
+    d = coded("confirm", v)
+    assert b"Nothing to confirm: start again" in d and b"otpauth" not in d and \
+            d.endswith(b"\0"), d
+key = begin()
+for cmd in ("confirm", "off"):
+    d = coded(cmd, "000000" if code(key) != "000000" else "000001")
+    assert b"Too many" not in d and d.endswith(b"\0" if cmd == "confirm" else b"\1"), d
+    d = coded(cmd, code(key))
+    assert b"Too many failed attempts: try again in" in d, d
+    if cmd == "confirm":
+        while b"Too many" in d:
+            time.sleep(0.5)
+            d = coded(cmd, code(key))
+        assert d.endswith(b"\1"), d
+# An admin's own password by the admin request
+for _ in range(20): # (the address waits for the codes above)
+    a = Raw(int(sys.argv[2]), join=None)
+    a.login("admin", "adminpass1")
+    r = a.result()
+    if "Too many" not in r[0]:
+        break
+    time.sleep(0.5)
+assert r[0] == "", r
+def password(name, pw):
+    a.send("accounts:admin", b"\1" + strs("password", name, pw) + b"\0")
+    return a.wait("accounts:admin_result")
+d = password("admin", "adminpass2")
+assert ASK + b'"password"' in d, d
+assert ASK not in password("erin", "erinpass123") # (another's: not asked)
+a.confirm("adminpass1")
+d = password("admin", "adminpass1")
+assert ASK not in d, d
+PY
+	fail "an ID's account asked again: $(tail -1 "$t/again.err") ($t/again.err, $t/h2.log)"
+echo "ok: an ID's own account is asked for a new login of it before TOTP's setup, by the token's auth_time or an older one's age; wrong codes wait; an admin's own password is asked again; a refused request keeps no confirm; a TOTP key's first code is taken on the connection it was given to"
 join ban "admin script: done" BUILDAT_HEARTH_NAME=admin BUILDAT_HEARTH_PASSWORD=adminpass1 \
 	BUILDAT_HEARTH_ADMIN="ban erin on"
 has ban "admin result: erin was banned"

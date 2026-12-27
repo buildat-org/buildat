@@ -2157,9 +2157,9 @@
 			comp = i;
 			// [KIT_AIRSHIPS_2] a pause menu's item (kit/pause_menu_action);
 			// [KIT_SCENE_PACKAGES] a list's row
-			const ss_ kind = jstr(t.decl.get("ui"), "kind");
+			const ss_ kind = ui_kind(it->second.comps[i]);
 			list = kind == "list";
-			button = (kind == "button" || kind == "menu" || list) &&
+			button = (kind == "button" || kind == "menu" || kind == "cover" || list) &&
 					t.handlers.count("on_ui");
 		}
 		if(!button)
@@ -2184,8 +2184,7 @@
 				row ? cs(", row "+itos(row)) : "");
 		// [KIT_PLAYTEST_REC] a press, a pause menu action's as "menu"
 		if(Rec *rc = down ? rec_of(peer) : nullptr){
-			const ss_ kind = jstr(m_types[it->second.comps[comp].type].decl.get(
-					"ui"), "kind");
+			const ss_ kind = jstr(ui_of(it->second.comps[comp]), "kind");
 			json::Value ev = json::object();
 			ev.set("kind", "event");
 			ev.set("what", kind == "menu" ? "menu" : "ui");
@@ -2406,6 +2405,7 @@
 		}
 		m_peer_session.erase(old.info.id);
 		m_tools_back.erase(old.info.id);
+		m_draft_parts.erase(old.info.id);
 		if(id && guest)
 			drop_guest(name);
 	}
@@ -2600,7 +2600,7 @@
 		if(join){
 			joined(peer);
 			send_all_mine(peer);
-			p.pparams_sent = "-"; // [KIT_PLAYER_PARAMS]
+			p.pparams_sent = p.ui_links_sent = "-"; // [KIT_PLAYER_PARAMS]
 		}
 		if(m_open_tools && can_edit_u(peer)){
 			m_open_tools = false;

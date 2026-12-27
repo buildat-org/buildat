@@ -1600,6 +1600,7 @@
 		sv_<Row> change;
 		for(size_t i : order_of(change_in))
 			change.push_back(Row{change_in[i].first, change_in[i].second});
+		m_ui_presses[m_active].scanned = 0;
 		// [KIT_SESSIONS_1] a draft's, for its Publish
 		if(in_draft())
 			for(const auto &c : change)
@@ -2104,6 +2105,20 @@
 		swap(m_projectiles, c.projectiles);
 	}
 
+	void Module::swap_types(TypeTable &t)
+	{
+		using std::swap;
+		swap(m_sources, t.sources);
+		swap(m_types, t.types);
+		swap(m_local_types, t.local_types);
+		swap(m_palette, t.palette);
+		swap(m_player_types, t.player_types);
+		swap(m_types_sent, t.types_sent);
+		swap(m_types_gen, t.types_gen);
+		swap(m_box, t.box);
+		swap(m_box_n, t.box_n);
+	}
+
 	// The members the session's (0: the default round's) from here on
 	void Module::enter_session(uint64_t id)
 	{
@@ -2114,6 +2129,13 @@
 		swap_ctx(stash_of(m_active));
 		swap_ctx(stash_of(id));
 		m_active = id;
+		// [KIT_DRAFT_TYPES]
+		const uint64_t types_of = id && m_sessions[id]->own_types ? id : 0;
+		if(types_of == m_types_of)
+			return;
+		for(uint64_t t : {m_types_of, types_of})
+			swap_types(t ? *m_sessions[t]->own_types : m_game_types);
+		m_types_of = types_of;
 	}
 
 	// [KIT_BROADCAST_SESSION] f in the default session's scope and then in
@@ -2128,6 +2150,118 @@
 			SessionScope sc(*this, id);
 			f();
 		}
+	}
+
+	// [KIT_DRAFT_TYPES] f in each session whose types are those at hand
+	void Module::each_type_session(const std::function<void()> &f)
+	{
+		const uint64_t of = m_types_of;
+		each_session([&]{
+			if(m_types_of == of)
+				f();
+		});
+	}
+
+	// f with each type table there is but the one at hand
+	void Module::each_other_types(const std::function<void()> &f)
+	{
+		const uint64_t of = m_types_of;
+		each_session([&]{
+			if(m_types_of != of && m_types_of == m_active)
+				f();
+		});
+	}
+
+	// The draft at hand its own types from here on: the game's as they are
+	// and a box of their own. False with why when it gets none
+	bool Module::own_types_make(ss_ &why)
+	{
+		if(m_types_of)
+			return true;
+		const int64_t t0 = interface::os::time_us();
+		up_<TypeTable> t(new TypeTable());
+		t->sources = m_sources;
+		t->types = m_types;
+		t->local_types = m_local_types;
+		t->palette = m_palette;
+		t->player_types = m_player_types;
+		TypeTable &own = *t;
+		for(SlicedBuild &b : m_sliced) // (again from their start in the new box)
+			if(b.session == m_active)
+				build_drop_box(b);
+		m_sessions[m_active]->own_types = std::move(t);
+		swap_types(m_game_types);
+		swap_types(own);
+		m_types_of = m_active;
+		if(start_box(why)){
+			log_i(MODULE, "Draft %s has types of its own: %zu, their box in "
+					"%.1f ms (%s)", cs(itos(m_active)), m_sources.size(),
+					(interface::os::time_us() - t0) / 1e3,
+					cs(m_box->engine_name()));
+			return true;
+		}
+		why = "no box for the draft's own types: "+why;
+		swap_types(own);
+		swap_types(m_game_types);
+		m_types_of = 0;
+		m_sessions[m_active]->own_types.reset();
+		return false;
+	}
+
+	// The draft at hand on the game's types again, as its entities and clients
+	// are told
+	void Module::own_types_drop()
+	{
+		GameSession *gs = active_session();
+		if(!gs || !gs->own_types)
+			return;
+		for(auto &b : gs->own_types->base){
+			auto gi = m_game_types.local_types.find(b.first);
+			auto lt = m_local_types.find(b.first);
+			const json::Value row = gi == m_game_types.local_types.end() ?
+					json::Value() : gi->second;
+			if(!same_type(row, lt == m_local_types.end() ? json::Value() :
+					lt->second) && swap_local(b.first, row, false).empty())
+				local_swapped(b.first, row);
+		}
+		SessionScope sc(*this, 0);
+		gs->own_types.reset();
+	}
+
+	// The custom types whose files a draft has other than the game had as it
+	// first changed them (who put one is no difference)
+	sv_<ss_> Module::type_changes(const GameSession &gs)
+	{
+		sv_<ss_> out;
+		if(!gs.own_types)
+			return out;
+		SessionScope sc(*this, gs.id);
+		for(auto &b : gs.own_types->base){
+			auto lt = m_local_types.find(b.first);
+			if(!same_type(b.second, lt == m_local_types.end() ? json::Value() :
+					lt->second))
+				out.push_back(b.first);
+		}
+		std::sort(out.begin(), out.end());
+		return out;
+	}
+
+	// Those of them the game has changed since too, and by whom
+	json::Value Module::type_clashes(const GameSession &gs)
+	{
+		json::Value out = json::array();
+		for(const ss_ &t : type_changes(gs)){
+			SessionScope sc(*this, gs.id);
+			auto lt = m_local_types.find(t);
+			auto gi = m_game_types.local_types.find(t);
+			const json::Value now = gi == m_game_types.local_types.end() ?
+					json::Value() : gi->second;
+			if(!same_type(now, gs.own_types->base[t]) && !same_type(now,
+					lt == m_local_types.end() ? json::Value() : lt->second))
+				out.append(t+(now.is_object() ? " (changed by "+
+						jstr(now, "by")+")" : ss_(" (deleted)")));
+		}
+		return out;
 	}
 
 	// The editor state to every session's peers: the server's palette,
@@ -2429,6 +2563,9 @@
 				pos[k] = pi->second.pos[k];
 			if(!to && pi->second.editing)
 				m_tools_back.insert(peer);
+			if(m_types_of)
+				for(auto &b : m_sessions[from]->own_types->base)
+					m_draft_parts[peer].insert(b.first);
 			// [KIT_CTF] Waiting to respawn (on_signal) there, they wait no
 			// more: back in that round later, they are alive at their max
 			const uint64_t pid = pi->second.player;
@@ -2610,6 +2747,7 @@
 		const size_t comp = s.maker_comp;
 		log_i(MODULE, "Session %s ended%s", cs(itos(id)),
 				by.empty() ? "" : cs(" by "+by));
+		m_ui_presses.erase(id);
 		m_sessions.erase(it);
 		save_sessions();
 		if(tell && maker && m_entities.count(maker)){
@@ -3264,15 +3402,38 @@
 
 	// Publish: the entities the draft's edits changed, as the draft has
 	// them, into the default's composition (one edit, one undo), and the
-	// cells its builds and edits wrote into the start, as live edits. The
-	// draft goes on, its edits published
-	void Module::publish(Peer &p, const std::function<void(const ss_&)> &refuse)
+	// cells its builds and edits wrote into the start, as live edits;
+	// [KIT_DRAFT_TYPES] with the entities the custom types it changed, all or
+	// nothing: one changed in the game meanwhile too refuses it (anyway: the
+	// draft's put over that), one it deleted stays while the game uses it. The
+	// draft goes on, its edits published, on the game's types
+	void Module::publish(Peer &p, bool anyway,
+			const std::function<void(const ss_&)> &refuse)
 	{
 		GameSession *s = active_session();
 		if(!s || !s->draft)
 			return refuse("not in a draft");
 		const ss_ name = p.name;
-		sv_<std::pair<uint64_t, json::Value>> change;
+		const size_t peer = m_edit_peer;
+		TypeRows types, types_was;
+		std::set<ss_> named;
+		ss_ why;
+		for(const ss_ &t : type_changes(*s)){
+			auto lt = m_local_types.find(t);
+			types.push_back({t, lt == m_local_types.end() ? json::Value() :
+					lt->second});
+			named.insert(t);
+		}
+		// (the editor asks; agent_publish() has)
+		const json::Value clashes = type_clashes(*s);
+		if(clashes.size() && !anyway){
+			log_i(MODULE, "%s's publish of draft %s waits: %s", cs(name),
+					cs(itos(m_active)), cs(clashes.stringify()));
+			network::send(m_server, peer, "kit:publish_clash",
+					clashes.stringify());
+			return;
+		}
+		EntityRows change;
 		for(uint64_t id : s->touched){
 			auto it = m_entities.find(id);
 			change.push_back(std::make_pair(id, it == m_entities.end() ||
@@ -3311,6 +3472,15 @@
 				}
 			}
 		});
+		// (before anything else, as they may not load; the entities on them
+		// as they were, for the undo)
+		std::map<uint64_t, json::Value> rows;
+		if(!types.empty()){
+			SessionScope sc(*this, 0);
+			rows = rows_on(named);
+			if(!types_in(types, change, types_was, why))
+				return refuse(why);
+		}
 		for(auto &sec : m_marks)
 			m_marks_dirty.insert(sec.first);
 		m_marks.clear();
@@ -3323,12 +3493,32 @@
 			commit(change, &m_undo[name]);
 			world_check(name);
 		}
+		if(!types.empty()){
+			const ss_ kept = types_out(types, types_was);
+			if(!kept.empty())
+				tell(peer, kept);
+			std::deque<Change> &u = m_undo[name];
+			if(change.empty())
+				u.push_back(Change());
+			u.back().types = types_was;
+			undo_rows(rows, named, u.back().before);
+			while(u.size() > UNDO_MAX)
+				u.pop_front();
+		}
+		{
+			SessionScope in(*this, id);
+			own_types_drop();
+		}
+		if(!types.empty())
+			send_state_all();
 		for(const Write &w : cells)
 			m_start_writes.push_back(w);
-		log_i(MODULE, "%s publishes draft %s: %zu entities, %zu cells%s",
-				cs(name), cs(itos(id)), change.size(), cells.size(),
+		log_i(MODULE, "%s publishes draft %s: %zu entities, %zu cells, %zu "
+				"types%s", cs(name), cs(itos(id)), change.size(), cells.size(),
+				types_was.size(),
 				unknown ? cs(", "+itos(unknown)+" not read") : "");
 		history(name, "published draft "+itos(id)+": "+itos(change.size())+
-				" entities, "+itos(cells.size())+" cells");
+				" entities, "+itos(cells.size())+" cells"+(types.empty() ? "" :
+				", "+itos(types_was.size())+" custom types"));
 	}
 // vim: set noet ts=4 sw=4:

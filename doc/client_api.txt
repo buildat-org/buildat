@@ -171,6 +171,9 @@ buildat.decompress(data, format) -> data, bytes_consumed
 buildat.send_packet(name, data)
 - A name is at most 128 bytes, and one connection sends at most 1024
   different ones: an error past either. What varies goes in the data.
+- [ACCOUNTS_STEP_1] "accounts:" and "starport:" packets are the login page's
+  (accounts/accounts.lua, server_api.txt) and "core:" ones the client's: for
+  any other code this and sub_packet() log it once and return false and why.
 buildat.sub_packet(name, function(data) [, frame_s])
 - [CLIENT_IDLE_FRAMES] Each packet with a handler brings a frame (under
   buildat.idle(true)); with frame_s, at most one in frame_s seconds for
@@ -1324,7 +1327,13 @@ What is refused, and why:
 - A UIElement's priority above 999: the client's own dialogs are drawn over
   every script's element. RemoveAllChildren() leaves the client's own
   elements (named "__trusted..."), their color reads as white, and a
-  client's secret field reads "" and keeps its name ([TRUST_COLOR]).
+  client's secret field, its textElement too, reads "" and keeps its name,
+  its styles and its place ([TRUST_COLOR]). So does a field on
+  accounts.lua's pages that ask for a password or show a token or a TOTP
+  key ([ACCOUNTS_STEP_1]); while a password's is shown, or another has the
+  focus, a script hears only the keys that move or finish (arrows, Tab,
+  Return, Escape...) and the release of a key it heard pressed, and gives
+  the focus to no other text field.
 - A property whose Urho3D type is a const reference has no setter (see the
   replicate section below); where it matters the class's own setter function
   is exposed instead
@@ -1432,11 +1441,42 @@ LineEdit.childOffset
   scroll bar beside a multi-line field keeps in step with it by this
   ([KIT_AGENT_FEEDBACK_1117]: Kit's comments field).
 
+LineEdit.tabSpaces, LineEdit:GetCharsShown() -> IntVector2
+- For a code field ([KIT_TYPE_EDITOR]). tabSpaces over 0 (16 at most): in a
+  multi-line field Tab indents to the next column of that many, Shift+Tab
+  takes the indent away, the selected lines' where there are several, and
+  Ctrl+Tab moves the focus. 0, the default: Tab moves the focus.
+- GetCharsShown: the characters in sight in a multi-line field, the first
+  (x) and the one after the last (y): the ones worth colouring.
+
+Text:AddColorRange(start, length, color), Text:ClearColorRanges()
+- Characters start (from 0) to start + length - 1 in a colour of their own.
+  The ranges are given in the text's order, none over another; one past the
+  text's end is left out. Setting another text or ClearColorRanges() removes
+  them. The text is not laid out again, so they can change at each scroll.
+
 magic.ui.focusElement, Text.selectionStart, Text.selectionLength
 - The focus reads as what it is when its class is whitelisted, as GetChild's
   children do: a field as a LineEdit, with its cursorPosition and
   textElement. A Text's selection is read-only; uistack's scan prints a
   focused field's "cursor N selection S+L" ([TEXT_KEYS]).
+
+magic.ui:GetTopElementAt(x, y) -> element, or nil
+- What a click at the window's pixel x, y would go to: the root's child
+  holding the enabled element there (a window, a dialog, a HUD's button);
+  nil: none, the click is the view's. An element not enabled (a UIElement's,
+  a Text's and a BorderImage's default) is not hit.
+
+Drawable.lightMask, Drawable.shadowMask
+- 32 bits each, as a number (0 to 4294967295, all set by default). A light
+  lights a drawable when their lightMasks share a bit (a light is a Drawable
+  too); a drawable casts shadows for the lights whose lightMask shares a bit
+  with its shadowMask.
+
+Camera.viewOverrideFlags, Viewport.drawDebug
+- What a second view leaves out: magic.VO_DISABLE_SHADOWS and the other VO_
+  flags, or'ed (0, the default: nothing); drawDebug = false leaves the
+  scene's DebugRenderer out of a viewport (true by default).
 
 XMLFile:GetRoot([name]) -> XMLElement, XMLFile:ToString([indentation])
 - An app's own XML, read: the file comes out of the resource cache like any
@@ -1914,6 +1954,11 @@ The Starport side of the client (client/core/starport): the server
 lists, the Starport ID and its settings, in the client's own dialogs. Its
 safe interface:
 
+(id_token_here, take_id_join, forget_id_here and set_web_starports sign the
+user in with their ID: of what a server sends, the login page,
+accounts/accounts.lua, alone has them ([ACCOUNTS_STEP_1]); an app's or a Kit
+type's client code gets nil.)
+
 fetch(cb [, ask]) -> cb(rows, info)
 - The merged list of the Starports in the settings, through the filters;
   info {hidden, unasked, errors}. Without ask, a Starport whose host the
@@ -1921,10 +1966,11 @@ fetch(cb [, ask]) -> cb(rows, info)
   default Starport counts as accepted while the client is on no server.
 group(servers [, fleet_id]) -> fleet, pool and server rows
 direct_connect_allowed() -> bool, whether a typed address may be joined
-id_token_here(cb [, rename_reason]) -> cb(token) or cb(nil, why)
+id_token_here(cb [, rename_reason [, again]]) -> cb(token) or cb(nil, why)
 - A token for the server this client is on, from the Starport ID of a
   Starport that lists it; the name used there is asked in the client's own
-  dialog. A token given marks the server ([ID_AUTO_JOIN]).
+  dialog. A token given marks the server ([ID_AUTO_JOIN]). again: the ID
+  logs in to its Starport once more first.
 id_used_here() -> bool
 - Whether this client got an ID's token for the server it is on, and the
   mark is still there: accounts then signs in with the ID by itself.
@@ -2041,6 +2087,10 @@ wants_clicks(window)
 clicks_wanted() -> bool
 - Whether such a window is up: a game with a mouse look of its own leaves
   the pointer to it (skeldat).
+dropdown_up() -> bool
+- Whether a dropdown's popup is up at this moment. dropdown_open() is as of
+  the last Update, and a press since may have opened one: a screen that is
+  rebuilt under it asks this first, as the rebuild closes it.
 dim_behind(window, name)
 - [UI_MODAL_DIM] The rest of the screen shaded black (alpha 0.4) under a
   Window the user is not to click off: a dialog, a context menu, a pause
@@ -2785,7 +2835,7 @@ magic.C_BOTTOMLEFT:
 magic.C_BOTTOMRIGHT: 
 magic.C_TOPLEFT: 
 magic.C_TOPRIGHT: 
-magic.Camera: WorldToScreenPoint, aspectRatio, farClip, fov, nearClip, orthoSize, orthographic, zoom
+magic.Camera: WorldToScreenPoint, aspectRatio, farClip, fov, nearClip, orthoSize, orthographic, viewOverrideFlags, zoom
 magic.CascadeParameters: 
 magic.CheckBox: checked
 magic.CollisionShape: SetBox, SetCapsule, SetCone, SetCylinder, SetSphere, SetStaticPlane
@@ -2823,7 +2873,7 @@ magic.DRAWABLE_GEOMETRY2D:
 magic.DRAWABLE_LIGHT: 
 magic.DRAWABLE_ZONE: 
 magic.DebugRenderer: AddBoundingBox, AddCircle, AddCross, AddLine, AddNode, AddSphere, AddTriangle, SetLineAntiAlias, SetView
-magic.Drawable: castShadows, drawDistance, worldBoundingBox
+magic.Drawable: castShadows, drawDistance, lightMask, shadowMask, worldBoundingBox
 magic.Drawable2D: layer, orderInLayer
 magic.DropDownList: AddItem, GetItem, InsertItem, RemoveAllItems, RemoveItem, SetSelection, listView, numItems, placeholder, placeholderText, resizePopup, selectedItem, selection
 magic.ELEMENT_BLENDINDICES: 
@@ -3056,7 +3106,7 @@ magic.LT_INVALID:
 magic.LT_OBJECT_GROUP: 
 magic.LT_TILE_LAYER: 
 magic.Light: brightness, color, fadeDistance, fov, lightType, rampTexture, range, shadowBias, shadowCascade, shadowIntensity, specularIntensity
-magic.LineEdit: childOffset, clipBorder, cursor, cursorPosition, echoCharacter, editable, maxLength, multiLine, text, textCopyable, textElement, textSelectable
+magic.LineEdit: GetCharsShown, childOffset, clipBorder, cursor, cursorPosition, echoCharacter, editable, maxLength, multiLine, tabSpaces, text, textCopyable, textElement, textSelectable
 magic.ListView: AddItem, AddSelection, ChangeSelection, ClearSelection, Expand, FindItem, GetItem, InsertItem, IsExpanded, IsSelected, RemoveAllItems, RemoveItem, RemoveSelection, SetSelection, ToggleExpand, ToggleSelection, baseIndent, clearSelectionOnDefocus, hierarchyMode, highlightMode, multiselect, numItems, selectOnClickEnd, selectedItem, selection
 magic.MASK_COLOR: 
 magic.MASK_NORMAL: 
@@ -3481,7 +3531,7 @@ magic.TU_NORMALBUFFER:
 magic.TU_SPECULAR: 
 magic.Technique: 
 magic.Terrain: GetHeight, SetCastShadows, SetHeightMap, SetOccluder, SetSpacing, drawDistance, lodBias, material, maxLodLevels, patchSize, smoothing
-magic.Text: AddBoldRange, ClearSelection, SetColor, SetFontSize, SetHoverColor, SetSelection, SetSelectionColor, SetTextAlignment, SetTextEffect, SetWordwrap, effectColor, selectionLength, selectionStart, text
+magic.Text: AddBoldRange, AddColorRange, ClearColorRanges, ClearSelection, SetColor, SetFontSize, SetHoverColor, SetSelection, SetSelectionColor, SetTextAlignment, SetTextEffect, SetWordwrap, effectColor, selectionLength, selectionStart, text
 magic.Text3D: SetAlignment, SetColor, SetFont, SetTextAlignment, effectColor, effectStrokeThickness, faceCameraMode, fixedScreenSize, fontSize, height, material, opacity, text, textEffect, width, wordwrap
 magic.Texture: SetNumLevels, filterMode, height, width
 magic.Texture2D: GetRenderSurface, SetData, SetSize, new
@@ -3489,7 +3539,7 @@ magic.Texture2DArray: SetData, SetLayers, new
 magic.TextureCube: GetRenderSurface, SetData, SetSize, new
 magic.Time: GetElapsedTime, frameNumber, timeStep
 magic.ToolTip: delay
-magic.UI: GetScale, SetClipboardText, SetFocusElement, SetUseSystemClipboard, focusElement, root, scale
+magic.UI: GetScale, GetTopElementAt, SetClipboardText, SetFocusElement, SetUseSystemClipboard, focusElement, root, scale
 magic.UIElement: CreateChild, GetCaret, GetChild, GetName, GetNumChildren, GetText, GetTypeName, GetVar, HasFocus, HasRecursiveFocus, IsCaretOnLastRow, IsDrawnOver, IsMultiLine, Remove, RemoveAllChildren, RemoveChild, SetAlignment, SetFixedHeight, SetFixedSize, SetFixedWidth, SetFocus, SetFocusMode, SetFont, SetLayout, SetName, SetPosition, SetStyle, SetStyleAuto, SetText, SetVar, SetVisible, WheelTakenAt, ar, br, bringToFront, clipChildren, color, defaultStyle, enabled, fixedHeight, fixedSize, fixedWidth, height, horizontalAlignment, maxHeight, maxWidth, minHeight, minSize, minWidth, opacity, position, priority, screenPosition, selected, size, t, verticalAlignment, visible, width
 magic.UnsubscribeFromEvent: 
 magic.VAR_BOOL: 
@@ -3530,7 +3580,7 @@ magic.Vector4: DotProduct, Length, w, x, y, z
 magic.VectorBuffer: Clear, GetSize, ReadFloat, ReadInt, ReadString, ReadVector3, WriteFloat, WriteShort, eof, new, size
 magic.VertexBuffer: SetData, SetShadowed, SetSize, elementMask, new, vertexCount, vertexSize
 magic.View3D: GetViewport, QueueUpdate, SetView, autoUpdate, format
-magic.Viewport: GetCamera, GetScene, SetRect, new, rect, renderPath
+magic.Viewport: GetCamera, GetScene, SetRect, drawDebug, new, rect, renderPath
 magic.WM_CLAMP: 
 magic.WM_LOOP: 
 magic.WM_ONCE: 
@@ -3546,7 +3596,7 @@ extension.jam: editor, play, song
 extension.launch_console: show
 extension.pause_menu: new
 extension.serverlist: fetch, refresh, servers
-extension.ui_utils: add_paged, bind_button_menu, check_setting, clicks_wanted, close_button, close_dropdowns, close_glyph, close_notification, copy, db_text, dim_behind, dropdown, dropdown_open, dropdown_set, format_bytes, join_screen, keyboard_columns, keyboard_page, list_view, load_screen, menu_button, mouse_look, mouse_look_escape, mouse_look_move, mouse_look_paused, page_dir, page_step, rgb, scan_pixels, scan_ui, selectable, server_list, set_in_game, settings_form, show_confirm_dialog, show_dead_server, show_message_dialog, show_notice, show_notification, vertical_menu, wants_clicks
+extension.ui_utils: add_paged, bind_button_menu, check_setting, clicks_wanted, close_button, close_dropdowns, close_glyph, close_notification, copy, db_text, dim_behind, dropdown, dropdown_open, dropdown_set, dropdown_up, format_bytes, join_screen, keyboard_columns, keyboard_page, list_view, load_screen, menu_button, mouse_look, mouse_look_escape, mouse_look_move, mouse_look_paused, page_dir, page_step, rgb, scan_pixels, scan_ui, selectable, server_list, set_in_game, settings_form, show_confirm_dialog, show_dead_server, show_message_dialog, show_notice, show_notification, vertical_menu, wants_clicks
 extension.weave: design, from_name, image, mutate, name, pack, params, preset, presets, random, self_check, texture, unpack
 ---- end of the generated listing ----
 

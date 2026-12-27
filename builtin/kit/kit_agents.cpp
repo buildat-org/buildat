@@ -143,9 +143,13 @@ namespace kit {
 				"effects), what you can and cannot see of it; read it before "
 				"changing a look. topic \"music\": kit/music and the song format "
 				"(jam1), every line and parameter; read it before writing a "
-				"song.",
+				"song. topic \"tools\": every tool of this server's that you may "
+				"call, as they are now (it may have got some since you "
+				"connected), each one's arguments and what it does; with tool, "
+				"one of them whole.",
 				R"J({"type": "object", "properties": {"topic": {"type": "string",
-				"enum": ["visuals", "music"], "description": "None: the main guide"}}})J", ""},
+				"enum": ["visuals", "music", "tools"], "description": "None: the main guide"},
+				"tool": {"type": "string", "description": "topic tools: this one's whole description and schema"}}})J", ""},
 			{"analyze_music", "=music", "Your ears for music: renders a song "
 				"on the server and measures it, since you cannot listen. It "
 				"renders the whole play order plus 0.1 s past the loop's join, "
@@ -293,7 +297,11 @@ namespace kit {
 				"{drag: [x0, y0, x1, y1], seconds, width, height}: a finger "
 				"down, moved and lifted in seconds (0.05 to 4, 0.3 unless "
 				"given: a swipe), for the client part whose on_press takes it "
-				"(none: nothing; it turns no camera, scrolls no list). At most "
+				"(none: nothing; it turns no camera, scrolls no list); {chat: "
+				"text}: a line in the server's chat as your body (\"<you>'s "
+				"agent\"), read by everyone in it, whatever their game, scene or "
+				"draft; under your own mute and level, 400 bytes, 5 at once and "
+				"then one a second, all your bodies together. At most "
 				"6 s of keys, waits and drags, each new screen size 0.3 s of "
 				"them (for client parts to redraw; the first before the steps), "
 				"4 pictures. "
@@ -309,7 +317,20 @@ namespace kit {
 				"step, t and what it hit (pressed: a button's id; part: the id "
 				"of the entity whose client part took it, by handler, and "
 				"cancelled: why, for a press ended otherwise; used: an "
-				"entity's id; refused: why; ui: other UI; nothing; error). An "
+				"entity's id; refused: why; ui: other UI; nothing; error), and "
+				"drawn: for each step that takes time, the frames the server's "
+				"camera drew in it (its own client, 20 a second at most, not a "
+				"player's phone; but a client draws only when something asks, so "
+				"a game that rests here at 0 rests there too), and by: what asked, "
+				"in how many of them: \"entity <id>\" (its look, or its client "
+				"part's on_update not answering false), \"part <type>\" (its own "
+				"Update handler or particles: every frame), body (a body stepped: "
+				"every frame), change (input, a packet or a state, drawn on for "
+				"0.3 s), ui (a clock, a blink), sky, players, movers (a track that "
+				"moves), controls (a flash, a glitch), effects, hands, camera, "
+				"picture, tap, loading (seconds after a scene or another body), "
+				"kit (else Kit's), other (a part's own redraw, a step's own "
+				"command, one each 5 s); of more than 8 the first 7 and others. An "
 				"output emitted again is one entry: count, the "
 				"first value and t, last_value and last_t; mute: outputs left "
 				"out (\"<output>\" or \"<id>:<output>\", up to 16; muted: how "
@@ -320,7 +341,7 @@ namespace kit {
 				"body": {"type": "integer", "minimum": 1, "maximum": 4,
 					"description": "Which body of yours plays, 1 unless given"},
 				"steps": {"type": "array", "maxItems": 16, "items": {"type": "object",
-					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height; drag, seconds, width, height",
+					"description": "One of: keys...; press, row; try_input; wait; picture, width, height; tap, width, height; drag, seconds, width, height; chat",
 					"properties": {
 					"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 					"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -338,6 +359,7 @@ namespace kit {
 						"maxItems": 2, "description": "[x, y]: pixels from the top left"},
 					"drag": {"type": "array", "items": {"type": "number"}, "minItems": 4,
 						"maxItems": 4, "description": "[x0, y0, x1, y1]: pixels, from and to"},
+					"chat": {"type": "string", "description": "A line in the server's chat"},
 					"width": {"type": "integer"}, "height": {"type": "integer"}}}},
 				"keys": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
 				"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 4},
@@ -800,7 +822,9 @@ namespace kit {
 				"source": {"type": "string", "description":
 					"The type's file, 64 KiB at most"},
 				"client": {"type": "string", "description":
-					"Its client part, 32 KiB at most (left out: kept as it is; \"\": none)"}},
+					"Its client part, 32 KiB at most (left out: kept as it is; \"\": none)"},
+				"check": {"type": "boolean", "description":
+					"Only tried (syntax, load), nothing changed or saved"}},
 				"required": ["name", "source"]})J", ""},
 			// [KIT_AGENT_FEEDBACK_1117] 1 (type_edits())
 			{"edit_type", "type_edit", "Changes a custom type in place: each "
@@ -808,7 +832,8 @@ namespace kit {
 				"type's source or (client: true) its client part; each find must "
 				"be there exactly once at its turn, else nothing is changed and "
 				"the answer names the edit. Then the type is put as put_type "
-				"puts it (its checks, loaded at once, one undo; not in a draft). "
+				"puts it (its checks, loaded at once, one undo; in a draft: there "
+				"only, until publish). "
 				"get_type reads the files.",
 				R"J({"type": "object", "properties": {
 				"name": {"type": "string", "description": "local/<name> or <name>"},
@@ -818,11 +843,13 @@ namespace kit {
 					"replace": {"type": "string"},
 					"client": {"type": "boolean", "description":
 						"In its client part (the source unless given)"}},
-					"required": ["find", "replace"]}}},
+					"required": ["find", "replace"]}},
+				"check": {"type": "boolean", "description":
+					"Only tried (syntax, load), nothing changed or saved"}},
 				"required": ["name", "edits"]})J", ""},
 			{"delete_type", "type_delete", "Deletes a custom type nothing uses "
-				"(no entity, prefab or round's start has it). One undo; not in a "
-				"draft.",
+				"(no entity, prefab or round's start has it). One undo; in a "
+				"draft: there only, until publish.",
 				R"J({"type": "object", "properties": {"name": {"type": "string"}},
 				"required": ["name"]})J", ""},
 			{"new_scene", "new_scene", "Makes a scene (letters, digits and _) "
@@ -864,9 +891,12 @@ namespace kit {
 			{"undo", "undo", "Takes back your last edit (yours only).",
 				R"J({"type": "object", "properties": {}})J", ""},
 			// [KIT_AGENT_NEXT_2] 4 (agent_batch())
-			{"batch", "batch", "Many edits in one call, all or nothing, one "
+			{"batch", "batch", "Many edits in one call, one "
 				"undo: ops [{tool, args}] (64 at most), each as that tool alone "
-				"would do it, in order. Tools: place, place_prefab, set_param, "
+				"would do it, in order. One op alone: any tool of this server's, "
+				"in your own list or not (get_guide topic \"tools\" lists them), "
+				"called and answered as itself, and as whole as that tool is. "
+				"More, all or nothing: place, place_prefab, set_param, "
 				"link, unlink, delete, move, rename, set_comments, "
 				"add_component, remove_component, set_parent, duplicate, "
 				"set_voxels, edit_voxels, edit_terrain. Every op is checked "
@@ -898,15 +928,20 @@ namespace kit {
 				R"J({"type": "object", "properties": {}})J", ""},
 			{"publish", "publish", "In your draft: writes it over the game's "
 				"start, as the editor's Publish does: the entities you changed "
-				"as the draft has them and the voxels you set, one edit (undo "
-				"in the main round takes it back); the draft goes on. Refused "
-				"while the draft has goal warnings (get_goal_warnings, which the "
-				"editor's Publish asks about) unless anyway: true.",
+				"as the draft has them, the voxels you set and the custom types "
+				"you put, changed or deleted (live at once, Running too; a "
+				"deleted one the game still uses stays, and the answer says so), "
+				"one edit (undo in the main round takes it back, the voxels "
+				"not); the draft goes on. Refused while the draft has goal "
+				"warnings (get_goal_warnings, which the editor's Publish asks "
+				"about), or when a custom type you changed was changed in the "
+				"game too since (it says which and by whom), unless anyway: "
+				"true; and when a type does not load, nothing changed.",
 				R"J({"type": "object", "properties": {"anyway": {"type": "boolean",
-				"description": "Publish with goal warnings"}}})J", ""},
+				"description": "Publish with goal warnings, and over custom types changed in the game meanwhile"}}})J", ""},
 			{"leave_draft", "leave_draft", "Goes back to the main round: your "
-				"draft ends, and what publish did not take goes with it (a "
-				"builder in it goes back too).",
+				"draft ends, and what publish did not take goes with it, custom "
+				"types too (a builder in it goes back too).",
 				R"J({"type": "object", "properties": {}})J", ""},
 			{"checkpoint", "checkpoint", "Saves the game's start (what stop "
 				"goes back to: the main round's, from a draft too) as checkpoint "
@@ -941,8 +976,9 @@ namespace kit {
 				"\"before restore <name>\" does. Players' kept state (kept = "
 				"true: best times) is in no checkpoint: what an older type does "
 				"not declare, and an entity's that goes, is lost for good. "
-				"Drafts and sessions share the types: refused while an open "
-				"draft has an entity on a type it changes. Only in the main "
+				"Refused while an open draft has an entity on a type it changes "
+				"(a type the draft has changed itself stays as it is there). "
+				"Only in the main "
 				"round and Stopped: it is refused from a draft (the draft is a "
 				"copy and stays as it is: leave_draft first) and while Running "
 				"(stop first, asking the builder). The start as it was is "
@@ -1047,7 +1083,8 @@ namespace kit {
 			// [KIT_PROJECT_EXPORT]
 			{"export_template", "=export", "The game's start (what stop goes "
 				"back to) as a Workbench template, the files the editor's Export "
-				"this game zips: {game (its name), files: {path: text}, base64: "
+				"this game zips: {of (the game's start; in a draft: the "
+				"draft), game (its name), files: {path: text}, base64: "
 				"{path: its bytes}}. meta.json, LICENSE (all rights reserved), "
 				"composition.json, types/<name>.lua and .client.lua, items.json, "
 				"sounds.json, voxels.json, prefabs.json, weaves.json; "
@@ -1276,8 +1313,25 @@ namespace kit {
 				return false;
 			};
 			m_mcp.call = [this](const accounts::Interface::AgentToken &at,
-					const ss_ &name, const json::Value &args,
+					const ss_ &called, const json::Value &given,
 					accounts::mcp::Call &c){
+				// [MCP_NEW_TOOLS] A batch of one op is that tool, called by
+				// this token as by its own name: how a tool newer than the
+				// list an agent read as it connected is reached
+				ss_ name = called;
+				json::Value args = given;
+				const json::Value &ops = given.get("ops");
+				if(name == "batch" && given.size() == 1 && ops.is_array() &&
+						ops.size() == 1){
+					const json::Value one = ops.at(0u);
+					const ss_ tool = jstr(one, "tool");
+					const json::Value &oa = one.get("args");
+					if(tool != "batch" && m_mcp.has_tool(tool) &&
+							(oa.is_undefined() || oa.is_object())){
+						name = tool;
+						args = oa;
+					}
+				}
 				const AgentTool *t = nullptr;
 				for(const AgentTool &x : agent_tools())
 					if(name == x.name)
@@ -1612,8 +1666,9 @@ namespace kit {
 					return "Refused: "+why+"; nothing changed";
 			}
 			m_edit_what.clear();
+			// [KIT_DRAFT_TYPES] check: the editor's Check
 			failed = !put_local(p, name, op == "type_delete", source, client,
-					what, why);
+					what, why, op != "type_delete" && a.get("check").is_true());
 			return failed ? "Refused: "+why : what;
 		}
 		// [KIT_AGENT_VISUALS] a texture as a client's "kit:texture" uploads
@@ -1865,7 +1920,8 @@ namespace kit {
 						"place_prefab, set_param, link, unlink, delete, move, "
 						"rename, set_comments, add_component, remove_component, "
 						"set_parent, duplicate, set_voxels, edit_voxels, "
-						"edit_terrain); nothing changed";
+						"edit_terrain; another tool: the one op of a batch); "
+						"nothing changed";
 			const json::Value args = o.get("args").is_object() ?
 					o.get("args") : json::object();
 			if(!o.get("args").is_undefined() && !o.get("args").is_object())
@@ -2875,6 +2931,10 @@ namespace kit {
 				return "Refused: "+why;
 			json::Value o = json::object(), t = json::object(),
 					b = json::object();
+			// [KIT_DRAFT_TYPES]
+			o.set("of", in_draft() ? "your draft as it is now, its custom types "
+					"too, not the game's start (publish, or leave the draft, for "
+					"that)" : "the game's start");
 			for(auto &f : files)
 				if(f.first == "edits.bin" || f.first.compare(0, 9, "textures/") == 0)
 					b.set(f.first, base64(f.second));
@@ -2912,9 +2972,12 @@ namespace kit {
 				return agent_visuals();
 			if(topic == "music")
 				return agent_music();
+			if(topic == "tools")
+				return agent_tools_text(peer, jstr(a, "tool"), failed);
 			if(!topic.empty()){
 				failed = true;
-				return "topic: \"visuals\", \"music\" or none (the main guide)";
+				return "topic: \"visuals\", \"music\", \"tools\" or none (the "
+						"main guide)";
 			}
 			return agent_guide(p.name, true);
 		}
@@ -3841,6 +3904,51 @@ namespace kit {
 		return out;
 	}
 
+	// [MCP_NEW_TOOLS] get_guide's topic "tools": the agent's tools/list as it
+	// is now, a line each: its arguments (?: may be left out) and its
+	// description's first sentence; one: that one whole
+	ss_ Module::agent_tools_text(size_t peer, const ss_ &one, bool &failed)
+	{
+		json::Value list = json::array();
+		if(const Agent *ag = agent_of(peer)){
+			accounts::Interface::AgentToken at;
+			at.name = ag->account;
+			at.scope = ag->scope;
+			m_mcp.list(at, list);
+		}
+		ss_ s = "The tools you may call now. One not in your own list: batch "
+				"{\"ops\": [{\"tool\": \"<name>\", \"args\": {...}}]}. topic tools "
+				"with tool <name>: its whole description and arguments.\n";
+		for(unsigned i = 0; i < list.size(); i++){
+			const json::Value t = list.at(i);
+			const ss_ name = jstr(t, "name"), about = jstr(t, "description");
+			const json::Value schema = t.get("inputSchema");
+			if(name == one)
+				return name+": "+about+"\nArguments: "+schema.stringify();
+			std::set<ss_> need;
+			const json::Value &req = schema.get("required");
+			for(unsigned k = 0; k < req.size(); k++)
+				need.insert(req.at(k).as_string());
+			ss_ args;
+			for(json::Iterator it(schema.get("properties")); it; ++it){
+				const json::Value v = *it;
+				ss_ type = jstr(v, "type", "any");
+				const json::Value &en = v.get("enum");
+				for(unsigned k = 0; k < en.size(); k++)
+					type = (k ? type+"|" : ss_())+en.at(k).as_string();
+				args += (args.empty() ? "" : ", ")+ss_(it.key())+
+						(need.count(it.key()) ? ": " : "?: ")+type;
+			}
+			s += "- "+name+"("+args+"): "+cut_utf8(about.substr(0,
+					about.find(". ")), 300)+"\n";
+		}
+		if(one.empty())
+			return s;
+		failed = true;
+		return "no tool \""+one.substr(0, 64)+"\" that you may call (topic tools "
+				"without tool lists them)";
+	}
+
 	// The guide: how a composition is built and run, then the palette's
 	// types by group; full (get_guide) with each one's what, inputs, outputs
 	// and params' names, else (initialize's instructions, which Claude Code
@@ -3938,25 +4046,36 @@ namespace kit {
 		GameSession *gs = active_session();
 		if(!gs || !gs->draft || gs->bench)
 			return "Refused: not in a draft (draft makes one)";
-		const json::Value gw = agent_goals();
-		if(gw.size() && !a.get("anyway").is_true())
-			return "Refused: "+itos(gw.size())+" goal warnings, which the "
-					"editor's Publish asks about (anyway: true publishes with "
-					"them): "+gw.stringify();
+		const json::Value gw = agent_goals(), tc = type_clashes(*gs);
+		ss_ over;
+		for(unsigned i = 0; i < tc.size(); i++)
+			over += (i ? ", " : "")+tc.at(i).as_string();
+		if((gw.size() || tc.size()) && !a.get("anyway").is_true())
+			return "Refused: "+(tc.size() ? "changed in the game too since your "
+					"draft changed it: "+over+"; anyway: true puts the draft's "
+					"over it" : ss_())+(tc.size() && gw.size() ? " and publishes "
+					"with " : "")+(gw.size() ? itos(gw.size())+" goal warnings, "
+					"which the editor's Publish asks about"+(tc.size() ? "" :
+					" (anyway: true publishes with them)")+": "+gw.stringify() :
+					ss_());
 		size_t cells = 0;
 		for(auto &s : m_marks)
 			cells += s.second.size();
-		const size_t ents = gs->touched.size();
+		const size_t ents = gs->touched.size(), types = type_changes(*gs).size();
 		json::Value e = json::object();
 		e.set("op", "publish");
+		e.set("anyway", a.get("anyway").is_true());
 		ss_ refused, warnings;
 		if(!agent_edit(peer, e, refused, warnings))
 			return "Refused: "+refused+warnings;
 		failed = false;
 		return "Published into the game's start: "+itos(ents)+" entities, "+
-				itos(cells)+" voxel cells (one edit; undo in the main round "
-				"takes the entities back); your draft goes on"+(gw.size() ?
-				", with "+itos(gw.size())+" goal warnings" : ss_())+warnings;
+				itos(cells)+" voxel cells"+(types ? ", "+itos(types)+" custom "
+				"types" : ss_())+" (one edit; undo in the main round takes the "
+				"entities"+(types ? " and types" : "")+" back); your draft goes "
+				"on"+(tc.size() ? "; over the game's own since: "+over : ss_())+
+				(gw.size() ? "; with "+itos(gw.size())+" goal warnings" :
+				ss_())+warnings;
 	}
 
 	// A draft's round from its start again (its start and stop; a playtest's

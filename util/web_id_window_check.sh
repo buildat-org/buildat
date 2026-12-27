@@ -14,7 +14,9 @@
 # neither the listing's nor in web_clients is refused, and so is a password
 # login from any page but the Starport's own (an Origin header not its
 # Host). Then the ID's own page, /id, in the same browser: logged in still,
-# its sessions, and "Log out everywhere else" leaving this one. Then an ID
+# its sessions, and "Log out everywhere else" leaving this one; and
+# /authorize, which asks for the login by again=1 only ([ACCOUNTS_STEP_1]).
+# Then an ID
 # whose name in the community is a local account's: the refusal logged,
 # the reason shown, another name picked in the Starport's window; and
 # another such ID's "That's my account" with the account's password,
@@ -27,8 +29,9 @@
 # page and ?isolated=0, whose window answers its opener) in headless
 # Chrome and, where Playwright's is installed, WebKit; each also sends the
 # page a sign-in answer with a wrong state, and the right one again after
-# the join, both ignored; and the window's Cancel back on the isolated
-# page.
+# the join, both ignored; then two-step login's key, before which the
+# Starport's window asks for the login again ([ACCOUNTS_STEP_1]); and the
+# window's Cancel back on the isolated page.
 # Needs web/ from util/build_web.sh.
 #   util/web_id_window_check.sh [steps.json [rename_steps.json [claim_steps.json]]]
 set -u
@@ -183,7 +186,7 @@ for b in $browsers; do
 		[ -n "$q" ] && want=false
 		grep -q "eval: \"isolated $want\"" "$d.txt" ||
 			fail "$b, /index.html$q: not isolated $want ($d.txt)"
-		echo "ok: $b, /index.html$q (isolated $want) signs in, the window closes itself; a wrong state and a replay are ignored"
+		echo "ok: $b, /index.html$q (isolated $want) signs in, the window closes itself; a wrong state and a replay are ignored; two-step login's key after a new login there"
 	done
 	# Cancel in the window: the isolated page is told, and shows its
 	# login again
@@ -200,6 +203,9 @@ WEB_DRIVE_URL="http://127.0.0.1:$AN/" "$here/util/web_drive.sh" firefox hearth \
 	fail "the drive ($tmp/drive.txt, $tmp/drive)"
 grep -aq "Settings of webid: 1 sessions" "$tmp/drive/page.log" ||
 	fail "Starport's /id page ($tmp/drive/page.log)"
+grep -aq "authorize, logged in: the login form hidden" "$tmp/drive/page.log" &&
+	grep -aq "authorize again: the login form shown" "$tmp/drive/page.log" ||
+	fail "/authorize's again=1 asks no login ($tmp/drive/page.log)"
 grep -aq "Joined as webname" "$tmp/drive/page.log" ||
 	fail "the web client did not join by the ID ($tmp/drive/page.log)"
 

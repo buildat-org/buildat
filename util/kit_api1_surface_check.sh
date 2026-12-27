@@ -10,6 +10,8 @@
 # default changed, a c: method removed and a parameter renamed without a
 # migrate each fail; the rename with a raised version and a migrate, the
 # removal under a deprecation of this level, and an added parameter pass.
+# And doc/client_api.txt and doc/server_api.txt against the code
+# (--check): a name they lack, one the code has not, a stale listing.
 #   util/kit_api1_surface_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -19,6 +21,9 @@ out=$(python3 "$here/util/api_names.py" --kit-check 2>&1) ||
 	fail "the code against doc/kit_api1.txt:
 $out"
 echo "$out"
+out=$(python3 "$here/util/api_names.py" --check 2>&1) ||
+	fail "doc/client_api.txt and doc/server_api.txt against the code:
+$out"
 check_tmp kit_api1_surface; t=$CHECK_TMP
 (cd "$here" && cp --parents -r builtin/kit/*.cpp builtin/kit/*.h \
 	builtin/kit/meta.json builtin/kit/box/box.c \

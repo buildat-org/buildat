@@ -240,6 +240,12 @@ magic.SubscribeToEvent("MouseButtonDown", function(_, data)
 	press_ui[data:GetInt("Button")] = magic.input.mouseVisible and
 			M.over_ui(mp.x, mp.y)
 end)
+-- (the buttons held, begun on the view: the UI's now)
+function M.press_let_go()
+	for b in pairs(press_ui) do
+		press_ui[b] = true
+	end
+end
 function M.pointer_ui()
 	if not magic.input.mouseVisible then
 		return false

@@ -1223,13 +1223,16 @@ static int l_call(lua_State *L)
 				trap.c_str());
 	}
 	// The packets it sent, now that it has returned: through
-	// buildat.send_packet, as Lua's (a serverless app's go nowhere)
+	// the sandbox's buildat.send_packet, as Lua's (a serverless app's go
+	// nowhere; the login page's are refused)
 	sv_<std::pair<ss_, ss_>> sent;
 	sent.swap(in->sent);
 	for(const auto &p : sent){
 		lua_getglobal(L, "buildat");
+		lua_getfield(L, -1, "safe");
 		lua_getfield(L, -1, "send_packet");
-		lua_remove(L, -2);
+		lua_replace(L, -3);
+		lua_pop(L, 1);
 		lua_pushlstring(L, p.first.data(), p.first.size());
 		lua_pushlstring(L, p.second.data(), p.second.size());
 		if(lua_pcall(L, 2, 0, 0) != 0){

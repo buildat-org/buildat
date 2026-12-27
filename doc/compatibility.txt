@@ -29,6 +29,11 @@ client/core/starport's semver_cmp for precedence).
   builtin/ground_plane_lighting; interface/noise.h's Minetest noise
   (NoiseParams, Noise, PseudoRandom, v3f, noise2d_*), its place taken by
   interface::noise ([NOISE_API]). engine_api stays 2.
+  And one for the accounts' safety, after 0.8.49 ([ACCOUNTS_STEP_1]): a
+  server's client code outside the login page no longer sends or gets
+  "accounts:" and "starport:" packets (server_api.txt, "The login page's
+  packets") or has the Starport extension's functions that sign its user
+  in; accounts.users is {level} only. No app in this repository used them.
 - A minor may break: it may raise the protocol minimum, the engine API
   minimum and a save's format.
 - A pre-release (1.2.0-rc.1) is offered as an update only to a client
@@ -151,8 +156,10 @@ Tokens
 A Starport ID token is a base64url JSON payload, ".", and an HMAC-SHA256
 of it in hex, keyed by the listing's secret. The payload has v (1), typ
 ("server" or "site"), iss (the Starport's name), aud (the listing or
-site id), sub, name and exp. A server takes only v 1, typ "server" and
-its own aud. Each HMAC has its domain as a prefix, so one cannot stand
+site id), sub, name, exp, iat and, for a server, auth_time (when the ID
+last logged in to the Starport). A server takes only v 1, typ "server" and
+its own aud; a Starport of 0.8.49 or older gives no iat and auth_time, and a
+server then goes by exp, 30 days after the token was made. Each HMAC has its domain as a prefix, so one cannot stand
 for another: "buildat-token-1\n" (a token), "buildat-challenge-1\n" (a
 login challenge), "buildat-claim-1\n" (a listing's claim). In 0.7, sub is
 per listing, or per fleet for a fleet's listings: the same ID is a

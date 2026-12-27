@@ -61,25 +61,34 @@ local O = {ground_y = 0} -- the app's options, kit.editor's
 -- the seconds until one, false none. Kit lets the client be still between
 -- them where no body is stepped (the end of this file). A client without
 -- buildat.woken draws each frame, as before
-local WK = {at = 0, own = {}}
-function M.wake(s)
+-- [KIT_AGENT_DRAWN] why: whose frame it is, an entity's id or a word ("kit":
+-- not said), kept in the server's camera's client only (WK.log)
+local WK = {at = 0, own = {}, by = {}, last = {}}
+function M.wake(s, why)
 	if not buildat.woken then
 		return
 	end
 	if s then
-		buildat.redraw(buildat.get_time_us() + s * 1e6)
+		local at = buildat.get_time_us() + s * 1e6
+		if WK.log and (not WK.due or at < WK.due) then
+			WK.due, WK.due_by = at, why or "kit"
+		end
+		buildat.redraw(at)
 	else
 		WK.at = buildat.get_time_us()
+		if WK.log then
+			WK.by[why or "kit"] = true
+		end
 		if WK.on then
 			buildat.redraw()
 		end
 	end
 end
-function M.wake_by(r)
+function M.wake_by(r, why)
 	if type(r) == "number" and r == r then
-		M.wake(math.max(0, math.min(3600, r)))
+		M.wake(math.max(0, math.min(3600, r)), why)
 	elseif r ~= false then
-		M.wake()
+		M.wake(nil, why)
 	end
 end
 
@@ -220,7 +229,9 @@ end
 --   skip_offscreen = true, not while the entity is out of the play camera's
 --   view: offscreen() below; [KIT_STILL_FRAMES] returns when its next frame is
 --   wanted: M.wake_by above), on_use(e) (this player used it, before
---   the server hears of it), on_remove(e); [KIT_PLANE] stage 4: a movement's
+--   the server hears of it), [KIT_UI_PRESS_LOCAL] on_input(e, input) (this
+--   player pressed a UI button linked to that input of it, before the server
+--   hears of it: M.ui_local), on_remove(e); [KIT_PLANE] stage 4: a movement's
 --   draw(s, node, yaw, p) draws the players' bodies (move.lua's top)
 --   [KIT_CLIENT_REACT] (1) on_enter(e), on_leave(e): this player's own
 --   predicted body met its zone or left it, by this client's own test
@@ -232,7 +243,8 @@ end
 --   [KIT_BOT_DIFFICULTY]), e:shown(key) (the state as drawn),
 --   e:near(d) (this player's entity within d of it),
 --   e:predict(key, value, seconds) (drawn so at once, until the server's
---   value changes or the seconds, 1, pass), e:log(text) (this client's log),
+--   value changes (to none of those predicted before it: two quick presses)
+--   or the seconds, 1, pass), e:log(text) (this client's log),
 --   [KIT_PART_FRAME] e:frame_box(box) (the box a frame of this entity fits),
 --   e:view_area(free) (what the camera shows of e.node's plane),
 --   [KIT_UI_CLIENT_PART] e.ui (its element's rect, the screen, set{...}:
@@ -292,6 +304,48 @@ function M.server_state(n, key)
 	return parse(n.node:GetVar("kit:" .. key))
 end
 
+-- [KIT_UI_PRESS_LOCAL] A prediction of v over the server's value now, for
+-- seconds. One made while the last still holds (two quick presses) keeps the
+-- earlier ones' values: the server's answers to those do not end it
+function M.predicted(last, v, server, seconds)
+	local past = {}
+	if last and M.holds(last, server) then
+		past = last.past
+		local s = shown(last.value)
+		if past[#past] ~= s then
+			past[#past + 1] = s
+		end
+		-- (one predicted a frame, as a drag's)
+		if #past > 32 then
+			table.remove(past, 1)
+		end
+	end
+	return {value = v, was = shown(server), past = past,
+			till = buildat.get_time_us() + (tonumber(seconds) or 1) * 1000000}
+end
+
+-- Whether it still holds: its time not up, and the server's value as it was
+-- or an earlier one's
+function M.holds(p, server)
+	if buildat.get_time_us() >= p.till then
+		return false
+	end
+	local s = shown(server)
+	if s == p.was then
+		return true
+	end
+	for i, v in ipairs(p.past) do
+		if v == s then
+			for _ = 1, i do
+				table.remove(p.past, 1)
+			end
+			p.was = s
+			return true
+		end
+	end
+	return false
+end
+
 -- A state as it is drawn: the server's, or this client's prediction until
 -- the server's value ([KIT_PART_PREDICT] a per_player one's: this player's
 -- own) changes from what it was then, or its time is up
@@ -300,7 +354,7 @@ local function value(n, key)
 	local server = M.server_state(n, key)
 	local p = n.predicted and n.predicted[key]
 	if p then
-		if buildat.get_time_us() < p.till and shown(server) == p.was then
+		if M.holds(p, server) then
 			return p.value
 		end
 		-- ([KIT_PREDICT_UNDONE] dropped outside draw_look, by a client
@@ -503,6 +557,18 @@ local function call(n, part, fn, ...)
 				fn .. ": " .. err)
 		buildat.send_packet("kit:part_failed", network.write_json({
 				id = n.e.id, type = t, handler = fn, error = err:sub(1, 300)}))
+	end
+end
+
+-- [KIT_UI_PRESS_LOCAL] An input a UI button's link sends entity n's component
+-- of type t, on the presser's own client as they press (ui.lua's
+-- M.ui_local): its client part may predict what the server will do
+function M.part_input(n, t, input)
+	local part = P.parts[t]
+	if n.added and part then
+		M.pressing = true
+		call(n, part, "on_input", input)
+		M.pressing = nil
 	end
 end
 
@@ -1573,8 +1639,9 @@ local function entity_view(id, n)
 	function e:predict(key, v, seconds)
 		key = tostring(key)
 		n.predicted = n.predicted or {}
-		n.predicted[key] = {value = v, was = shown(M.server_state(n, key)),
-				till = buildat.get_time_us() + (tonumber(seconds) or 1) * 1000000}
+		-- (one over another keeps the earlier's values in on_input alone)
+		n.predicted[key] = M.predicted(M.pressing and n.predicted[key], v,
+				M.server_state(n, key), seconds)
 		n.on = nil
 		log:info("kit: entity " .. id .. " predicted " .. key .. " = " ..
 				shown(v))
@@ -1940,7 +2007,7 @@ local function update_play(_, data)
 			-- shrinking, turning half round and rising, then the look as on
 			local v = n.vanish
 			if v then
-				M.wake()
+				M.wake(nil, id)
 				v.t = v.t + dt
 				local k = math.min(1, v.t / VANISH_TIME)
 				local f, o = v.from.size, v.from.off
@@ -1959,7 +2026,7 @@ local function update_play(_, data)
 			-- A slide under way ([KIT] stage 4l)
 			if n.slide_to and n.slide_at and n.slide_speed and
 					(n.slide_to - n.slide_at):Length() > 1e-5 then
-				M.wake()
+				M.wake(nil, id)
 				local d = n.slide_to - n.slide_at
 				local step = n.slide_speed * dt
 				if d:Length() <= step then
@@ -2039,25 +2106,25 @@ local function update_play(_, data)
 		end
 		n.calm = calm and (n.calm or 0) + 1 or 0
 		if not calm then
-			M.wake()
+			M.wake(nil, id)
 		end
 		-- (one past its time goes here where it has no look: still() above)
 		local pt = buildat.get_time_us()
 		for k, p in pairs(n.predicted or {}) do
 			if pt < p.till then
-				M.wake((p.till - pt) / 1e6)
+				M.wake((p.till - pt) / 1e6, id)
 			else
 				n.predicted[k], n.calm = nil, 0
-				M.wake()
+				M.wake(nil, id)
 			end
 		end
 		local pv = P.preview[id]
 		if pv and pv.till then
 			if pt < pv.till then
-				M.wake((pv.till - pt) / 1e6)
+				M.wake((pv.till - pt) / 1e6, id)
 			else
 				P.preview[id] = nil
-				M.wake()
+				M.wake(nil, id)
 			end
 		end
 		M.merge_busy(n, calm)
@@ -2191,7 +2258,7 @@ local function update_play(_, data)
 				end
 				if not (off and part.skip_offscreen == true) then
 					if part.on_update and not (n.failed and n.failed[part]) then
-						M.wake_by(call(n, part, "on_update", dt))
+						M.wake_by(call(n, part, "on_update", dt), id)
 					end
 				else
 					LK.skipped = (LK.skipped or 0) + 1
@@ -2216,6 +2283,7 @@ local function update_play(_, data)
 		if not hud then
 			hud = magic.ui.root:CreateChild("Text")
 			hud:SetFont(magic.cache:GetResource("Font", buildat.font_mono), 15)
+			hud.priority = -59 -- (as hands.lua's)
 			hud:SetAlignment(magic.HA_RIGHT, magic.VA_TOP)
 			hud:SetPosition(-12, 50)
 		end
@@ -2513,6 +2581,7 @@ buildat.sub_packet("kit:you", function(data)
 	if type(y) == "table" and y.camera == true then
 		log:info("kit: the server's camera is in")
 		buildat.send_packet("kit:camera_ready", "")
+		WK.log = WK.log or {}
 	end
 end)
 
@@ -3846,7 +3915,7 @@ magic.SubscribeToEvent("Update", function()
 	if not j then
 		return
 	end
-	M.wake()
+	M.wake(nil, "picture")
 	j.frames = j.frames + 1
 	if not j.drawn then
 		local done, settled = VIEW.settled(j)
@@ -3985,7 +4054,7 @@ end)
 magic.SubscribeToEvent("Update", function()
 	local t = TAP.now
 	if t then
-		M.wake()
+		M.wake(nil, "tap")
 	end
 	if not t or buildat.get_time_us() < t.at then
 		return
@@ -4989,6 +5058,99 @@ end
 do
 	local SETTLE = 300000
 	local was = {}
+	-- [KIT_AGENT_DRAWN] The server's camera's client: each frame's time and
+	-- what asked for it (WK.next: at the end of the one before), the last
+	-- LOG of them; on: idle frames, or every one for a body or a part
+	local LOG, LOG_AT = 512, 0
+	local function drawn(now, on)
+		local by, woken = WK.next or {}, buildat.woken()
+		if WK.due_was and now >= WK.due_was then
+			by[WK.due_was_by] = true
+		end
+		if on and WK.seen and woken > WK.seen then
+			by.change = true
+		end
+		if next(by) == nil then
+			by.other = true
+		end
+		LOG_AT = LOG_AT % LOG + 1
+		WK.log[LOG_AT] = {now, by}
+		WK.seen, WK.next = now, {}
+		WK.due_was, WK.due_was_by, WK.due = WK.due, WK.due_by, nil
+		if next(WK.by) then
+			WK.last, WK.by = WK.by, {}
+		end
+		if not on then
+			WK.next[M.body_stepped() and "body" or next(WK.own) and
+					"part " .. next(WK.own) or "loading"] = true
+			return
+		end
+		if now - WK.at < SETTLE then
+			for k in pairs(WK.last) do
+				WK.next[k] = true
+			end
+		end
+		if now - woken < SETTLE then
+			WK.next.change = true
+		end
+		if next(WK.next) == nil and buildat.idle_pending() ~= "" then
+			WK.next.loading = true
+		end
+	end
+	-- "event kit_drawn <key> <t0> <t1> ...": between each two of those times
+	-- (get_time_us()'s clock, the server's on the same machine) the frames
+	-- drawn and by whom: "kit:play_done" "<key>_drawn [{frames, by}, ...]",
+	-- past 8 of them the 7 of most frames and "others", the frames any of
+	-- the rest asked for
+	magic.SubscribeToEvent("command_seq:kit_drawn", function(_, data)
+		local key, times = data:GetString("Param"):match("^(%S+) (.*)$")
+		if not key or not WK.log then
+			return
+		end
+		local at, out = {}, {}
+		for t in times:gmatch("%S+") do
+			at[#at + 1] = tonumber(t)
+		end
+		for i = 1, #at - 1 do
+			local o = {frames = 0, by = {}}
+			local n, order, frames = {}, {}, {}
+			for _, f in ipairs(WK.log) do
+				if f[1] >= at[i] and f[1] < at[i + 1] then
+					frames[#frames + 1] = f[2]
+					for k in pairs(f[2]) do
+						if not n[k] then
+							order[#order + 1] = k
+						end
+						n[k] = (n[k] or 0) + 1
+					end
+				end
+			end
+			o.frames = #frames
+			table.sort(order, function(a, b)
+				return n[a] > n[b] or n[a] == n[b] and tostring(a) < tostring(b)
+			end)
+			local rest = {}
+			for j, k in ipairs(order) do
+				if #order > 8 and j > 7 then
+					rest[k] = true
+				else
+					o.by[type(k) == "number" and "entity " .. k or
+							tostring(k):sub(1, 64)] = n[k]
+				end
+			end
+			for _, by in ipairs(frames) do
+				for k in pairs(by) do
+					if rest[k] then
+						o.by.others = (o.by.others or 0) + 1
+						break
+					end
+				end
+			end
+			out[i] = o
+		end
+		buildat.send_packet("kit:play_done", key .. "_drawn " ..
+				network.write_json(out))
+	end)
 	magic.SubscribeToEvent("PostRenderUpdate", function()
 		if not buildat.woken then
 			return
@@ -5004,6 +5166,9 @@ do
 		end
 		WK.still = false
 		if not on then
+			if WK.log then
+				drawn(now, on)
+			end
 			return
 		end
 		local cn, cam
@@ -5018,9 +5183,15 @@ do
 		for i = 1, 13 do
 			if at[i] ~= was[i] then
 				WK.at = now
+				if WK.log then
+					WK.by.camera = true
+				end
 			end
 		end
 		was = at
+		if WK.log then
+			drawn(now, on)
+		end
 		if now - math.max(WK.at, buildat.woken()) < SETTLE or
 				buildat.idle_pending() ~= "" then
 			buildat.redraw()

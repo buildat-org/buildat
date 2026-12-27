@@ -33,7 +33,8 @@
 #      put again while Running: its count kept, the new on_input counting;
 #      a syntax error, a load error and a broken client part refused with
 #      their errors while the version before counts on (said in the
-#      entity's Log); the lamp's client part changed, the client's swap
+#      entity's Log); [KIT_DRAFT_TYPES] put_type and edit_type with check: true
+#      change nothing; the lamp's client part changed, the client's swap
 #      seen; undo puts the version before back;
 #   4. "Edit type" on that 6 KB one in the inspector: read and saved over
 #      kit:type (edit_type.png); [KIT_CRAG_PLAYTEST_1] the dialog the whole
@@ -605,6 +606,23 @@ if phase == "main":
         for l in logs(B)), logs(B)
     got = json.loads(call("get_type", {"type": "local/big_counter"}))
     assert got["source"] == v2 and got["client"] == "" and got["by"] == "kitboss's agent", got["by"]
+    # [KIT_DRAFT_TYPES] check: true tries a put or an edit, nothing changed: a
+    # good one, a broken one with its reason, a new name still free
+    for args in ({"source": v1}, {"name": "never_put", "source": v1}):
+        args = dict({"name": "big_counter"}, **args)
+        assert call("put_type", dict(args, check=True)) == \
+            "no errors in local/%s, nothing saved" % args["name"]
+    r = call("put_type", {"name": "big_counter", "check": True, "client": "",
+        "source": counter(3, 5, "\n\tbroken = error(\"no such luck\"),")}, error=True)
+    assert "no such luck" in r, r
+    edit = {"name": "big_counter", "check": True, "edits": [{"find": "version = 2", "replace": "version = 9"}]}
+    assert "nothing saved" in call("edit_type", edit)
+    edit["edits"][0]["replace"] = "version = = 9"
+    assert "'='" in call("edit_type", edit, error=True)
+    assert json.loads(call("get_type", {"type": "local/big_counter"})) == got
+    assert call("get_type", {"type": "never_put"}, error=True).startswith("no type")
+    c = count()
+    assert until(lambda: (lambda n: n >= c + 2000 and n)(count()), "counting on") % 1000 == kept
     # A client part changed: the clients run the new one on the lamp
     call("put_type", {"name": "lamp", "source": lamp["source"],
         "client": lamp["client"].replace("lamp v1", "lamp v2")})

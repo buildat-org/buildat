@@ -1212,6 +1212,17 @@
 		for(auto &t : m_types)
 			if(!t.second.client.empty() && !again)
 				parts.set(t.first, t.second.client);
+		// [KIT_DRAFT_TYPES] those of other types than these gone
+		if(!again){
+			std::set<ss_> &had = m_draft_parts[peer];
+			if(m_types_of)
+				for(auto &b : active_session()->own_types->base)
+					had.insert(b.first);
+			for(const ss_ &t : had)
+				if(parts.get(t).is_undefined())
+					parts.set(t, "");
+			m_draft_parts.erase(peer);
+		}
 		network::access(m_server, [&](network::Interface *inetwork){
 			if(!again)
 				inetwork->send(peer, "kit:client_parts", parts.stringify());
@@ -1551,6 +1562,7 @@
 			radars_tick();
 		send_controls();
 		send_player_params();
+		send_ui_links();
 		music_tick();
 		voice_tick(); // [VOICE_CHAT]
 		env_tick();
@@ -2272,6 +2284,140 @@
 			m.set("ui", ui);
 			network::send(m_server, p.first, "kit:pparams", m.stringify());
 		}
+	}
+
+	// [KIT_UI_PRESS_LOCAL] What a press of each kit/ui_button (or cover) on a
+	// player's screen does that their own client can do at once: "kit:ui_links"
+	// {"<button>": [[output, to, what, input]...]}, sent as it changes, {} out
+	// of play. what: "ui" (one of Kit's UI elements of `to` "player", and
+	// `closes` as such a hide: with `at_once` alone, as it tells the client what
+	// the button leads to; a cover's `tap_closes` without it, every tap on it
+	// the same), else the type whose client part has on_input. Told only of the
+	// buttons they see and of targets in their scene no fog hides, by their
+	// ids: a to_name link's, a kit/gate's further on, and every other target's
+	// effect is the server's alone. The buttons with any are looked for after
+	// each edit (commit()) and once a second (as music_tick()'s: what a type
+	// links or changes in play may be told that late), what a peer sees of them
+	// each tick, and a peer's made only as either changes
+	void Module::send_ui_links()
+	{
+		UiPresses &ps = m_ui_presses[m_active];
+		const int64_t now = interface::os::time_us();
+		if(!m_session.running){
+			ps.scanned = 0;
+		} else if(now - ps.scanned > 1000000){
+			ps.scanned = now;
+			sv_<UiPress> l;
+			ss_ said;
+			for(auto &e : m_entities)
+				for(const Instance &in : e.second.comps)
+					if(in.type == "kit/ui_button" || in.type == "kit/ui_panel")
+						ui_press_of(e.second, in, l, said);
+			if(said != ps.said){
+				ps.said = said;
+				ps.gen++;
+				ps.l.swap(l);
+			}
+		}
+		for(auto &p : m_peers){
+			Peer &pe = p.second;
+			if(!pe.player)
+				continue;
+			// (what is told, a character for each button and link)
+			ss_ sees;
+			auto here = [&](bool root, const ss_ &scene){
+				return root || scene == pe.scene;
+			};
+			if(m_session.running && !pe.editing)
+				for(const UiPress &b : ps.l){
+					auto ei = m_entities.find(b.id);
+					const bool on = ei != m_entities.end() &&
+							here(b.root, b.scene) && ui_visible(b.id, pe.player) &&
+							table_hears(p.first, ei->second);
+					sees += on ? 'b' : '-';
+					for(const UiPress::To &t : b.to)
+						if(on)
+							sees += here(t.root, t.scene) &&
+									!fog_hides(p.first, t.id) ? 't' : '-';
+				}
+			const ss_ key = sees.find('t') == ss_::npos ? ss_() :
+					itos(m_active)+" "+itos(ps.gen)+sees;
+			if(key == pe.ui_links_sent)
+				continue;
+			pe.ui_links_sent = key;
+			json::Value j = json::object();
+			size_t at = 0;
+			for(const UiPress &b : ps.l){
+				if(key.empty() || sees[at++] != 'b')
+					continue;
+				json::Value l = json::array();
+				for(const UiPress::To &t : b.to)
+					if(sees[at++] == 't')
+						l.append(t.said);
+				if(l.size())
+					j.set(itos(b.id), l);
+			}
+			network::send(m_server, p.first, "kit:ui_links", j.stringify());
+		}
+	}
+
+	// A button's or a cover's own of send_ui_links(), if it has any, and as text
+	void Module::ui_press_of(const Entity &e, const Instance &in, sv_<UiPress> &l,
+			ss_ &said)
+	{
+		const bool cover = in.type == "kit/ui_panel";
+		if(!in.disabled.empty() || (cover ? ui_kind(in) != "cover" :
+				!jstr(in.params, "action").empty()))
+			return;
+		const bool at_once = in.params.get("at_once").is_true();
+		UiPress b;
+		b.id = e.id;
+		b.root = root_ui(e);
+		scene_of(e, &b.scene);
+		auto add = [&](const ss_ &output, const Entity &to, const ss_ &what,
+				const ss_ &input){
+			UiPress::To t;
+			t.id = to.id;
+			t.root = root_ui(to);
+			scene_of(to, &t.scene);
+			t.said = json::array();
+			t.said.append(output);
+			t.said.append((int64_t)to.id);
+			t.said.append(what);
+			t.said.append(input);
+			b.to.push_back(t);
+			said += itos(b.id)+(b.root ? "/" : b.scene)+t.said.stringify()+
+					(t.root ? "/" : t.scene)+"\n";
+		};
+		auto own_ui = [&](const Instance &t){
+			return at_once && t.type.compare(0, 7, "kit/ui_") == 0 &&
+					jstr(t.params, "to") == "player";
+		};
+		for(const Link &k : in.links){
+			auto ti = m_entities.find(k.to);
+			if(!k.name.empty() || ti == m_entities.end())
+				continue;
+			for(const Instance &t : ti->second.comps){
+				const Type &tt = m_types[t.type];
+				if(!t.disabled.empty() || !tt.inputs.count(k.input))
+					continue;
+				if(own_ui(t) && (k.input == "show" || k.input == "hide" ||
+						k.input == "toggle"))
+					add(k.output, ti->second, "ui", k.input);
+				else if(tt.client_input)
+					add(k.output, ti->second, t.type, k.input);
+			}
+		}
+		if(cover && in.params.get("tap_closes").is_true() &&
+				jstr(in.params, "to") == "player")
+			add("pressed", e, "ui", "hide");
+		auto pi = m_entities.find(cover ? 0 : panel_of(e));
+		if(in.params.get("closes").is_true() && pi != m_entities.end())
+			for(const Instance &t : pi->second.comps)
+				if(t.type == "kit/ui_panel" && own_ui(t))
+					add("pressed", pi->second, "ui", "hide");
+		if(!b.to.empty())
+			l.push_back(b);
 	}
 
 	const Instance* Module::music_of(const Entity &e)

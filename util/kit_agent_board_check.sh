@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~1.5 min, more with a cold module cache (2026-12-25)
-# covers: builtin/kit/kit_agents_view.h builtin/kit/kit_agents.cpp builtin/kit/module_agents.h builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/types/table.lua
+# cost: ~2 min, more with a cold module cache (2026-12-27)
+# covers: builtin/chat/chat.cpp builtin/kit/kit_agents_view.h builtin/kit/kit_agents.cpp builtin/kit/module_agents.h builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/types/table.lua builtin/kit/client_lua/music.lua
 # An agent at a board game, alone: one Workbench server, kitboss's builder
 # token (made on a headless weston's Xwayland of the check's own; then gone),
 # the server's camera playing.
@@ -26,7 +26,18 @@
 #      picture after the change; body 2 to another scene while body 1 plays:
 #      body 1 leaves, the camera goes to body 2; then both there; play_leave
 #      of one, of all; walking, the other body keeps its place.
-#   Pictures: $t/fit_*.png, $t/duel_*.png, kept with KEEP_TMP=1
+#   3. [KIT_AGENT_DRAWN] play_input's drawn: a part whose on_update answers
+#      nothing draws each frame, by its entity, of eleven such the first 7
+#      and the others; the duel's board at rest none; a state changed, some,
+#      by change; a picture's by picture; its client not answering, none,
+#      the run's own refusal told.
+#      [KIT_MUSIC_HOLD] no song: its load holds no frames; one played later
+#      in the still game starts.
+#   4. [KIT_AGENT_CHAT] play_input's chat: each body's line in the server's
+#      chat under its name, one rate for both; too long and empty refused;
+#      kitboss, not in, among the chat's people to kitpal, who reports them;
+#      kitboss muted, then below who may talk (the server again): refused.
+#   Pictures: $t/fit_*.png, $t/duel_*.png, $t/people.png, kept with KEEP_TMP=1
 #   util/kit_agent_board_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -93,7 +104,7 @@ mkfifo "$t/boss.cmd"
 sleep 900 > "$t/boss.cmd" &
 CHECK_PIDS+=($!)
 DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 BUILDAT_JOIN_NAME=kitboss \
-	BUILDAT_JOIN_CODE=$code BUILDAT_JOIN_CREATE=1 \
+	BUILDAT_JOIN_CODE=$code BUILDAT_JOIN_CREATE=1 BUILDAT_JOIN_ADMIN="setting open_registration on" \
 	timeout 300 bin/buildat -C "$t/client_cache" -D "$t/cu" \
 	-s localhost:$SERVER_PORT -w 1024x700 -l 3 -o sound_mute=1 -c - \
 	< "$t/boss.cmd" > "$CL" 2>&1 &
@@ -109,13 +120,15 @@ for i in $(seq 25); do
 	sleep 0.2
 done
 [[ $tok =~ ^bat_[0-9a-f]{64}$ ]] || fail "kitboss's builder token: $tok"
-printf 'frames 3\nquit\n' >&3
+# (a builder by the privilege too: section 4 takes the admin's level away)
+printf '%s\n' 'event kit_edit {"op": "builder", "name": "kitboss", "on": true}' \
+	'sync 5000' 'frames 3' quit >&3
 exec 3>&-
 wait $CLIENT 2>/dev/null
 echo "ok: kitboss's builder token, kitboss gone"
 
 cat > "$t/mcp.py" <<'PY'
-import base64, io, json, re, sys, time, urllib.request
+import base64, io, json, os, re, signal, sys, threading, time, urllib.request
 from PIL import Image
 url, tok, out = sys.argv[1:4]
 n = 0
@@ -139,6 +152,11 @@ def call(name, args={}, error=False):
         "(%.1f s)" % (time.time() - t0))
     return c[0]["text"], [Image.open(io.BytesIO(base64.b64decode(
         x["data"]))).convert("RGB") for x in c[1:]]
+def cmdline(pid):
+    try:
+        return open("/proc/%s/cmdline" % pid, "rb").read().split(b"\0")
+    except OSError:
+        return [b""]
 def refused(name, args={}):
     return call(name, args, True)[0]
 def placed(args):
@@ -165,6 +183,12 @@ def join(args={}):
             return json.loads(re.search(r"\): (\{.*\})\. play_input", text).group(1))
         assert "Still starting" in text, text
         assert time.time() - t0 < 150, "the camera not in in 150 s"
+def drawn(steps, **a):
+    """What a play_input's steps drew: {step: its row}"""
+    text = call("play_input", dict(a, steps=steps))[0]
+    r = json.loads(text.split(": ", 1)[1].split("\n")[0])
+    print("   drawn:", json.dumps(r.get("drawn")))
+    return {d["step"]: d for d in r["drawn"]}
 rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
     "clientInfo": {"name": "kit_agent_board_check", "version": "1"}})
 
@@ -248,6 +272,17 @@ for t in (PLAIN, FIT):
     im = call("play_input", {"steps": [{"wait": 0.5}, {"picture": True, "width": 640,
         "height": 360}]})[1][0]
     assert fitted(im, "again_" + t["name"]), "%s put again: the box gone" % t["name"]
+# [KIT_AGENT_DRAWN] a part whose on_update answers nothing: every frame its
+d = drawn([{"wait": 0.5}, {"wait": 1}])[1]
+assert d["frames"] >= 10 and d["by"].get("entity %d" % board, 0) >= 10, d
+# (ten more: the first 7 and the others)
+call("put_type", {"name": "tick", "source": "return {version = 1}",
+    "client": "return {on_update = function(e) end}"})
+call("batch", {"ops": [{"tool": "place", "args": {"type": "local/tick",
+    "pos": [2 * i, 40, 20]}} for i in range(10)]})
+d = drawn([{"wait": 0.5}, {"wait": 1}])[1]
+assert len(d["by"]) == 8 and d["by"]["others"] >= 10, d
+call("undo")
 print("ok: the first picture after each new screen size fitted to it, frame_time 0 and 1, "
     "the box drawn and the part's own; its box kept as parts are put again")
 # 2. Two bodies at a kit/table
@@ -372,7 +407,57 @@ until(lambda: comp("local/duel")["moves"] == {by1: 2, by2: 1}, "three moves")
 screen(1, "1_round2", 2, False)
 screen(2, "2_round2", 1, True)
 assert comp("kit/table")["round"] == 2
+# [KIT_AGENT_DRAWN] the board at rest; a move, then rest
+# (a body's swap: a few frames; without a song none held for the load)
+song = placed({"type": "kit/music", "pos": [0, 1, 0], "params": {"autoplay": False,
+    "song": "title Probe\ntempo 120\ninst b osc wave=saw\ntrack t inst=b\npattern p\n"
+        "t: C3 . E3 . G3 . C4 .\nsection s: p\nplay s\nloop s\n"}})
+cam = out + "/user/camera/workbench/client.log"
+m = len(open(cam, errors="replace").read())
+d = drawn([{"wait": 2.5}, {"wait": 1.5}, {"try_input": {"id": song, "input": "play"}},
+    {"wait": 1}, {"try_input": {"id": table, "input": "move"}},
+    {"wait": 0.8}, {"picture": True, "width": 400, "height": 400}], body=2)
+assert sorted(d) == [0, 1, 3, 5, 6], d
+assert "loading" not in d[0]["by"] and d[0]["frames"] <= 20, d[0]
+assert d[1]["frames"] <= 2, "a board at rest drew: %s" % d[1]
+assert 1 <= d[5]["frames"] <= 12 and "change" in d[5]["by"], d[5]
+assert "picture" in d[6]["by"], d[6]
+# [KIT_MUSIC_HOLD] the song into the still game: on, its load's hold over
+said = re.findall(r"kit: (music.*)", open(cam, errors="replace").read()[m:])
+print("   " + "; ".join(said))
+# (or a frame just before it let the hold go: then it starts at once)
+assert re.match(r"music %d on at" % song if any("held: the scene loading" in l for l in said)
+    else r'music %d "Probe" from' % song, said[-1]), said
+call("delete", {"id": song})
+print("ok: a song into a still game held since its load: starts")
+# (its client stopped as the steps end, no answer of what it drew: the run's
+# own answer, its later step's reason in it)
+cam = [int(p) for p in os.listdir("/proc") if p.isdigit() and
+    cmdline(p)[0].endswith(b"/buildat") and
+    any((out + "/user/camera/").encode() in a for a in cmdline(p))]
+assert cam, "no camera client's process"
+stop = threading.Timer(0.3, lambda: [os.kill(p, signal.SIGSTOP) for p in cam])
+stop.start()
+try:
+    r = refused("play_input", {"steps": [{"wait": 0.8}, {"chat": "x" * 401}]})
+finally:
+    stop.join()
+    for p in cam:
+        os.kill(p, signal.SIGCONT)
+assert "steps[1] did not run: chat: a line of 401 bytes: 400 at most" in r, r
+assert '"drawn"' not in r, r
+print("ok: play_input's drawn: nothing by a board at rest, a change's frames, a part's own, "
+    "8 of many; left out where its client does not answer")
 print("ok: two bodies at a kit/table, each its turn, its count and its own screen")
+# 4. Lines in the server's chat; one rate for both bodies
+assert "400 at most" in refused("play_input", {"steps": [{"chat": "x" * 401}]})
+assert "an empty line" in refused("play_input", {"steps": [{"chat": ""}]})
+assert "a line of text" in refused("play_input", {"steps": [{"chat": 5}]})
+assert "chat a step" in refused("play_input", {"steps": [{"chat": "a", "wait": 1}]})
+call("play_input", {"steps": [{"chat": "hello\nfrom %d" % i} for i in range(4)]})
+r = refused("play_input", {"body": 2, "steps": [{"chat": "and from %d" % i} for i in range(4)]})
+assert re.search(r"steps\[[12]\] did not run: chat: too many lines", r), r
+print("ok: lines in the chat, each body's under its name, one rate for both; too long, empty refused")
 # Body 2 to another scene as body 1 plays, then body 1 too
 call("new_scene", {"name": "Other"})
 call("switch_scene", {"name": one["scene"]})
@@ -419,8 +504,75 @@ assert off(at1, r1["pos"]) < 0.3 and off(at2["pos"], r2["pos"]) < 0.5
 print("ok: a body walks, the other keeps its place")
 print("(%d calls)" % n)
 PY
+# (section 4's, on the servers after: the helpers and its own)
+sed '/^# 1. The first picture/,$d' "$t/mcp.py" > "$t/silent.py"
+cat >> "$t/silent.py" <<'PY'
+join()
+r = refused("play_input", {"steps": [{"chat": "silent?"}]})
+assert "chat: " + sys.argv[4] in r, r
+r = refused("play_input", {"steps": [{"wait": 0.1}, {"chat": "silent?"}]})
+assert "steps[1] did not run: chat: " + sys.argv[4] in r, r
+PY
 python3 -I "$t/mcp.py" "$url" "$tok" "$t" > "$t/mcp.log" 2>&1 ||
 	{ grep -a "^   \|^ok" "$t/mcp.log"; fail "the agent's part: $(tail -5 "$t/mcp.log") ($t/mcp.log, $SL)"; }
 grep -a "^   \|^ok" "$t/mcp.log"
-echo "PASS: an agent at a board game: the first picture of a new size fitted, two bodies of its own at a kit/table"
+for l in "<kitboss's agent> hello from 3" "<kitboss's agent 2> and from 0"; do
+	grep -aqF "$l" "$SL" || fail "not said: $l ($SL)"
+done
+grep -aqF "<kitboss's agent 2> and from 3" "$SL" && fail "lines past the rate ($SL)"
+grep -aqF "did not say what it drew" "$SL" || fail "no word of the answer not come ($SL)"
+# kitboss, not in the chat, is among its people to a player who comes
+cat > "$t/pal.cmds" <<C
+wait_log_any 120000 Joined as kitpal
+wait_log 30000 chat: <kitboss's agent 2> and from 0
+wait_log_any 60000 player physics enabled
+frames 3
+keypress Escape
+wait_log 10000 pause: the menu shown
+frames 3
+click Button "Chat..."
+frames 5
+click Button "People..."
+wait_log 10000 chat: the people shown
+frames 5
+screenshot $t/people.png
+click Button "Report kitboss"
+wait_log 10000 kitboss is reported to the moderators
+quit
+C
+DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 BUILDAT_JOIN_NAME=kitpal \
+	BUILDAT_JOIN_CREATE=1 timeout 200 bin/buildat -C "$t/client_cache" -D "$t/cu2" \
+	-s localhost:$SERVER_PORT -w 1024x700 -l 3 -o sound_mute=1 -c @"$t/pal.cmds" \
+	> "$t/pal.log" 2>&1 || fail "kitpal's report of kitboss ($t/pal.log, $SL)"
+echo "ok: the agent's owner, not in the chat, among its people and reported"
+# The agent's owner muted, then below who may talk (in the saves: the admin is
+# above every moderator), the server again for each
+silent(){ # <log> <the refusal> <the saves' changes, chat and auth their files>
+	kill $SERVER_PID
+	wait $SERVER_PID 2>/dev/null
+	python3 -I -c '
+import sqlite3, sys
+chat, auth = (sqlite3.connect("%s/%s/save.sqlite" % (sys.argv[1], s)) for s in ("_chat", "_server"))
+exec(sys.argv[2])
+chat.commit(), auth.commit()' "$t/user/apps/workbench/saves" "$3" || fail "the saves"
+	SL=$t/$1.log
+	start_server "$SL" "Listening at" 300 auto \
+		bin/buildat_server -m ../apps/workbench -D "$t/user" -l 3 \
+		--sim-rate "$CHECK_RATE" || fail "the server did not come up again ($SL)"
+	CHECK_PIDS+=($SERVER_PID)
+	python3 -I "$t/silent.py" "http://localhost:$SERVER_PORT/api/v1/mcp" "$tok" "$t" \
+		"$2" > "$t/silent.log" 2>&1 ||
+		fail "an agent not refused: $(tail -5 "$t/silent.log") ($t/silent.log, $SL)"
+	grep -aqF "> silent?" "$SL" && fail "the line was said ($SL)"
+	echo "ok: refused: $2"
+}
+silent srv2 "a moderator has muted kitboss" '
+chat.execute("insert into store values (?, ?, ?)", ("chat", "mute/kitboss", b"1"))'
+silent srv3 "The chat is for Keepers and up now." '
+chat.execute("delete from store where key = ?", ("mute/kitboss",))
+chat.execute("insert or replace into store values (?, ?, ?)", ("chat", "min", b"helper"))
+(v,), = auth.execute("select value from store where key = ?", ("auth/kitboss",))
+assert v.count(b"admin") == 1
+auth.execute("update store set value = ? where key = ?", (v.replace(b"admin", b"plain"), "auth/kitboss"))'
+echo "PASS: an agent at a board game: the first picture of a new size fitted, two bodies of its own at a kit/table, what its screen drew, its lines in the chat"
 # vim: set noet ts=4 sw=4:

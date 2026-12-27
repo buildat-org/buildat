@@ -450,6 +450,14 @@ namespace kit {
 		m_store->set("package:"+name, row.stringify());
 		for(const ss_ &t : names)
 			palette_add(t, false);
+		// [KIT_DRAFT_TYPES]
+		each_other_types([&]{
+			ss_ ignore;
+			reload();
+			for(const ss_ &t : names)
+				if(load_type(t, ignore))
+					palette_add(t, false);
+		});
 		// An upgrade: each authored instance of an older version of its
 		// types made the new one's (entity_from_json() migrates it)
 		// simplified: the authored ones; an entity made in play runs on

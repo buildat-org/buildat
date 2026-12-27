@@ -5,6 +5,9 @@
 -- component of that type: a deck or the dice under it are no seats; in id
 -- order); the rest and latecomers watch until the next start, but by `late`
 -- ([KIT_BOARD_START]: a friend invited into a game with a bot takes its seat).
+-- [KIT_TABLE_READY] ready: between games the players say who of them plays the
+-- next one, by a list and buttons of Kit's (own) or the game's own.
+-- [KIT_TABLE_START_WHO] start with a list of bys: those of them alone.
 -- says: whose turn it is, in words. new_game: its button. Rounds: in
 -- mode all everyone acts in each, in order one seat after another (turn;
 -- next: the given seat's turn after this one, a trick's winner leading, a
@@ -139,6 +142,76 @@ local function fresh(s)
 	s.done, s.due, s.had, s.awaited, s.rest = false, nil, nil, nil, nil
 end
 
+-- Whether nobody is there to play for: every person with a seat away, or of
+-- bots alone every one gone
+local function deserted(c)
+	local person, bot = false, false
+	for _, s in ipairs(c.state.seats) do
+		if s.seat > 0 then
+			if s.by:match("^player:") then
+				if not s.away then
+					return false
+				end
+				person = true
+			end
+			bot = bot or not s.away
+		end
+	end
+	return person or not bot
+end
+
+-- An output, also to the game's own types on its entity
+local function out(c, name, value, by)
+	c:emit(name, value, by or "app")
+	c:send(c.id, name, value, by or "app", {kit = false})
+end
+
+-- [KIT_TABLE_READY] Whether the ready list is open: between games (and while
+-- one waits with all its people away, which a start replaces)
+local function lobby(c)
+	return c.params.ready and c.params.who ~= "chairs" and (not playing(c) or deserted(c))
+end
+
+-- Who is ready, those not here any more left out ({[by] = true}, the names);
+-- told as it changes. Bots with a seat to take always are
+local function readies(c)
+	local was, l, on, names, n = {}, {}, {}, {}, 0
+	for _, by in ipairs(c.state.ready) do
+		was[by] = true
+	end
+	for _, p in ipairs(lobby(c) and c.players or {}) do
+		if eligible(c, p) then
+			n = n + 1
+			if p.bot or was[p.by] then
+				l[#l + 1], on[p.by], names[#names + 1] = p.by, true, p.label
+			end
+		end
+	end
+	if table.concat(l, " ") ~= table.concat(c.state.ready, " ") then
+		c.state.ready = l
+		out(c, "ready_list", l)
+	end
+	return on, names, n
+end
+
+-- What a player's own list has (Kit's look of it all): its title and rows,
+-- {{label, "", what it does}...}
+local function ready_rows(c, s, names, n)
+	local min = c.params.min_seats
+	if lobby(c) then
+		local title = "Ready (" .. #names .. " of " .. n .. ")" .. (names[1] and ": " or "") ..
+				table.concat(names, ", ", 1, math.min(#names, 8)) ..
+				(#names > 8 and " and " .. #names - 8 .. " more" or "") ..
+				(#names < min and min > 1 and ". A game needs " .. min or "")
+		return title, {{s.ready and "Not ready" or "Ready", "", s.ready and "unready" or "ready"},
+			s.ready and #names >= min and {"Start", "", "start"} or nil}
+	elseif s.seat == 0 then
+		return playing(c) and "You are watching this game" or "", {}
+	end
+	return "", {c.params.new_game and {c.state.sure == s.by and "End this game?" or "New game", "",
+		"new_game"} or nil}
+end
+
 -- The shared roster: the seats in order, each state acting, waiting (order
 -- mode, not their turn; free: not picked), done (again: it may be undone), away or
 -- gone (away for good); then the players watching
@@ -167,9 +240,19 @@ local function roster(c)
 		end
 	end
 	c.state.seats = l
+	local ready, names, n = readies(c)
 	-- (the New game button: up for who is seated, and here)
 	local own = {}
-	for _, s in ipairs(c.params.new_game and l or {}) do
+	for _, s in ipairs(l) do
+		s.ready = ready[s.by]
+		-- (ready_buttons off: the New game button alone)
+		if c.params.ready and (c.params.ready_buttons or s.seat > 0 and not lobby(c)) and
+				not s.away and s.by:match("^player:") then
+			local title, rows = ready_rows(c, s, names, n)
+			own[s.by] = {shown = title ~= "" or #rows > 0, value = {title = title, rows = rows}}
+		end
+	end
+	for _, s in ipairs(c.params.new_game and not c.params.ready and l or {}) do
 		if s.seat > 0 and not s.away and s.by:match("^player:") then
 			own[s.by] = {shown = true, value = c.state.sure == s.by and
 					"End this game?" or "New game"}
@@ -187,30 +270,6 @@ local function seated(c, here)
 		end
 	end
 	return n
-end
-
--- Whether nobody is there to play for: every person with a seat away, or of
--- bots alone every one gone
-local function deserted(c)
-	local person, bot = false, false
-	for _, s in ipairs(c.state.seats) do
-		if s.seat > 0 then
-			if s.by:match("^player:") then
-				if not s.away then
-					return false
-				end
-				person = true
-			end
-			bot = bot or not s.away
-		end
-	end
-	return person or not bot
-end
-
--- An output, also to the game's own types on its entity
-local function out(c, name, value, by)
-	c:emit(name, value, by or "app")
-	c:send(c.id, name, value, by or "app", {kit = false})
 end
 
 -- A camera on a seat (0: the controls' own frame); by nil: everyone's (who
@@ -575,8 +634,61 @@ local function seat_times(c)
 	check(c)
 end
 
-local function start(c)
+-- [KIT_TABLE_START_WHO] start's value as a list of bys (of them, or of seats as
+-- began has them), one by in it at least; nil: everybody (what else a link to it
+-- carries, {} too)
+local function listed(c, v)
+	local l, some = {}, false
+	for i, x in ipairs(type(v) == "table" and v or {}) do
+		l[i] = tostring(type(x) == "table" and x.by or x)
+		some = some or l[i]:match("^player:.") or l[i]:match("^bot:.")
+	end
+	if some then
+		return l
+	elseif type(v) == "table" and next(v) ~= nil or type(v) == "string" and v:match("^player:") then
+		c:log("start: its value is no list of bys, {\"player:1\", ...}: as with none")
+	end
+end
+
+-- Those of a list who can have a seat, {[by] = true}; the others said
+local function picked(c, list)
+	local l = {}
+	for _, by in ipairs(list) do
+		local p, why = nil, nil
+		for _, q in ipairs(c.players or {}) do
+			p = q.by == by and q or p
+		end
+		if not p then
+			why = "is no player's by"
+		elseif not eligible(c, p) then
+			why = (p.away or not p.here) and "is away" or p.bot and c.params.who ~= "chairs" and
+					"is a bot (bots is off)" or "does not sit at it"
+		end
+		if why then
+			c:log("start:", by, p and "(" .. p.label .. ")" or "", why)
+		end
+		l[by] = not why or nil
+	end
+	return l
+end
+
+-- (by: who asked; nobody: the game)
+local function start(c, value, by)
 	local st = c.state
+	local list, asked = listed(c, value), true
+	if not list and lobby(c) then
+		-- (a link from a kit/spawner's spawned, or from ended, starts none: the
+		-- people do, once one of them is ready)
+		local on = readies(c)
+		list, asked = st.ready, false
+		if by and by:match("^player:") and not on[by] then
+			return c:log("start: not by", c:name(by), "who is not ready")
+		elseif by and by:match("^bot:") then
+			return c:log("start: not by", c:name(by), "a bot: those ready start it")
+		elseif not table.concat(list, " "):match("player:") then
+			return c:log("start: nobody is ready")
+		end
+	end
 	if playing(c) then
 		if not deserted(c) then
 			return c:log("start: a game is on")
@@ -587,11 +699,12 @@ local function start(c)
 	local max = #ids > 0 and math.min(#ids, c.params.max_seats) or
 			c.params.max_seats
 	local pl, key, rank = {}, {}, {}
+	local only = list and picked(c, list)
 	for i, by in ipairs(st.came) do
 		rank[by] = i
 	end
 	for i, p in ipairs(c.players or {}) do
-		if eligible(c, p) then
+		if eligible(c, p) and (not only or only[p.by]) then
 			pl[#pl + 1] = p
 			key[p.by] = c.params.order == "random" and math.random() or
 					c.params.order == "name" and p.label or
@@ -599,6 +712,11 @@ local function start(c)
 		end
 	end
 	table.sort(pl, function(a, b) return key[a.by] < key[b.by] end)
+	for i = #pl, 1, -1 do -- (bots only where the people ready leave a seat)
+		if not asked and pl[i].bot and #pl > max then
+			table.remove(pl, i)
+		end
+	end
 	local l, began, names = {}, {}, {}
 	for i = 1, math.min(#pl, max) do
 		local p = pl[i]
@@ -610,12 +728,21 @@ local function start(c)
 	end
 	if #l < c.params.min_seats then
 		says(c, "Waiting for players: " .. #l .. " of " .. c.params.min_seats)
-		return c:log("start: " .. #l .. " here, " .. c.params.min_seats ..
+		return c:log("start: " .. #l .. (list and (asked and " of those listed" or " ready") or "") .. " here, " .. c.params.min_seats ..
 				" needed")
+	end
+	for i = max + 1, list and #pl or 0 do
+		c:log("start: no seat left for", pl[i].label .. ":", max, "seats")
 	end
 	st.seats, st.phase, st.round, st.turn, st.next = l, "play", 0, "", 0
 	st.mode, st.clock = c.params.mode, c.now
 	st.picked, st.taken, st.sure, st.limit_at = false, 0, "", false
+	st.passed = {}
+	for _, p in ipairs(list and c.players or {}) do
+		if eligible(c, p) and not only[p.by] then
+			st.passed[#st.passed + 1] = p.by
+		end
+	end
 	roster(c)
 	c:log("began", table.concat(names, ", "))
 	out(c, "began", began)
@@ -650,8 +777,47 @@ local function new_game(c, by)
 		return roster(c)
 	elseif playing(c) then
 		finish(c, "stopped")
+		if lobby(c) then -- (who plays the next one is asked)
+			return
+		end
 	end
-	start(c)
+	start(c, nil, by)
+end
+
+-- [KIT_TABLE_READY] A player (by the game: the one whose by it gives) is ready
+-- for the next game, or is not
+local function set_ready(c, on, value, by)
+	by = by and by:match("^player:") and by or value
+	local st, name = c.state, on and "ready" or "unready"
+	local s = nil
+	for _, o in ipairs(st.seats) do
+		s = o.by == by and not o.away and o or s
+	end
+	if not c.params.ready then
+		return c:log(name .. ": the setting ready is off")
+	elseif c.params.who == "chairs" then
+		return c:log(name .. ": with who chairs those who sit play")
+	elseif not s then
+		return c:log(name .. ":", tostring(by), "is nobody here")
+	elseif not lobby(c) then
+		return c:log(name .. ": a game is on")
+	end
+	-- (in c.players' order, as readies has it: told once)
+	local l, is = {}, {}
+	for _, o in ipairs(st.ready) do
+		is[o] = true
+	end
+	is[by] = on or nil
+	for _, p in ipairs(c.players or {}) do
+		l[#l + 1] = is[p.by] and p.by or nil
+	end
+	local was = table.concat(st.ready, " ")
+	st.ready = l
+	roster(c)
+	if table.concat(st.ready, " ") ~= was then
+		c:log(name, s.name, #st.ready)
+		out(c, "ready_list", st.ready)
+	end
 end
 
 -- [KIT_BOARD_START] A seat of a game under way for one who comes into it, by
@@ -663,6 +829,11 @@ local function late(c, by)
 	end
 	if not me or me.bot or not playing(c) or c.params.late == "watch" then
 		return
+	end
+	for _, b in ipairs(st.passed) do
+		if b == by then -- (here as it began and left out: no newcomer)
+			return
+		end
 	end
 	local s, n = nil, seated(c)
 	for _, o in ipairs(st.seats) do
@@ -752,18 +923,25 @@ return {
 	-- (the New game button, `own`'s: each seated player's)
 	ui = {kind = "button", when = "new_game", text = "{value}", anchor = "top",
 		x = 0, y = 9.4, width = 0, height = 0, size = 2.2, color = "#ffffff",
-		background = "#000000a0", border = "#808080a0", style = "shapes"},
+		background = "#000000a0", border = "#808080a0", style = "shapes",
+		-- ([KIT_TABLE_READY] or with `ready` the list, on the lower edge: no
+		-- board framed is under it)
+		instead = {kind = "list", when = "ready", text = "{value}", anchor = "bottom",
+			x = 0, y = 2, width = 0, height = 0, size = 3, color = "#ffffff",
+			background = "#000000a0", border = "#808080a0", style = "shapes"}},
 	about = {
 		group = "Game",
 		keywords = "board card turns seats players rounds",
 		what = "Seats and turns for a board or card game: who plays, whose turn, time limits, away and back. The game's own type beside it keeps the rules.",
 		inputs = {
-			start = "Seats the players here and begins round 1, unless a game is on (one whose people are all away is stopped and replaced).",
+			start = "Seats the players here and begins round 1, unless a game is on (one whose people are all away is stopped and replaced). With a list of players' bys as its value (or of seats, as began has them; one by in it at least) only those of them who can have a seat, in the order that order says; the others watch. One of the list who has none is said in the entity's log.",
 			stop = "Ends the game: ended \"stopped\"; with the value \"over\" ended \"over\" (the game is won).",
 			done = "The sender finished their move this round or turn (sent by the game's type with the player's by).",
 			undone = "The sender takes their done back, to move again: only while others are still acting in the same round (mode all, or free and picked by act; the roster has again = true for them); acts_again tells it was done. The time limit runs on. With a kit/board beside it send its take_back instead.",
 			act = "Free mode: the rules pick who may act now, each once, until done or timeout; own rounds end. Value: a seated player's by, a list of them, \"all\", nothing (nobody), or {who = one of these (none: \"all\"), except = a by, limit = seconds (none: time_limit)}.",
 			new_game = "Ends the game under way and starts another. By a seated player, who is asked for a second one within 5 seconds while others play too, or by the game itself.",
+			ready = "The sender is ready for the next game (the setting ready). By the game itself: the player whose by it gives.",
+			unready = "The sender is not ready after all; the value as ready's.",
 			next = "Order mode: the next turn is this seat's instead of the one after (a trick's winner leads, a skip, play reversed). Value: a seated player's by.",
 		},
 		outputs = {
@@ -777,6 +955,7 @@ return {
 			ended = "The game ended. Value: \"over\" (its rounds ran out, or stop \"over\") or \"stopped\".",
 			left = "A seated player went away. Value: their by.",
 			back = "A seated player came back to their seat, or one who came late took one (late). Value: their by.",
+			ready_list = "Who is ready changed (the setting ready). Value: a list of their bys, as start takes it.",
 			says = "What to show everyone, for a kit/ui_text: whose turn it is (order mode), or how many a start still waits for, or whom the game waits for (away wait); empty as a game is stopped. Who won is the game's own type's to say.",
 			frame = "For kit/controls' frame: a seat's entity id for a player's camera (by them) or everyone's; 0 the controls' own frame. A kit/board beside it with no kit/seats under it, or with who chairs: the board.",
 		},
@@ -790,6 +969,8 @@ return {
 			bots = "Bots take seats too.",
 			late = "Who comes during a game: watch (until the next start); bot (takes the seat of a bot, or of one gone for good); seat (the same, else one more seat, up to max_seats).",
 			new_game = "A small New game button on each seated player's screen (the new_game input), under where a kit/ui_text at the top has whose turn it is.",
+			ready = "Between games each player says whether they are ready: a Ready button of their own at the screen's lower edge, the names of the ready over it, and Start for whoever is ready, once min_seats are. start seats the ready alone, the others watch, and after a game everyone is asked again (New game then ends the one under way). Who leaves or goes away is not ready. Bots always are, but start by one, or by a link with no person ready, begins nothing (a playtest of bots alone: start with a list of their bys). Who was here and not ready watches until the next start, late or not. The roster's rows have ready = true. Not with who chairs: those who sit play.",
+			ready_buttons = "With ready: Kit's own list and buttons on the players' screens. Off (new_game's stays): the game draws its own, by the inputs ready, unready and start and the state ready.",
 			rounds = "Rounds in a game (0: until stop); free mode: each seat's.",
 			settle = "Seconds after the last done before the next turn or round (free mode: after the seat's own).",
 			time_limit = "Seconds a seat has to be done, then timeout (0: no limit); free mode: each seat's own clock. It stands while everyone with a seat is away: the game waits for them, its bots too.",
@@ -812,6 +993,8 @@ return {
 		late = {type = "string", default = "watch",
 			choices = {"watch", "bot", "seat"}},
 		new_game = {type = "bool", default = false},
+		ready = {type = "bool", default = false},
+		ready_buttons = {type = "bool", default = true},
 		rounds = {type = "number", default = 0, min = 0, max = 10000},
 		settle = {type = "number", default = 1, min = 0, max = 60},
 		time_limit = {type = "number", default = 0, min = 0, max = 86400},
@@ -826,6 +1009,8 @@ return {
 		round = {default = 0, shared = true},
 		turn = {default = "", shared = true},
 		seats = {default = {}, shared = true},
+		ready = {default = {}, shared = true}, -- (their bys)
+		passed = {default = {}}, -- (here at the start, not ready or not on its list)
 		at = {default = 0},
 		taken = {default = 0},
 		next = {default = 0},
@@ -845,12 +1030,12 @@ return {
 		own = {default = {}, per_player = true},
 		sure = {default = ""},
 	},
-	inputs = {start = "none", stop = "any", done = "none", undone = "none", next = "string",
-		act = "any", new_game = "none"},
+	inputs = {start = "any", stop = "any", done = "none", undone = "none", next = "string",
+		act = "any", new_game = "none", ready = "any", unready = "any"},
 	outputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", skipped = "string", ended = "string",
 		left = "string", back = "string", acts_again = "string", says = "string",
-		frame = "entity"},
+		ready_list = "any", frame = "entity"},
 	on_start = function(c)
 		roster(c)
 		frame(c, 0)
@@ -877,7 +1062,9 @@ return {
 		local st = c.state
 		clock(c)
 		if input == "start" then
-			start(c)
+			start(c, value, by)
+		elseif input == "ready" or input == "unready" then
+			set_ready(c, input == "ready", value, by)
 		elseif input == "new_game" then
 			new_game(c, by)
 		elseif input == "act" then
@@ -916,9 +1103,20 @@ return {
 			out(c, "acts_again", by, by)
 		end
 	end,
-	on_ui = function(c, phase, by)
-		if phase == "pressed" then
+	on_ui = function(c, phase, by, row)
+		if phase ~= "pressed" then
+			return
+		elseif not c.params.ready then
+			return new_game(c, by)
+		end
+		local own = c.state.own[by]
+		local what = own and own.value.rows[row] and own.value.rows[row][3]
+		if what == "start" then
+			start(c, nil, by)
+		elseif what == "new_game" then
 			new_game(c, by)
+		elseif what then
+			set_ready(c, what == "ready", nil, by)
 		end
 	end,
 	-- (away: a wait begun or let go)

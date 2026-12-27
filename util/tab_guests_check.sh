@@ -702,3 +702,4 @@ for what in "a guest before hosting: null" "a guest while hosting: true" "a gues
 done
 echo "ok: the page: no guest before it hosts or after; one in by the link while it does; the server gone, the guests' channels closed"
 echo "$verdict${not_run:+. NOT RUN: $not_run}"
+exit 0

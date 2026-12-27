@@ -387,7 +387,7 @@ b.onclick = function(){
 	crypto.getRandomValues(a);
 	state = Array.prototype.map.call(a, function(x){
 		return (x + 256).toString(16).slice(1); }).join("");
-	window.open(b.dataset.sp + "/authorize?listing=" +
+	window.open(b.dataset.sp + "/authorize?again=1&listing=" +
 		encodeURIComponent(b.dataset.listing) + "&origin=" +
 		encodeURIComponent(location.origin) + "&state=" + state, "_blank",
 		"noopener");

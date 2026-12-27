@@ -21,6 +21,10 @@ namespace starport_announce
 		ss_ prev_sub;
 		ss_ moved_from;
 		ss_ moved_to;
+		int64_t made_s = 0; // when the token was made (unix time)
+		// When the ID last logged in to its Starport by its password; 0 from
+		// a Starport that does not say
+		int64_t login_s = 0;
 	};
 
 	struct Interface

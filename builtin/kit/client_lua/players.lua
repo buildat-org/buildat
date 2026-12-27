@@ -249,11 +249,11 @@ local function draw_body(b, at, yaw, pitch, speed, mining, h, dt, sit)
 	-- second do; none in the editor or Ended, still when nothing else moves;
 	-- [KIT_BOARD_START] nor where no player has a body: a bot at a board)
 	if anim ~= "stand" then
-		M.wake()
+		M.wake(nil, "players")
 	elseif K.E.editing or not K.E.running or M.no_body() then
 		dt = 0
 	elseif b.root.enabled then
-		M.wake(0.1)
+		M.wake(0.1, "players")
 	end
 	b.frame = (b.frame + dt * rate) % #model.anims[anim]
 	pose(b, anim, b.frame, pitch)
@@ -429,7 +429,7 @@ local function hooked(b, id, n, at, draw, shown)
 	local ok, err = pcall(draw, s, b.mnode, id == P.you and M.drawn_yaw() or nil,
 			M.movement_params())
 	if ok then
-		M.wake_by(err)
+		M.wake_by(err, "players")
 	elseif not b.mfailed then
 		b.mfailed = true
 		log:warning("kit: the movement's draw: " .. tostring(err))
@@ -554,7 +554,7 @@ function M.draw_players(own, yaw, pitch, h, show_own)
 				local ms = id ~= P.you and b.samples
 				if not b.at or b.at ~= at or b.flash_till or
 						ms and ms[#ms].t > t - DELAY then
-					M.wake()
+					M.wake(nil, "players")
 				end
 				b.at = at
 				local want = id == P.you and yaw or tonumber(pyaw) or 0
@@ -563,7 +563,7 @@ function M.draw_players(own, yaw, pitch, h, show_own)
 					local dd = ((want - b.yaw) % 360 + 540) % 360 - 180
 					want = b.yaw + dd * math.min(1, dt * 15)
 					if math.abs(dd) > 0.05 then
-						M.wake()
+						M.wake(nil, "players")
 					end
 				end
 				b.yaw = want
@@ -725,6 +725,7 @@ local function set_hint(text)
 	if not SP.hint then
 		SP.hint = magic.ui.root:CreateChild("Text")
 		SP.hint:SetFont(magic.cache:GetResource("Font", buildat.font_mono), 15)
+		SP.hint.priority = -59 -- (as hands.lua's)
 	end
 	if text then
 		SP.hint:SetText(text)

@@ -750,8 +750,9 @@ __buildat_served_overrides = {
 	end,
 }
 -- And the login page's, sandbox.lua's run_script_file: the served ones, with
--- the whole storage. Its environment is no "=served" one, so buildat.eval
--- runs nothing in it for a game that hands it over as a hook
+-- the whole storage and its own packets (packet.lua). Its environment is
+-- no "=served" one, so buildat.eval runs nothing in it for a game that hands
+-- it over as a hook
 __buildat_login_overrides = {
 	storage_read = function(name)
 		return storage_read_in(name, "server")

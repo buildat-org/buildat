@@ -436,6 +436,7 @@ client handler on_add
 client handler on_click
 client handler on_drag
 client handler on_enter
+client handler on_input
 client handler on_leave
 client handler on_press
 client handler on_release
@@ -669,6 +670,8 @@ type kit/board param cell | {"default": 1, "kind": "number", "max": 16, "min": 0
 type kit/board param columns | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param confirm | {"default": false, "kind": "bool"}
 type kit/board param confirm_after | {"default": 0, "kind": "number", "max": 3600, "min": 0}
+type kit/board param confirm_beside | {"default": false, "kind": "bool"}
+type kit/board param dots | {"default": true, "kind": "bool"}
 type kit/board param each_seat | {"default": false, "kind": "bool"}
 type kit/board param grid | {"choices": ["square", "hex", "hex_flat", "none"], "default": "square", "kind": "string"}
 type kit/board param hide_moves | {"default": false, "kind": "bool"}
@@ -722,6 +725,7 @@ type kit/board state lit | per_player
 type kit/board state marks | shared
 type kit/board state mine | per_player
 type kit/board state n
+type kit/board state own_due | per_player
 type kit/board state own_laid | per_player
 type kit/board state pieces | shared
 type kit/board state stock | shared
@@ -1759,6 +1763,8 @@ type kit/table param min_seats | {"default": 1, "kind": "number", "max": 32, "mi
 type kit/table param mode | {"choices": ["all", "order", "free"], "default": "all", "kind": "string"}
 type kit/table param new_game | {"default": false, "kind": "bool"}
 type kit/table param order | {"choices": ["join", "random", "name", "chair"], "default": "join", "kind": "string"}
+type kit/table param ready | {"default": false, "kind": "bool"}
+type kit/table param ready_buttons | {"default": true, "kind": "bool"}
 type kit/table param rounds | {"default": 0, "kind": "number", "max": 10000, "min": 0}
 type kit/table param seat_type | {"default": "", "kind": "string"}
 type kit/table param settle | {"default": 1, "kind": "number", "max": 60, "min": 0}
@@ -1769,9 +1775,11 @@ type kit/table input act | any
 type kit/table input done | none
 type kit/table input new_game | none
 type kit/table input next | string
-type kit/table input start | none
+type kit/table input ready | any
+type kit/table input start | any
 type kit/table input stop | any
 type kit/table input undone | none
+type kit/table input unready | any
 type kit/table output acts_again | string
 type kit/table output all_done | number
 type kit/table output back | string
@@ -1779,6 +1787,7 @@ type kit/table output began | any
 type kit/table output ended | string
 type kit/table output frame | entity
 type kit/table output left | string
+type kit/table output ready_list | any
 type kit/table output round | number
 type kit/table output says | string
 type kit/table output skipped | string
@@ -1793,8 +1802,10 @@ type kit/table state limit_at
 type kit/table state mode
 type kit/table state next
 type kit/table state own | per_player
+type kit/table state passed
 type kit/table state phase | shared
 type kit/table state picked
+type kit/table state ready | shared
 type kit/table state round | shared
 type kit/table state said
 type kit/table state seats | shared
@@ -1940,6 +1951,7 @@ type kit/ui_button | version 2
 type kit/ui_button handlers | migrate on_input on_params on_ui
 type kit/ui_button param action | {"default": "", "kind": "string"}
 type kit/ui_button param anchor | {"choices": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"], "default": "bottom", "kind": "string"}
+type kit/ui_button param at_once | {"default": false, "kind": "bool"}
 type kit/ui_button param background | {"default": "#000000a0", "kind": "string"}
 type kit/ui_button param border | {"default": "#808080a0", "kind": "string"}
 type kit/ui_button param closes | {"default": false, "kind": "bool"}
@@ -2005,9 +2017,10 @@ type kit/ui_input output entered | string
 type kit/ui_input state own | per_player
 type kit/ui_input state shown | shared
 type kit/ui_panel | version 2
-type kit/ui_panel handlers | migrate on_input on_params
+type kit/ui_panel handlers | migrate on_input on_params on_ui
 type kit/ui_panel param anchor | {"choices": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"], "default": "center", "kind": "string"}
 type kit/ui_panel param appear | {"choices": ["none", "fade", "slide"], "default": "none", "kind": "string"}
+type kit/ui_panel param at_once | {"default": false, "kind": "bool"}
 type kit/ui_panel param background | {"default": "#000000a0", "kind": "string"}
 type kit/ui_panel param border | {"default": "#808080a0", "kind": "string"}
 type kit/ui_panel param color | {"default": "#ffffff", "kind": "string"}
@@ -2016,10 +2029,11 @@ type kit/ui_panel param height | {"default": 15, "kind": "number", "max": 400, "
 type kit/ui_panel param keyboard | {"choices": ["auto", "on", "off"], "default": "auto", "kind": "string"}
 type kit/ui_panel param layout | {"choices": ["none", "column", "row", "auto"], "default": "none", "kind": "string"}
 type kit/ui_panel param order | {"default": 0, "kind": "number", "max": 40, "min": -40}
-type kit/ui_panel param screen | {"choices": ["none", "full", "over"], "default": "none", "kind": "string"}
+type kit/ui_panel param screen | {"choices": ["none", "full", "over", "cover"], "default": "none", "kind": "string"}
 type kit/ui_panel param shown | {"default": false, "kind": "bool"}
 type kit/ui_panel param size | {"default": 1.7, "kind": "number", "max": 30, "min": 0.5}
 type kit/ui_panel param style | {"choices": ["shapes", "plain"], "default": "shapes", "kind": "string"}
+type kit/ui_panel param tap_closes | {"default": false, "kind": "bool"}
 type kit/ui_panel param title | {"default": "", "kind": "string"}
 type kit/ui_panel param to | {"choices": ["everyone", "player", "team"], "default": "everyone", "kind": "string"}
 type kit/ui_panel param width | {"default": 30, "kind": "number", "max": 400, "min": 0}
@@ -2028,6 +2042,7 @@ type kit/ui_panel param y | {"default": 0, "kind": "number", "max": 400, "min": 
 type kit/ui_panel input hide | none
 type kit/ui_panel input show | none
 type kit/ui_panel input toggle | none
+type kit/ui_panel output pressed | none
 type kit/ui_panel output shown | bool
 type kit/ui_panel state own | per_player
 type kit/ui_panel state shown | shared
@@ -2085,6 +2100,7 @@ type kit/ui_text param border | {"default": "#808080a0", "kind": "string"}
 type kit/ui_text param clear_after | {"default": 0, "kind": "number", "max": 3600, "min": 0}
 type kit/ui_text param color | {"default": "#ffffff", "kind": "string"}
 type kit/ui_text param height | {"default": 0, "kind": "number", "max": 400, "min": 0}
+type kit/ui_text param keep_clear | {"default": false, "kind": "bool"}
 type kit/ui_text param on_change | {"choices": ["none", "pop", "pop_words"], "default": "none", "kind": "string"}
 type kit/ui_text param order | {"default": 0, "kind": "number", "max": 40, "min": -40}
 type kit/ui_text param shown | {"default": true, "kind": "bool"}

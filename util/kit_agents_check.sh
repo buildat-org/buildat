@@ -8,7 +8,7 @@
 # of the check's own (the user's clipboard is not touched):
 #   1. My account, Connect an agent...: a Builder token made (labelled "My
 #      agent"), its address alone copied by its Copy, the token by its own
-#      (xclip reads them), the Claude Code example (a ready `claude mcp add`
+#      and by hand (xclip reads them), the Claude Code example (a ready `claude mcp add`
 #      line) and the JSON config one each shown by its button and copied;
 #      then an Admin one labelled "admin agent"; neither token in a log;
 #   2. an MCP client (Python's stdlib) with the builder token: initialize
@@ -31,6 +31,8 @@
 #      watch read back by get_events, get_log and the state; a new scene
 #      taking the agent's edits there and back; every edit of it undone, the
 #      entities as before; get_guide's topic "visuals"; get_state's round;
+#      [MCP_NEW_TOOLS] its topic "tools" (this token's tools/list) and a
+#      batch of one op: as that tool called alone, refusals too;
 #   2c. [KIT_AGENT_VISUALS] by the admin token (a minute's 120 calls are the
 #      builder's): get_state's scene entity and where each scene's root
 #      types come from; that entity as a parent; set_param's params (all or
@@ -116,7 +118,7 @@ mkfifo "$t/cmd"
 sleep 900 > "$t/cmd" &
 CHECK_PIDS+=($!)
 DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 BUILDAT_JOIN_NAME=kitboss \
-	BUILDAT_JOIN_CODE=$code BUILDAT_JOIN_CREATE=1 \
+	BUILDAT_JOIN_CODE=$code BUILDAT_JOIN_CREATE=1 BUILDAT_JOIN_KEEP=1 \
 	timeout 600 bin/buildat -C "$t/client_cache" -D "$t/cu" \
 	-s localhost:$SERVER_PORT -w 1024x700 -l 3 -o sound_mute=1 -c - \
 	< "$t/cmd" > "$CL" 2>&1 &
@@ -141,6 +143,12 @@ url=$(clip "")
 step 10 "accounts: agents: the token copied" "frames 3" 'click Button "copy token"'
 tok=$(clip "$url")
 [[ $tok =~ ^bat_[0-9a-f]{64}$ ]] || fail "the token copied is not one: $tok"
+# ... and by hand, out of its field
+printf x | DISPLAY=$d timeout 5 xclip -selection clipboard -i
+cmd "frames 3" 'click LineEdit "bat_*"' "frames 3" "keydown ctrl" "keypress a" \
+	"frames 2" "keypress c" "keyup ctrl" "frames 3"
+got=$(clip x)
+[ "$got" = "$tok" ] || fail "the token copied by hand is \"$got\""
 step 10 "accounts: agents: the Claude Code example shown" "frames 3" 'click Button "Claude Code"'
 step 10 "accounts: agents: the Claude Code example copied" "frames 3" \
 	'click Button "copy Claude Code example"'
@@ -199,8 +207,13 @@ def rpc(token, method, params=None, status=200):
     assert j["jsonrpc"] == "2.0" and j["id"] == n, j
     return j
 def call(token, name, args={}, error=False):
-    r = rpc(token, "tools/call", {"name": name, "arguments": args})["result"]
-    c = r["content"]
+    # (a token's 120 calls a minute: waited out)
+    for i in range(70):
+        r = rpc(token, "tools/call", {"name": name, "arguments": args})["result"]
+        c = r["content"]
+        if not str(c[0].get("text")).startswith("Over 120 calls a minute"):
+            break
+        time.sleep(1)
     assert len(c) == 1 and c[0]["type"] == "text", r
     assert r["isError"] == error, (name, args, r)
     print(" ", name, json.dumps(args), "->", c[0]["text"][:120])
@@ -321,6 +334,29 @@ elif phase == "build":
             "export_scene", "photorealism", "put_texture", "get_ground"):
         assert w in vis, (w, vis)
     call(tok, "get_guide", {"topic": "nope"}, error=True)
+    # [MCP_NEW_TOOLS] the tools as they are now, this token's alone; a batch
+    # of one op calls any of them, with that tool's rights, caps and refusals
+    names = [t["name"] for t in rpc(tok, "tools/list")["result"]["tools"]]
+    tt = call(tok, "get_guide", {"topic": "tools"})
+    assert re.findall(r"^- (\w+)\(", tt, re.M) == names, tt
+    assert re.search(r"\n- link\([^)]*\bid: integer", tt) and len(tt) < 32768, (len(tt), tt)
+    whole = call(tok, "get_guide", {"topic": "tools", "tool": "put_type"})
+    assert whole.startswith("put_type: Puts a custom type") and '"required"' in whole, whole
+    call(tok, "get_guide", {"topic": "tools", "tool": "set_builder"}, error=True)
+    assert 'topic "tools"' in ins and "batch with one op" in ins, ins
+    def one(tool, args=None, error=False):
+        op = {"tool": tool} if args is None else {"tool": tool, "args": args}
+        return call(tok, "batch", {"ops": [op]}, error=error)
+    assert one("list_types", {"type": "kit/timer"}) == call(tok, "list_types", {"type": "kit/timer"})
+    assert isinstance(json.loads(one("get_state")), dict)
+    for tool, args in (("set_builder", {"name": "kitboss", "on": True}),
+            ("publish_log", {}), ("list_games", {}), ("nope", {}), ("batch", {"ops": []}),
+            ("get_voxels", {"at": [0, 0, 0], "size": [17, 16, 16]}),
+            ("rename", {"id": 1, "nope": 2}), ("rename", "x")):
+        r = one(tool, args, error=True)
+        if tool not in ("nope", "batch") and args != "x":
+            assert r == call(tok, tool, args, error=True), r
+    print("the tools' topic", len(tt), "characters")
     print("instructions", len(ins), "characters, get_guide", len(guide),
         "its visuals", len(vis))
     st = state(tok)
@@ -672,7 +708,10 @@ cmd "sync 2000" quit
 exec 3>&-
 wait $CLIENT 2>/dev/null
 # 5. On a phone (a touch client, 412x915): a token made, each button of the
-# page tapped (a tap fails on one off the screen or covered)
+# page tapped (a tap fails on one off the screen or covered). By the kept
+# login of 1 and with no password in the environment, so the page asks for it
+# ([ACCOUNTS_STEP_1]): a wrong one is told so there, then the right one
+cp -a "$t/cu" "$t/cu_phone"
 cat > "$t/phone.cmds" <<EOF
 wait_log_any 120000 Joined as kitboss
 wait_log_any 60000 player physics enabled
@@ -688,7 +727,20 @@ frames 3
 tap Button "Make a token..."
 frames 3
 tap Button "Make a token"
+wait_log 10000 accounts: asked again: password
+frames 5
+screenshot $t/phone_password.png
+text wrongpass99
+frames 2
+tap Button "Continue"
+wait_log 10000 accounts: asked again: password: Wrong password
+frames 5
+screenshot $t/phone_wrong.png
+delay 1000
+text checkpass12
+keypress Return
 wait_log 10000 accounts: agents: a token made, builder
+frames 3
 tap Button "copy URL"
 wait_log 10000 accounts: agents: the URL copied
 tap Button "copy token"
@@ -708,7 +760,7 @@ frames 3
 quit
 EOF
 run_client 60 "$t/phone.log" env DISPLAY=$d WAYLAND_DISPLAY= SDL_VIDEODRIVER=x11 \
-	BUILDAT_JOIN_NAME=kitboss BUILDAT_TOUCH=1 timeout 240 bin/buildat \
+	BUILDAT_JOIN_PASSWORD= BUILDAT_TOUCH=1 timeout 240 bin/buildat \
 	-C "$t/client_cache" -D "$t/cu_phone" -s localhost:$SERVER_PORT -w 412x915 \
 	-l 3 -o sound_mute=1 -c @"$t/phone.cmds" || fail "the phone's page ($t/phone.log)"
 for f in "$SL" "$CL" "$t/main.log"; do
@@ -716,7 +768,7 @@ for f in "$SL" "$CL" "$t/main.log"; do
 	grep -aqF "${adm#bat_}" "$f" && fail "the admin token is in $f"
 done
 grep -aqE "bat_[0-9a-f]{64}" "$t/phone.log" && fail "a token in $t/phone.log"
-for p in token token_json tokens switch phone; do
+for p in token token_json tokens switch phone phone_password phone_wrong; do
 	[ -s "$t/$p.png" ] || fail "no screenshot $t/$p.png"
 done
 echo "PASS: an agent token made, its address, the token and the examples copied apart and revoked on My account, the page's buttons tapped on a phone; Kit's MCP endpoint edits, runs, reads back and undoes as kitboss's agent with all its tools and its guide, refuses what it should; screenshots $t/token.png $t/token_json.png $t/tokens.png $t/switch.png $t/phone.png"

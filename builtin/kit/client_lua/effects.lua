@@ -474,7 +474,7 @@ buildat.sub_packet("kit:effect_arc", function(data)
 	for i = 1, ARC_DOTS do
 		local b = magic.ui.root:CreateChild("BorderImage")
 		b.blendMode = magic.BLEND_ALPHA
-		b.priority = 90
+		b.priority = -59
 		a.dots[i] = b
 	end
 	arcs[#arcs + 1] = a
@@ -516,7 +516,7 @@ end
 magic.SubscribeToEvent("Update", function()
 	local t = now_s()
 	if #bursts > 0 or #lights > 0 or #arcs > 0 then
-		M.wake()
+		M.wake(nil, "effects")
 	end
 	for i = #bursts, 1, -1 do
 		local b = bursts[i]
@@ -546,7 +546,7 @@ magic.SubscribeToEvent("Update", function()
 		draw_arcs(t)
 	end
 	if next(marks.dirty) and t - marks.at < MARK_EVERY then
-		M.wake(MARK_EVERY - (t - marks.at))
+		M.wake(MARK_EVERY - (t - marks.at), "effects")
 	elseif next(marks.dirty) then
 		marks.at = t
 		local t0 = buildat.get_time_us()

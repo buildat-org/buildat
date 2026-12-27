@@ -9,7 +9,9 @@
 # workbench) from apps/play's server, headless Chrome, no buildat server
 # for the game:
 #   1. The name asked, Manage's New game... from Brimstone Speedway, the
-#      editor (its frame split measured); a kit/sign placed;
+#      editor (its frame split measured); [KIT_DRAFT_TYPES] a custom type
+#      put in a draft (a second box in the page: its time, the page's
+#      memory before and after); a kit/sign placed;
 #   2. Games...: Export this game, the browser's download; Publish this
 #      game... says why not (the page reaches no Aitta) and sends nothing;
 #   3. Play mode, the race: Add bot from the pause menu, the race started,
@@ -52,6 +54,13 @@ cat > "$t/steps.json" <<'J'
  ["waitlog", "frame split: [0-9]+ frames", 30],
  ["waitlog", "frame split: [0-9]+ frames", 30],
  ["shot", "${OUT}/editor.png"],
+ ["eval", "performance.measureUserAgentSpecificMemory().then(m => 'memory ' + Math.round(m.bytes / 1048576) + ' MiB: ' + m.breakdown.filter(b => b.bytes > 1048576).map(b => (b.attribution[0] || {}).scope + ' ' + Math.round(b.bytes / 1048576)).join(', '))"],
+ ["event", "kit_edit {\"op\": \"draft\"}"], ["waitlog", "kit editor: in session [0-9]+ draft", 60],
+ ["event", "kit_type {\"op\": \"put\", \"name\": \"in_draft\", \"source\": \"return {version = 1}\"}"],
+ ["waitlog", "server: .*Draft [0-9]+ has types of its own: ", 60],
+ ["waitlog", "kit editor: type: put local/in_draft: Saved: .*in this draft only", 30],
+ ["eval", "performance.measureUserAgentSpecificMemory().then(m => 'memory ' + Math.round(m.bytes / 1048576) + ' MiB: ' + m.breakdown.filter(b => b.bytes > 1048576).map(b => (b.attribution[0] || {}).scope + ' ' + Math.round(b.bytes / 1048576)).join(', '))"],
+ ["event", "kit_edit {\"op\": \"leave_draft\"}"], ["waitlog", "kit editor: in session 0", 60], ["frames", 5],
  ["event", "kit_edit {\"op\": \"place\", \"type\": \"kit/sign\", \"pos\": [0, 1, 0]}"],
  ["waitlog", "server: .*An edit by tester: placed kit/sign", 20],
  ["frames", 5], ["key", "Escape"], ["waitlog", "pause: the menu shown", 10], ["frames", 3],
@@ -137,6 +146,7 @@ split() # <after regex> <nth> <label>
 split "kit editor: edit mode on" 2 editor
 split "starts the race" 1 race
 grep -a "eval: \"memory" "$t/drive.log"
+grep -ao "Draft [0-9]* has types of its own: .*" "$page"
 grep -a "server: .*network: .*ticks/s" "$page" | tail -1 | sed 's/.*network: /server: /'
 for f in "$here"/web/local/workbench/buildat_server.*; do
 	python3 -I -c 'import gzip, sys; b = open(sys.argv[1], "rb").read(); print("%s %.2f MB, %.2f gzipped" % (sys.argv[1].split("/")[-1], len(b) / 1e6, len(gzip.compress(b, 6)) / 1e6))' "$f"

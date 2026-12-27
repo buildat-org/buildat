@@ -18,12 +18,17 @@
 -- "player", a dialog for the player who used something.
 -- [KIT_LOBBY] `screen`: "none" (on the HUD, as above), "full" (the whole
 -- screen, the world not drawn under it nor the HUD over it: a lobby, a
--- menu) or "over" (placed as above, over the play view: a result card); a
+-- menu), "over" (placed as above, over the play view: a result card) or
+-- [KIT_UI_COVER] "cover" (the whole screen, over the game and the rest of the
+-- HUD, both seen through its background and neither getting a tap, a click or
+-- a drag: a "tap to begin", a card to read; each tap or click no button of its
+-- own takes signals "pressed", and with `tap_closes` hides it; its `at_once`
+-- as kit/ui_button's); a
 -- screen and its children are a layer of their own in the editor's HUD
 -- view, shown by a signal as any panel (kit/lobby's screens), any number of
 -- them a game
--- [KIT_UI_KEYS] `keyboard`: "auto" (a full screen while shown, an over one
--- while its player is out of play: a lobby, a result card; one on the HUD
+-- [KIT_UI_KEYS] `keyboard`: "auto" (a full screen while shown, an over one or
+-- a cover while its player is out of play: a lobby, a result card; one on the HUD
 -- never), "on" (while shown) or "off". Such a panel goes by the keys: its
 -- buttons (a scene list's rows too) and fields in order (by `order`, then
 -- as placed), Up and Down, Tab and Shift+Tab through them, Enter or Space
@@ -94,7 +99,9 @@ return {
 			choices = {"everyone", "player", "team"}},
 		shown = {cat = "hud", type = "bool", default = false},
 		screen = {cat = "hud", type = "string", default = "none",
-			choices = {"none", "full", "over"}},
+			choices = {"none", "full", "over", "cover"}},
+		tap_closes = {cat = "hud", type = "bool", default = false},
+		at_once = {cat = "hud", type = "bool", default = false},
 		keyboard = {cat = "hud", type = "string", default = "auto",
 			choices = {"auto", "on", "off"}},
 		appear = {cat = "hud", type = "string", default = "none",
@@ -116,6 +123,7 @@ return {
 		},
 		outputs = {
 			shown = "Sent on show, hide or toggle. Value: true if shown, false if hidden.",
+			pressed = "With screen \"cover\": a player tapped or clicked it, not one of its buttons.",
 		},
 		params = {
 			title = "The text at its top.",
@@ -134,13 +142,15 @@ return {
 			order = "Drawn over what it overlaps with a lower order.",
 			to = "Who sees a change: everyone, the player who set it off, or that player's team.",
 			shown = "Whether it is up at the start.",
-			screen = "none: on the HUD; full: the whole screen, no world under it; over: over the play view.",
+			screen = "none: on the HUD; full: the whole screen, no world under it; over: over the play view; cover: over the whole screen, the game seen under it but getting no taps.",
+			tap_closes = "With screen cover: a tap or click on it, not on its buttons, hides it.",
+			at_once = "Act at once: with screen cover, UI elements its pressed is linked to (to: player) change on the presser's screen without waiting for the server. A player's device then knows what the tap leads to: not for a secret answer.",
 			keyboard = "Whether the keys move through its buttons: auto, on (while shown) or off.",
 			appear = "How it comes up as it is shown, what it holds with it: at once (none), fading in or sliding in.",
 		},
 	},
 	inputs = {show = "none", hide = "none", toggle = "none"},
-	outputs = {shown = "bool"},
+	outputs = {shown = "bool", pressed = "none"},
 	-- [KIT_HUD_STYLE] Version 1's pixels as percents of the shorter side,
 	-- against a 1080 p screen
 	migrate = function(params, from)
@@ -172,5 +182,16 @@ return {
 		c:log(v.shown and "shown" or "hidden",
 				v == c.state and "for everyone" or "for " .. c:name(by))
 		c:emit("shown", v.shown)
+	end,
+	-- (a cover's alone: the server takes no other panel's)
+	on_ui = function(c, phase, by)
+		if phase ~= "pressed" then
+			return
+		end
+		c:log("pressed by", c:name(by))
+		c:emit("pressed")
+		if c.params.tap_closes then
+			c:send(c.id, "hide")
+		end
 	end,
 }

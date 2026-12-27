@@ -140,6 +140,8 @@
 				m_store ? "" : "the server is starting",
 				[&](const json::Value &req){
 			const ss_ account = jstr(req, "account");
+			if(jstr(req, "cmd") == "make" && !confirmed(packet.sender))
+				throw Exception(confirm_text(name));
 			if(account.empty() || account == name)
 				return agent_request(name, req);
 			if(!is_admin(name))
@@ -773,6 +775,8 @@
 			else if(why.empty() && m_store->get("approval/"+linked, pending))
 				why = "Your Starport ID is waiting for an admin of this server "
 						"to let it in";
+			else if(why.empty())
+				why = not_new_login(id, now);
 			if(!why.empty()){
 				log_i(MODULE, "OAuth: a Starport ID sign-in from %s refused: %s",
 						cs(r.address), cs(why));
