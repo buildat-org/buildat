@@ -88,7 +88,10 @@ server's log says so and the settings before it stay. An example:
   relay_secret   the relay's shared secret (coturn's static-auth-secret).
                  Without it there is no relay: friends whose networks do not
                  let them connect directly cannot play.
-  relay_key      what the helper beside the relay shows
+  relay_key      what the helper beside the relay shows. With it, there is a
+                 relay only while the helper reports (below). Without it no
+                 report is taken: nothing counts or caps what the relay
+                 carries, and the server's log says so.
   relay          on; drain: no new credentials, relays in use go on;
                  off: no new ones and the helper cuts the rest
 
@@ -112,7 +115,12 @@ reported in the server's log and has its default.
   relay_network_mb_day           8192   all games of one host's network
   relay_mb_day                  40960   in all
   relay_mb_month              1048576   in all
-  relay_credential_hours            6
+  relay_credential_hours            6   and the longest a relayed connection
+                                        lasts: the helper ends it then
+  relay_offers_per_address_hour    60   of one host's address: guests let in
+                                        with a relay to fall back on, used
+                                        or not
+  relay_offers_per_network_hour   120   of one host's network
   log_days                          7   0 for no log
 
 A day is a UTC day. The service holds 450 connections besides the hosts';
@@ -121,7 +129,192 @@ when they are full, one that has said nothing gives way.
 What the limits do not stop: somebody with 40 IPv4 addresses or 10 IPv6 /48s
 can still take the 400 games, and with 15 or 5 the other 450 connections, for
 as long as they stay. The games that run are not touched. The log shows the
-addresses to block in the web server.
+addresses to block in the web server. Three IPv4 addresses or two IPv6 /48s
+can fill the relay's total-quota (below) within some hours, by hosting and
+joining games of their own, and hold it until their credentials expire. Nobody
+else gets a relay then; those who can connect directly still do.
+
+The relay
+---------
+Friends whose networks do not let them connect directly play through a
+relay, coturn (https://github.com/coturn/coturn), a program of its own. The
+service gives each side of a connection a credential for it, and
+util/relay_helper.py beside it counts what it carries and ends the games that
+are over their cap. What passes through it is encrypted between the two
+browsers.
+
+The settings below were tried with coturn 4.19.2, built from its release, on
+loopback (util/relay_helper_check.sh runs them). Use that version or a newer
+one, and follow its security advisories; a distribution's package may be
+older.
+
+The relay needs a public IPv4 address that is on the machine itself. With
+203.0.113.5 for it, turnserver.conf:
+
+    listening-ip=203.0.113.5
+    listening-port=443
+    tls-listening-port=443
+    relay-ip=203.0.113.5
+    cert=<file>
+    pkey=<file>
+    realm=relay.example.org
+    use-auth-secret
+    static-auth-secret=<the service's relay_secret>
+    # Every address is denied as a peer, and then the relay's own allowed
+    denied-peer-ip=0.0.0.0-255.255.255.255
+    denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+    allowed-peer-ip=203.0.113.5
+    no-multicast-peers
+    no-tcp-relay
+    user-quota=6
+    total-quota=12000
+    max-bps=262144
+    unauthorized-ratelimit
+    # What the helper reads, and ends sessions by
+    verbose
+    log-min-level=info
+    log-file=/var/log/turnserver/turn.log
+    simple-log
+    no-stdout-log
+    cli
+    cli-ip=127.0.0.1
+    cli-password=<a password for the helper alone>
+
+- The file has secrets: readable by coturn's user alone. The password is there
+  as it is, like the shared secret. turnadmin -P -p <password> makes a hash of
+  it, but shows it to everybody on the machine in the list of processes.
+- Both sides get credentials for the same relay, so a relayed connection goes
+  from one's address on it to the other's, inside the machine. Nothing else is
+  a peer: not loopback, private, link-local or a cloud's metadata addresses,
+  not the internet, not IPv6 nor an IPv4 address written as IPv6. That leaves
+  no list of private networks to keep right. Without the two denied-peer-ip
+  lines an address with no rule is allowed. Do not set allow-loopback-peers.
+- What else listens on UDP on 203.0.113.5 is within reach of a player: have
+  nothing there. coturn's own port 443 is, and cannot be denied, as the rules
+  are by address: a player can send to it through the relay, which gets them
+  what they get from it directly, and counts to their game.
+- Everybody on the relay can send to anybody else's address on it, once they
+  know its port. The browser drops what is not of its connection, and it
+  counts to the sender's game.
+- The firewall lets in 443/UDP and 443/TCP. The relay's ports (49152 to
+  65535/UDP) are reached from the machine itself only.
+- One port takes TURN over UDP, over TCP and over TLS (1.2 and 1.3). The
+  service's relay_urls are then turn:<name>:443?transport=udp and
+  turns:<name>:443?transport=tcp.
+- user-quota is for one side of one connection, as coturn takes the name after
+  the expiry: the seventh allocation is refused. A guest let in is two such
+  names, so 12 allocations, held until the credential's expiry. total-quota is
+  in all, and has to be well over what one visitor can hold who hosts and joins
+  games of their own: with the limits above up to 7 hours' offers, 5040 from an
+  address and 10080 from a network. An allocation took a port of
+  the 16384, and 24 KB of memory and a file; over TLS 90 KB and two files. All
+  12000 are then some 300 MB, over TLS 1.1 GB, and 24000 files. coturn raises
+  its own limit of files up to the hard one: have that at 32768 or more
+  (LimitNOFILE in a systemd unit).
+- max-bps is bytes a second, each way, of one allocation; what is over is
+  dropped. Leave bps-capacity out: coturn takes the whole max-bps of each
+  allocation from it, used or not.
+- A credential that has expired gets no new allocation, and does not end one
+  that runs: a page could keep it as long as it likes. The helper ends it.
+- unauthorized-ratelimit has 10 answers a second over UDP for an address that
+  shows no good credential. Each new allocation takes one of them.
+- coturn reads a renewed certificate at a SIGUSR2.
+- SIGTERM ends the games on the relay at once. SIGUSR1 takes no new
+  allocations, and coturn stops some 10 s after the last has ended.
+
+The helper beside the relay
+---------------------------
+It needs Python 3.11 or newer and nothing else. Start it with the service:
+without its reports there is no relay. Its settings, JSON:
+
+    {"service": "https://tabs.example.org",
+     "relay_key": "<the service's relay_key>",
+     "cli_password": "<the password itself>",
+     "log": "/var/log/turnserver/turn.log",
+     "state": "/var/lib/tab-relay/state.json"}
+
+As a service of systemd, /etc/systemd/system/tab-relay-helper.service, with
+the settings in /etc/tab-relay.json, root's, mode 600:
+
+    [Unit]
+    Description=Counts and caps what the relay carries
+    After=coturn.service network-online.target
+    Wants=network-online.target
+
+    [Service]
+    User=turnserver
+    LoadCredential=settings.json:/etc/tab-relay.json
+    ExecStart=/usr/bin/python3 -I /usr/local/lib/relay_helper.py %d/settings.json
+    StateDirectory=tab-relay
+    ReadWritePaths=/var/log/turnserver
+    ProtectSystem=strict
+    ProtectHome=yes
+    PrivateTmp=yes
+    NoNewPrivileges=yes
+    RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+    Restart=always
+    RestartSec=5
+
+    [Install]
+    WantedBy=multi-user.target
+
+The user is coturn's own, as the helper renames and deletes coturn's log. The
+log's directory has to be that user's. coturn needs CAP_NET_BIND_SERVICE for
+port 443 when it is not started as root.
+
+- It reads the bytes from coturn's log, where each allocation's are written
+  after some 2000 packets relayed and at its end. For a game that sends 60
+  packets a second each way that is each 17 seconds; a slower one's bytes
+  come later, and all of them come. With the 10 s below such a game is cut
+  within some 30 s of its cap; one of 60 packets of 1200 bytes a second was
+  after 18.
+- What is counted is what each side sends through the relay, and 64 bytes for
+  each packet, as a small one costs its headers. What a provider bills is
+  about that much in and that much out.
+- **The log is the helper's.** It has the players' addresses, and grows with
+  what anybody sends. The helper deletes it when it is 16 MB or the UTC day is
+  over ("log_mb" sets the size), after reading it to its end. No logrotate may
+  touch it. With the helper stopped it only grows.
+- It asks the service every 10 s, for the games with no new bytes too, and
+  ends the sessions of the games it is told. A game that comes back on the
+  same credential is ended again within that time.
+- **Without a good report for 3 minutes the service gives no new relay
+  credentials**, nor from 30 s after its own start until the first one. The
+  relay's state is then "unreported" in /v1/stats and /v1/health, the
+  server's log says so at the change each way, and pages are told that there
+  is no relay, as at a cap. Friends who can connect directly still can. The
+  next good report brings it back. A report is not good when the helper
+  cannot read coturn's log, does not know its lines, has no answer from its
+  command line, cannot write its state, or the log's disk has under 1 MB
+  left. Its bytes are counted all the same.
+- What is on the relay with the helper stopped stays, uncapped but for max-bps,
+  for as long as the page keeps it, and a credential given before can be used
+  until its relay_credential_hours are over.
+- It ends the sessions whose credential has expired. The clocks of its machine
+  and the service's have to be right.
+- Killed or restarted, it goes on from where it was. A report the service did
+  not answer is sent again with the same name and counted once.
+- **When the service does not answer**, the bytes are kept and sent later, and
+  after 5 minutes the helper's log says so. New relaying is not stopped, as
+  nobody gets a new credential from a service that is down; the last caps for
+  a game and for the day hold for what has gathered since.
+- What a stop of coturn loses is what it had not written: up to some 2000
+  packets of each allocation.
+- Its own log has nothing when all is right, but for the sessions it ends.
+  Watch the relay's state: "relay" in /v1/health, open to anybody, is "on"
+  when all is right. "report_age" in /v1/stats is the seconds since the last
+  good report.
+
+After a new version of coturn, run
+
+    BUILDAT_TURNSERVER=<its turnserver> util/relay_helper_check.sh
+
+as the helper goes by the lines of its log.
+
+Not tried: a public address and real networks between the players, browsers
+through it, a distribution's package of coturn, 600 allocations at a time,
+and coturn as a service of systemd. The unit above passes systemd-analyze
+verify and its main lines ran under a user's own systemd, not as it is here.
 
 Switching it off
 ----------------
@@ -228,12 +421,18 @@ connection after a minute), "unhosted".
 a guest 60 in all.
 
 The helper beside the relay posts to /v1/relay/usage, with "Authorization:
-Bearer <relay_key>", {"use":[{"game","bytes"}]}: the bytes since its last
-report. The answer is {"cut":["<game>",...] or "all","caps":{...}}: the games
-to end, and the caps to go on by if the service does not answer. The user
-name of a credential is <expiry>:<game>.<h or g>.<conn>.
+Bearer <relay_key>", {"report","use":[{"game","bytes"}],"ok"}: the bytes since
+its last report, at least once a minute, with an empty "use" when there are
+none. "ok": false says that it cannot count or cut now. "report" is a name for
+it, new for each: one whose answer was lost is sent again with the same name,
+and is not counted twice. The answer is
+{"cut":["<game>",...] or "all","caps":{...}}: the games to end, and the
+caps to go on by if the service does not answer. The user name of a
+credential is <expiry>:<game>.<h or g>.<conn>.
 
-Count both sides' allocations, h and g: for each conn the larger of the two,
-or all bytes halved. The h ones alone are not enough, as somebody who hosts
-and joins a game of their own can relay between two allocations of the g
-credential.
+Count what the allocations of both sides, h and g, send to their peers, and 64
+bytes a packet. The h ones alone are not enough, as somebody who hosts and joins
+a game of their own can relay between two allocations of the g credential. What
+they receive is not to be counted, as anybody on the relay can send to them, and
+a name is only to be believed when it has sent something: coturn logs those
+shown without the password too.

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: quick
 # ci
-# cost: 35s (2026-12-27)
+# cost: 45s (2026-12-27)
 # covers: apps/tab_service/** builtin/network/network.cpp
 # [TAB_HOST] apps/tab_service, the introduction service of games in a tab
 # (doc/tab_service.txt), with made-up hosts and guests over WebSockets on
@@ -18,7 +18,7 @@
 #      the same of a game that never was.
 #   5. 450 silent connections beside an honest pair; a host that reads
 #      nothing.
-#   6. The relay's switch, caps and reports, the operator's paths, what is
+#   6. The relay's switch, caps and reports (none for a while: no relay), the operator's paths, what is
 #      logged and kept.
 #   7. The service restarted, once with a broken relay.json; and an
 #      X-Forwarded-For nobody trusts.
@@ -45,7 +45,7 @@ ORIGIN = "https://play.test"
 SECRET, STATS, RELAY = "relay-secret-of-the-check", "stats-key-of-the-check", "relay-key-of-the-check"
 base = dict(origins=[ORIGIN], stats_key=STATS, relay_key=RELAY, relay_secret=SECRET,
 	relay_urls=["stun:relay.test:443", "turn:relay.test:443?transport=udp"],
-	abuse_contact="<abuse@play.test>")
+	abuse_contact="<abuse@play.test>", relay_offers_per_address_hour=1000)
 
 class Service:
 	n, offset, port = 0, 0, 0
@@ -231,6 +231,7 @@ Ws(new()).want("closed", why="origin")
 Ws(new(), origin=None).none()
 assert get("/v1/stats", "")[0] == get("/v1/stats", STATS)[0] == 403
 assert get("/v1/relay/usage", "", {"use": []})[0] == 403
+assert json.loads(get("/v1/health")[1]) == {"ok": True, "relay": "none"}
 sv.settings()
 for o in "https://play.test.evil.test", "http://play.test", "null":
 	Ws(new(), origin=o).want("closed", why="origin")
@@ -540,8 +541,8 @@ for g in gs:
 step("6. the relay and the operator")
 sv.settings(relay_game_mb_day=100, relay_address_mb_day=150, relay_mb_day=1000)
 MB = 1 << 20
-def use(*l):
-	s, b = get("/v1/relay/usage", RELAY, {"relay": "a", "use": [{"game": g, "bytes": n} for g, n in l]})
+def use(*l, report=""):
+	s, b = get("/v1/relay/usage", RELAY, {"report": report, "use": [{"game": g, "bytes": n} for g, n in l]})
 	assert s == 200, (s, b)
 	b = json.loads(b)
 	assert b["caps"]["relay_mb_day"] == 1000
@@ -553,8 +554,26 @@ def servers():
 	assert len(ice["servers"]) == len(acc["servers"]) == (1 if "relay_why" in acc else 2)
 	assert ice.get("relay_why") == acc.get("relay_why") and ("until" in acc) == ("relay_why" not in acc)
 	return acc.get("relay_why", "")
+def state():
+	r = stats()["relay"]["state"]
+	assert json.loads(get("/v1/health")[1]) == {"ok": True, "relay": r}
+	return r
+SILENT, AGAIN = "sends no good report", "Relay credentials are given again"
+# None has come yet: nobody would cap the relay
+assert state() == "unreported" and servers() == "relay_off" and sv.text().count(SILENT) == 1
+hosting(new(), token(), relay=False).close()
+# Games that nobody hosts or was offered a relay for, with nothing relayed: not kept, or they are too many
+for i in range(11):
+	get("/v1/relay/usage", RELAY, {"use": [{"game": base64.b32encode(os.urandom(17))[:26].decode(), "bytes": 0}
+		for i in range(5000)], "ok": False})
+assert get("/v1/relay/usage", RELAY, {"use": 5})[0] == get("/v1/relay/usage", RELAY, [1])[0] == 400
+assert get("/v1/relay/usage", RELAY, {"use": [], "ok": False})[0] == 200 # the helper is there, and blind
+assert state() == "unreported" and "report_age" not in stats()["relay"]
+assert use() == [] and state() == "on" and servers() == ""
+until(lambda: AGAIN in sv.text(), "said")
 assert use((h.game, 99 * MB), ("nonsense", 5), (h.game, -50 * MB)) == [] and servers() == ""
-assert use((h.game, 2 * MB)) == [h.game] and servers() == "relay_game_cap"
+for i in range(2): # sent again as its answer was lost: the same answer, counted once
+	assert use((h.game, 2 * MB), report="one") == [h.game] and servers() == "relay_game_cap"
 h3tok = token()
 h3 = hosting("192.0.2.1", h3tok, relay=True) # another game of the same host
 assert use((h3.game, 60 * MB)) == [h3.game]
@@ -565,6 +584,32 @@ assert json.load(open(data + "/relay.json"))["day_bytes"] == 1061 * MB
 sv.later(86400) # a new day
 until(lambda: stats()["relay"]["day_bytes"] == 0, "the day's bytes over")
 assert stats()["relay"]["month_bytes"] in (0, 1061 * MB) and servers() == ""
+# A game relayed yesterday, its host gone: still of its host's address
+assert use((h3.game, 150 * MB)) == [h3.game] and servers() == "relay_game_cap"
+sv.settings(relay_mb_day=1000, relay_offers_per_address_hour=2)
+sv.later()
+assert [servers() for i in range(3)] == ["", "", "relay_off"]
+hosting("192.0.2.1", token(), relay=False).close()
+sv.later()
+assert servers() == ""
+# Refused by the network's limit, it does not count to the address's
+sv.settings(relay_mb_day=1000, relay_offers_per_address_hour=2, relay_offers_per_network_hour=1)
+sv.later()
+assert [servers() for i in range(3)] == ["", "relay_off", "relay_off"]
+sv.settings(relay_mb_day=1000, relay_offers_per_address_hour=2)
+assert [servers() for i in range(2)] == ["", "relay_off"]
+# A game offered a relay just before the day's change, with nothing sent before it
+sv.settings(relay_mb_day=1000)
+sv.later(86400 - int(time.time() + sv.offset) % 86400 - 5)
+x = hosting(new(), token(), relay=True)
+g = join(new(), x.game)
+finish(x, g, introduce(x, g)[0])
+x.close()
+until(lambda: stats()["games"] == 1, "that game gone")
+sv.later(10)
+sv.settings(relay_game_mb_day=900, relay_address_mb_day=100, relay_mb_day=1000)
+assert use((x.game, 101 * MB)) == [x.game]
+sv.later(86400)
 sv.settings(relay_game_mb_day=100, relay_address_mb_day=150, relay_network_mb_day=120, relay_mb_day=1000)
 a, b, c = (hosting(f"2001:db8:{i}::1", token(), relay=True) for i in ("8:1", "8:2", "9:1"))
 assert use((a.game, 90 * MB)) == [] and use((b.game, 40 * MB), (c.game, 40 * MB)) == [b.game]
@@ -615,8 +660,10 @@ sv.later(8 * 86400)
 until(lambda: not [f for f in logs if os.path.exists(f)], "the old logs removed")
 
 step("7. restarted")
+# Today again: a server that starts may read the day before it has the clock's offset
+sv.later(-sv.offset)
+use((h.game, MB), report="two")
 n = json.load(open(data + "/relay.json"))
-sv.settings()
 sv.stop()
 h.want("closed")
 sv.start()
@@ -626,11 +673,27 @@ h = hosting("192.0.2.1", tok)
 finish(h, g, introduce(h, g)[0])
 r = stats()["relay"]
 assert r["month_bytes"] == n["month_bytes"] and r["day_bytes"] == n["day_bytes"], (r, n)
+use((h.game, MB), report="two")
+assert stats()["relay"]["day_bytes"] == n["day_bytes"]
+use((h.game, MB), report="three")
+assert stats()["relay"]["day_bytes"] == n["day_bytes"] + MB
 sv.stop()
 with open(data + "/relay.json", "w") as f:
 	f.write('{"day": 1')
 sv.start("-T", "127.0.0.2") # not where these come from
 assert open(data + "/relay.json.broken").read() == '{"day": 1' and "relay.json cannot be read" in sv.text()
+assert state() == "on" # for the first 30 s
+sv.fast(lambda: until(lambda: state() == "unreported", "no report since the start"))
+assert use() == [] and state() == "on" and stats()["relay"]["report_age"] < 60
+sv.fast(lambda: until(lambda: stats()["relay"]["report_age"] > 120, "2 minutes"), 60)
+assert state() == "on"
+sv.fast(lambda: until(lambda: state() == "unreported", "3 minutes without a report"), 60)
+assert 180 <= stats()["relay"]["report_age"] < 240
+until(lambda: sv.text().count(SILENT) == 2 and sv.text().count(AGAIN) == 1, "said each time")
+written(json.dumps({k: v for k, v in base.items() if k != "relay_key"}), "There is no relay_key")
+assert state() == "on"
+sv.settings(relay_mb_day=1000)
+assert state() == "unreported" and use() == [] and state() == "on"
 l = [Ws(new()) for i in range(33)]
 assert [w.status for w in l] == [101] * 32 + [503]
 for w in l:
