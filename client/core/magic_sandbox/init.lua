@@ -40,17 +40,53 @@ end
 -- The resulting value from this function should be placed directly in the
 -- sandbox environment's global environment as _G[type_name]
 -- **A secret field** ([SECURITY_RUN_1]): a LineEdit the client's own
--- code made for a password, named "__trusted..." by it. What is in one is
--- read only through the wrapper that code made it with (its metatable's
--- trusted_reader); any other wrapper of it -- from a script that walked the
--- UI tree to it -- reads "". Without this a server's script read the
--- Starport password out of the login dialog.
-function M.is_secret_field(unsafe)
-	if unsafe == nil or unsafe:GetTypeName() ~= "LineEdit" then
-		return false
+-- code made, by mark_secret(). What is in one is read only through the
+-- wrapper that code made it with (its metatable's trusted_reader); any
+-- other wrapper of it -- from a script that walked the UI tree to it --
+-- reads "", and neither writes nor styles it. Its inner Text is the same.
+-- **Known by the object, not by its name** ([ACCOUNTS_STEP_1]): the name is
+-- for a check to find it by. Strong, as a userdata nothing holds is
+-- collected and made anew by the next look at the element, and dropped
+-- once the element is out of any tree and no wrapper of it is alive.
+local secrets = {} -- unsafe LineEdit -> {kind =, text = its unsafe Text}
+local secret_texts = {} -- unsafe Text -> true
+local function wrapped(unsafe)
+	for safe in pairs(M.live[unsafe] or {}) do
+		if not getmetatable(safe).dead then
+			return true
+		end
 	end
-	local name = unsafe:GetName()
-	return name ~= nil and name:sub(1, 9) == "__trusted"
+	return false
+end
+-- kind: "secret", the Starport's password; "field", another of its; "login",
+-- a password on the login page's pages; "beside", another there
+function M.mark_secret(safe, kind)
+	for e, s in pairs(secrets) do
+		if e:GetParent() == nil and not wrapped(e) and not wrapped(s.text) then
+			secrets[e], secret_texts[s.text] = nil, nil
+		end
+	end
+	local meta = getmetatable(safe)
+	local e = meta.unsafe
+	local text = e:GetTextElement()
+	secrets[e], secret_texts[text] = {kind = kind, text = text}, true
+	meta.trusted_reader = true
+	e:SetName("__trusted_" .. kind)
+	-- What a style file's animations would change later on
+	e:SetAnimationEnabled(false)
+	return safe
+end
+function M.is_secret_field(unsafe)
+	return unsafe ~= nil and secrets[unsafe] ~= nil
+end
+-- One, or the Text in one
+function M.is_secret(unsafe)
+	return secrets[unsafe] ~= nil or secret_texts[unsafe] ~= nil
+end
+-- Whether a wrapper (by its metatable) is of a secret field or its Text,
+-- and not its maker's
+function M.secret_withheld(meta)
+	return not meta.trusted_reader and M.is_secret(meta.unsafe)
 end
 
 -- **While the client's password field is shown** ([SEC_SECRET_FOCUS]): no
@@ -58,22 +94,47 @@ end
 -- onto a client field. Gating on the field having the focus was not
 -- enough: a script moved the focus to a LineEdit of its own (or hid and
 -- showed an ancestor in one call, which drops it) and the keys the user
--- typed into what looked like the login reached it. Looked up by name,
--- once a frame.
--- simplified: the first "__trusted_secret" under the root counts; two
--- login dialogs at once, the first hidden, would read as closed
-local secret_frame, secret_was = -1, false
+-- typed into what looked like the login reached it. Looked up once a
+-- frame.
+-- **And while the login page's is** ([ACCOUNTS_STEP_1]; sandbox.lua's
+-- login_field) or the field beside it with the focus is: it is a page of
+-- the server's, in its windows, so there the keys that move or finish
+-- (M.MOVE_KEYS, which a poll answers anyway) are heard, and the focus goes
+-- to what takes no text: the page's buttons by the arrows, a game's Escape
+local secret_frame, secret_was, login_was = -1, false, false
+local function field_shown(kind)
+	for e, s in pairs(secrets) do
+		local root = s.kind == kind and e:GetRoot()
+		if root and (root == ui:GetRoot() or
+				root == ui:GetRootModalElement()) and
+				e:IsVisibleEffective() then
+			return true
+		end
+	end
+	return false
+end
 function M.secret_open()
 	local f = time.frameNumber
 	if f ~= secret_frame then
 		secret_frame = f
-		local e = ui.root:GetChild("__trusted_secret", true)
-		secret_was = e ~= nil and e:IsVisibleEffective()
+		secret_was = field_shown("secret")
+		local s = secrets[ui:GetFocusElement() or 0]
+		login_was = not secret_was and (field_shown("login") or
+				s ~= nil and s.kind == "beside")
 	end
-	return secret_was
+	return secret_was or login_was
 end
 function M.keys_withheld()
 	return M.secret_open() or M.is_secret_field(ui:GetFocusElement())
+end
+-- key: a key's code, or nil for text
+function M.key_withheld(key)
+	return M.keys_withheld() and not (login_was and M.MOVE_KEYS[key or 0])
+end
+-- Whether a script may give the focus to e; nil: drop it
+function M.may_focus(e)
+	return not M.keys_withheld() or e ~= nil and (M.is_secret_field(e) or
+			login_was and e:GetTypeName() ~= "LineEdit")
 end
 
 -- **The client's own UI that no script may see at all**: an element named
@@ -207,8 +268,7 @@ function M.wrap_class(type_name, def)
 			-- that made it only: a script that walked the UI to it set its
 			-- text, and swapped the password typed into the Starport ID
 			-- dialog for one it knew, or capped its length
-			if type_name == "LineEdit" and not meta.trusted_reader and
-					M.is_secret_field(unsafe) then
+			if M.secret_withheld(meta) then
 				error("a client's secret field is not a script's to write", 2)
 			end
 			if def.custom_newindex then

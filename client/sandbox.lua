@@ -517,6 +517,8 @@ local served_globals = {}
 -- code of the server's may run the file and call what it returns, but its
 -- environment is its own.
 local LOGIN_FILE = "accounts/accounts.lua"
+-- Its other pages, which it runs itself: the login page's when it does
+local LOGIN_PAGES = "accounts/admin_pages.lua"
 local login_globals = {}
 local function run_served(code, chunkname, globals, owner)
 	local status, err, retval = run_code_in_sandbox(
@@ -535,7 +537,8 @@ function __buildat_run_served_code(code, chunkname)
 	return run_served(code, chunkname, served_globals, "=served")
 end
 
-function buildat.run_script_file(name)
+-- by_login: it is the login page that runs the file
+local function run_script_file(name, by_login)
 	local code = __buildat_get_file_content(name)
 	if not code then
 		log:error("Failed to load script file: "..name)
@@ -544,10 +547,13 @@ function buildat.run_script_file(name)
 	log:info("buildat.run_script_file("..name.."): code length: "..#code)
 	-- A chunk a server served, which the gates in api.lua read as well
 	__buildat_served_chunks[name] = true
-	if name == LOGIN_FILE then
+	if name == LOGIN_FILE or by_login and name == LOGIN_PAGES then
 		return run_served(code, name, login_globals, "=login")
 	end
 	return __buildat_run_served_code(code, name)
+end
+function buildat.run_script_file(name)
+	return run_script_file(name)
 end
 buildat.safe.run_script_file = buildat.run_script_file
 
@@ -585,6 +591,17 @@ do
 	for k, v in pairs(__buildat_login_overrides) do
 		l[k] = v
 	end
+	l.run_script_file = function(name)
+		return run_script_file(name, true)
+	end
+	-- **A field on a page that asks for a password** ([ACCOUNTS_STEP_1]):
+	-- the password's, or with `beside` one next to it. What is in it is
+	-- read through the element returned here only, and the server's other
+	-- code hears no letters while the page is up (magic_sandbox)
+	l.login_field = function(parent, beside)
+		return require("buildat/core/magic_sandbox").mark_secret(
+				parent:CreateChild("LineEdit"), beside and "beside" or "login")
+	end
 	login_globals.buildat = view(l)
 end
 -- The exploit search walks it as a root of its own (sandbox_scan,
@@ -595,12 +612,17 @@ __buildat_served_globals = served_globals
 -- without what is the user's alone -- the addresses they have been to,
 -- with the descriptions and the names they used there, and the name kept
 -- per address -- which any server's script read ([SECURITY_RUN_1]). Only
--- the launch UIs and the client's own extensions ask for them.
+-- the launch UIs and the client's own extensions ask for them. And the
+-- Starport one without what signs its user in with their ID, which is the
+-- login page's ([ACCOUNTS_STEP_1]).
 do
 	local real_require = __buildat_sandbox_environment.require
-	local withheld = {known_addresses = true, set_address_name = true,
-		unseen_counts = true, consented_fresh = true}
-	local network_for_servers
+	local withheld = {network = {known_addresses = true,
+			set_address_name = true, unseen_counts = true,
+			consented_fresh = true},
+		starport = {id_token_here = true, take_id_join = true,
+			forget_id_here = true, set_web_starports = true}}
+	local for_servers = {}
 	served_globals.require = function(name)
 		local m = real_require(name)
 		local ext = __buildat_extension_of(name)
@@ -609,21 +631,24 @@ do
 		if type(i) == "table" and type(i.served) == "table" then
 			return view(i.served)
 		end
-		if ext ~= "network" then
+		if not withheld[ext] then
 			return m
 		end
-		if not network_for_servers then
+		if not for_servers[ext] then
 			local t = {}
 			for k, v in pairs(real_of[m] or m) do
-				if not withheld[k] then
+				if not withheld[ext][k] then
 					t[k] = v
 				end
 			end
-			network_for_servers = view(t)
+			for_servers[ext] = view(t)
 		end
-		return network_for_servers
+		return for_servers[ext]
 	end
-	login_globals.require = served_globals.require
+	login_globals.require = function(name)
+		return __buildat_extension_of(name) == "starport" and
+				real_require(name) or served_globals.require(name)
+	end
 end
 -- **An extension's own buildat and require** ([EXT_CALLER_FRAME]), its
 -- name bound in, as the served ones are a server's: the verbs on its

@@ -9,6 +9,8 @@
 # accounts.lua instance, which the join's hello did not reach. Nor did what
 # the server says of an update at the join ([SERVE_UPDATE_ADMIN], here one
 # that was ready before it): Updates is there too, the page and its button.
+# The notice of it and the page say when it comes by itself
+# ([UPDATE_NOTICE_WHEN]).
 # Screenshots in $t (KEEP_TMP=1 keeps it).
 #   util/server_window_admin_check.sh
 set -u
@@ -44,6 +46,7 @@ wait_log_any 5000 server window: the page ntfy
 delay 300
 click Button "Don't add"
 wait_log 5000 server window: closed
+wait_log_any 5000 Notice from the server: Buildat 9.9.9 is ready: Update now in the Server window, or by itself when nobody is on, within 30 min of being ready
 wait_log_any 120000 $placed
 delay 1000
 keypress Escape
@@ -59,6 +62,17 @@ click Button "Server..."
 wait_log 5000 Statistics, Health, Updates
 delay 500
 screenshot $t/$app.server.png
+click Button "Health"
+wait_log 5000 server window: the page health
+frames 5
+click LineEdit "" 500 50
+text srv1
+keypress Down
+text frm1
+frames 3
+screenshot $t/$app.health.png
+click LineEdit "srv1"
+click LineEdit "frm1"
 click Button "Updates*"
 wait_log 5000 server window: the page updates
 delay 500

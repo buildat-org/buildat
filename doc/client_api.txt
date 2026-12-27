@@ -171,6 +171,9 @@ buildat.decompress(data, format) -> data, bytes_consumed
 buildat.send_packet(name, data)
 - A name is at most 128 bytes, and one connection sends at most 1024
   different ones: an error past either. What varies goes in the data.
+- [ACCOUNTS_STEP_1] "accounts:" and "starport:" packets are the login page's
+  (accounts/accounts.lua, server_api.txt) and "core:" ones the client's: for
+  any other code this and sub_packet() log it once and return false and why.
 buildat.sub_packet(name, function(data) [, frame_s])
 - [CLIENT_IDLE_FRAMES] Each packet with a handler brings a frame (under
   buildat.idle(true)); with frame_s, at most one in frame_s seconds for
@@ -1324,7 +1327,13 @@ What is refused, and why:
 - A UIElement's priority above 999: the client's own dialogs are drawn over
   every script's element. RemoveAllChildren() leaves the client's own
   elements (named "__trusted..."), their color reads as white, and a
-  client's secret field reads "" and keeps its name ([TRUST_COLOR]).
+  client's secret field, its textElement too, reads "" and keeps its name,
+  its styles and its place ([TRUST_COLOR]). So does a field on
+  accounts.lua's pages that ask for a password or show a token or a TOTP
+  key ([ACCOUNTS_STEP_1]); while a password's is shown, or another has the
+  focus, a script hears only the keys that move or finish (arrows, Tab,
+  Return, Escape...) and the release of a key it heard pressed, and gives
+  the focus to no other text field.
 - A property whose Urho3D type is a const reference has no setter (see the
   replicate section below); where it matters the class's own setter function
   is exposed instead
@@ -1945,6 +1954,11 @@ The Starport side of the client (client/core/starport): the server
 lists, the Starport ID and its settings, in the client's own dialogs. Its
 safe interface:
 
+(id_token_here, take_id_join, forget_id_here and set_web_starports sign the
+user in with their ID: of what a server sends, the login page,
+accounts/accounts.lua, alone has them ([ACCOUNTS_STEP_1]); an app's or a Kit
+type's client code gets nil.)
+
 fetch(cb [, ask]) -> cb(rows, info)
 - The merged list of the Starports in the settings, through the filters;
   info {hidden, unasked, errors}. Without ask, a Starport whose host the
@@ -1952,10 +1966,11 @@ fetch(cb [, ask]) -> cb(rows, info)
   default Starport counts as accepted while the client is on no server.
 group(servers [, fleet_id]) -> fleet, pool and server rows
 direct_connect_allowed() -> bool, whether a typed address may be joined
-id_token_here(cb [, rename_reason]) -> cb(token) or cb(nil, why)
+id_token_here(cb [, rename_reason [, again]]) -> cb(token) or cb(nil, why)
 - A token for the server this client is on, from the Starport ID of a
   Starport that lists it; the name used there is asked in the client's own
-  dialog. A token given marks the server ([ID_AUTO_JOIN]).
+  dialog. A token given marks the server ([ID_AUTO_JOIN]). again: the ID
+  logs in to its Starport once more first.
 id_used_here() -> bool
 - Whether this client got an ID's token for the server it is on, and the
   mark is still there: accounts then signs in with the ID by itself.

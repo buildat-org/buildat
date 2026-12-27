@@ -12,8 +12,8 @@
 --
 -- Hooks, each optional:
 --   on_joined(name)        in; what the game shows next is its own
---   on_users()             accounts.users changed (an admin's)
---   on_admin_result(text)  what an admin request did; also accounts.message
+--   on_users()             accounts.users.level changed (staff's)
+--   on_admin_result(text)  what an admin request did
 --   on_passwd(text)        "" when the password was changed, else why not
 --   on_kicked(text)        before the server drops the connection
 --   notice(text)           a line the game shows; the log's by default
@@ -32,10 +32,9 @@ local M = {
 	hello = {},
 	logged_in = false,
 	name = nil,
-	-- What the server said last of its accounts, invites, bans and
-	-- registration (an admin's), and of the last admin request
+	-- {level = this client's trust level}, once the server has said it is
+	-- staff's
 	users = nil,
-	message = nil,
 }
 
 local TEXT = {"object", {"text", "string"}}
@@ -100,11 +99,42 @@ function M.level_name(lv)
 	return LEVEL_NAMES[#LEVEL_NAMES][2]
 end
 
+-- **What this file calls itself, and M's callers do not get**
+-- ([ACCOUNTS_STEP_1]): M is every script's of the server's that runs this
+-- file, and what acts with the account's rights asks its user on a page of
+-- this file's first. M's own of the same name refuse.
+-- own.users: what the server said last of its accounts, invites, bans and
+-- registration (an admin's); own.message: of the last admin request;
+-- own.links: the Starports this account has IDs linked from
+local own = {links = {}}
+-- A field of a page that asks for a password: the password's, or with
+-- `beside` one next to it, or one that shows a token or a key
+-- (client/sandbox.lua's login_field; a client of
+-- before it has none)
+function own.edit(parent, beside)
+	local e = buildat.login_field and buildat.login_field(parent, beside) or
+			parent:CreateChild("LineEdit")
+	e:SetStyleAuto()
+	e.minHeight = 26
+	e.textSelectable = true
+	if not beside then
+		e.echoCharacter = string.byte("*")
+	end
+	return e
+end
+local function refused(what)
+	return function()
+		log:warning("accounts." .. what .. "() is the login page's own")
+		return false
+	end
+end
+M.admin, M.passwd = refused("admin"), refused("passwd")
+
 -- An app's JSON requests: "<p>:req" {cmd, id, ...} out, "<p>:res" {id, ok,
 -- result or error} back. Returns req(cmd, args, on, on_error): on(result)
 -- on success; a failure goes to on_error(why) when given, else fail(why).
 -- log: each answer logged as "<p>: ...", for a check to read
-function M.requester(p, fail, log_them)
+function own.requester(p, fail, log_them)
 	local write_json = require("buildat/extension/network").write_json
 	local next_id, waiting = 1, {}
 	buildat.sub_packet(p .. ":res", function(data)
@@ -131,6 +161,13 @@ function M.requester(p, fail, log_them)
 		next_id = next_id + 1
 		buildat.send_packet(p .. ":req", write_json(q))
 	end
+end
+function M.requester(p, fail, log_them)
+	local module = type(p) == "string" and p:match("^[^:]*") or "accounts"
+	if module == "accounts" or module == "starport" then
+		return refused("requester")
+	end
+	return own.requester(p, fail, log_them)
 end
 
 local opts = {}
@@ -163,7 +200,7 @@ end
 
 -- text on the clipboard, said once it is there (a web page's browser may
 -- refuse: the page then has a button of its own for it)
-function M.copy(text, said)
+function own.copy(text, said)
 	if buildat.page_clipboard then
 		(ui_utils.safe or ui_utils).copy(text, function(ok)
 			if ok then
@@ -175,6 +212,7 @@ function M.copy(text, said)
 		notice(said)
 	end
 end
+M.copy = own.copy
 
 -- **Keep me logged in** ([ACC_KEEP]): the token a login asked to be kept
 -- got, in the client's storage for this server, which the next hello logs
@@ -252,7 +290,10 @@ local function send_login(name, password, code, token, keep, totp, starport,
 			starport = starport or "", create = create and 1 or 0,
 			carry = carry or 0}, LOGIN))
 end
-M.send_login = send_login
+-- An app's own login form's
+function M.send_login(name, password)
+	send_login(name, password)
+end
 
 -- simplified: never emptied (the sandbox has no weak tables); a handle
 -- or two per page opened
@@ -440,12 +481,8 @@ local function show_claim(name, token, error_text)
 	window = w
 	page_text(w, "Log in to " .. name .. " to link your Starport ID")
 	page_text(w, "Password")
-	local e = w:CreateChild("LineEdit")
-	e:SetStyleAuto()
-	e.minHeight = 26
+	local e = own.edit(w)
 	e.textCopyable = false
-	e.textSelectable = true
-	e.echoCharacter = string.byte("*")
 	purpose(e, "current-password")
 	if error_text and error_text ~= "" then
 		page_text(w, error_text, magic.Color(rgb("error")))
@@ -534,14 +571,8 @@ show_login = function(error_text)
 		return page_text(w, text)
 	end
 	local function field(text, secret)
-		local e = w:CreateChild("LineEdit")
-		e:SetStyleAuto()
-		e.minHeight = 26
+		local e = own.edit(w, not secret)
 		e.textCopyable = not secret
-		e.textSelectable = true
-		if secret then
-			e.echoCharacter = string.byte("*")
-		end
 		e:SetText(text)
 		return e
 	end
@@ -724,14 +755,8 @@ function show_create(error_text)
 		return page_text(w, text)
 	end
 	local function field(text, secret)
-		local e = w:CreateChild("LineEdit")
-		e:SetStyleAuto()
-		e.minHeight = 26
+		local e = own.edit(w, not secret)
 		e.textCopyable = not secret
-		e.textSelectable = true
-		if secret then
-			e.echoCharacter = string.byte("*")
-		end
 		e:SetText(text)
 		return e
 	end
@@ -1102,7 +1127,15 @@ local function on_login_result(data)
 			if r[1] == "tokens" then
 				M.agent_tokens_page(r[2])
 			else
-				M.admin(r[1], r[2], r[3], r[1] == "priv" or r[3] == "on")
+				-- One's own password: the old one with it, as the page asks
+				local pw = r[1] == "password" and r[2] == M.name and
+						buildat.get_env((opts.env or "BUILDAT_JOIN") ..
+						"_PASSWORD") or ""
+				if pw ~= "" then
+					buildat.send_packet("accounts:confirm", cereal.binary_output(
+							{"password", pw}, {"array", "string"}))
+				end
+				own.admin(r[1], r[2], r[3], r[1] == "priv" or r[3] == "on")
 			end
 		end
 	end
@@ -1128,8 +1161,9 @@ local function on_login_result(data)
 end
 
 buildat.sub_packet("accounts:users", function(data)
-	M.users = cereal.binary_input(data, USERS)
-	log:info(#M.users.users .. " accounts listed")
+	own.users = cereal.binary_input(data, USERS)
+	M.users = {level = own.users.level}
+	log:info(#own.users.users .. " accounts listed")
 	if page_kind == "users" then
 		users_page(page_back)
 	end
@@ -1156,8 +1190,8 @@ buildat.sub_packet("accounts:users", function(data)
 end)
 
 buildat.sub_packet("accounts:admin_result", function(data)
-	M.message = cereal.binary_input(data, TEXT).text
-	log:info("admin result: " .. M.message)
+	local text = cereal.binary_input(data, TEXT).text
+	log:info("admin result: " .. text)
 	local left = tonumber(buildat.storage_read("admin_left") or "") or 0
 	if left > 0 then
 		buildat.storage_write("admin_left", tostring(left - 1))
@@ -1165,6 +1199,10 @@ buildat.sub_packet("accounts:admin_result", function(data)
 			log:info("admin script: done")
 		end
 	end
+	if own.asks_again(text) then
+		return
+	end
+	own.message = text
 	if page_kind == "users" then
 		users_page(page_back)
 	end
@@ -1175,7 +1213,7 @@ buildat.sub_packet("accounts:admin_result", function(data)
 		updates_page(page_back)
 	end
 	if M.on_admin_result then
-		M.on_admin_result(M.message)
+		M.on_admin_result(text)
 	end
 end)
 
@@ -1195,6 +1233,9 @@ buildat.sub_packet("accounts:link_result", function(data)
 	text = text == "" and "The Starport ID is linked. It now logs in as "..
 			"this account." or text
 	log:info("link result: " .. text)
+	if own.asks_again(text) then
+		return
+	end
 	if page_kind == "account" then
 		account_page(page_back, text)
 	else
@@ -1203,13 +1244,12 @@ buildat.sub_packet("accounts:link_result", function(data)
 end)
 
 -- The Starports this account has IDs linked from ([ID_CLAIM_ACCOUNT] 5)
-M.links = {}
 buildat.sub_packet("accounts:links", function(data)
-	M.links = {}
+	own.links = {}
 	for l in cereal.binary_input(data, TEXT).text:gmatch("[^\n]+") do
-		M.links[#M.links + 1] = l
+		own.links[#own.links + 1] = l
 	end
-	log:info("linked Starport IDs: " .. table.concat(M.links, " "))
+	log:info("linked Starport IDs: " .. table.concat(own.links, " "))
 	if page_kind == "account" then
 		account_page(page_back)
 	end
@@ -1231,7 +1271,7 @@ end)
 
 -- An admin's request: list, priv, kick, ban, unban, password, delete, add,
 -- invite, uninvite, setting
-function M.admin(cmd, name, arg, on)
+function own.admin(cmd, name, arg, on)
 	log:info("admin request: " .. cmd)
 	buildat.send_packet("accounts:admin", cereal.binary_output({cmd = cmd,
 			name = name or "", arg = arg or "", on = on and 1 or 0}, ADMIN))
@@ -1299,7 +1339,7 @@ function M.ask_exit()
 			priority = 200})
 end
 
-function M.passwd(old, new)
+function own.passwd(old, new)
 	buildat.send_packet("accounts:passwd", cereal.binary_output(
 			{old = old, new = new}, {"object", {"old", "string"},
 			{"new", "string"}}))
@@ -1333,22 +1373,24 @@ end
 -- For a game's own pages in the same look: vanilla's pause menu
 M.page_button = button
 
+-- secret: a password's, or "beside" for a field on a page with one;
 -- on_finish: optional; value: the text it starts with
 local function field(parent, label, secret, on_finish, value)
 	local r = row(parent)
 	local l = page_text(r, label)
 	l:SetWordwrap(false)
 	l.minWidth = 100
-	local e = r:CreateChild("LineEdit")
-	e:SetStyleAuto()
-	e.minHeight = 26
-	e.minWidth = 160
-	e.textSelectable = true
+	local e
 	if secret then
-		e.echoCharacter = string.byte("*")
+		e = own.edit(r, secret == "beside")
 	else
+		e = r:CreateChild("LineEdit")
+		e:SetStyleAuto()
+		e.minHeight = 26
+		e.textSelectable = true
 		e.textCopyable = true
 	end
+	e.minWidth = 160
 	if on_finish then
 		magic.SubscribeToEvent(e, "TextFinished", function() on_finish() end)
 	end
@@ -1357,7 +1399,14 @@ local function field(parent, label, secret, on_finish, value)
 end
 -- The same look for a game's pages: Starport's, Aitta's
 M.page_row = row
-M.page_field = field
+-- (an app's field is not one of this file's protected ones)
+M.page_field = function(parent, label, secret, on_finish, value)
+	local e, r = field(parent, label, false, on_finish, value)
+	if secret then
+		e.echoCharacter = string.byte("*")
+	end
+	return e, r
+end
 
 local WARN = magic.Color(rgb("warn"))
 
@@ -1526,7 +1575,7 @@ local function go_back()
 	local back = page_back
 	if back then
 		drop_page()
-		M.message = nil
+		own.message = nil
 		back()
 	end
 end
@@ -1537,11 +1586,8 @@ end
 local function open_page(kind, title, back, width, help, top)
 	drop_page()
 	page_kind, page_back = kind, back
-	-- In the Server window while it is up; else an app with a window of
-	-- its own for its pages sets M.page_parent(width) to give what a page
-	-- is drawn into
-	M.page = sw.frame and server_element() or M.page_parent and
-			M.page_parent(width or 560) or page_window(width or 560, top)
+	-- In the Server window while it is up
+	M.page = sw.frame and server_element() or page_window(width or 560, top)
 	if sw.frame then
 		server_head(kind, title, back, go_back, help)
 	elseif not title then
@@ -1599,7 +1645,7 @@ passwd_page = function(back, message)
 		if new1:GetText() ~= new2:GetText() then
 			return passwd_page(back, "The new passwords do not match")
 		end
-		M.passwd(old:GetText(), new1:GetText())
+		own.passwd(old:GetText(), new1:GetText())
 	end
 	old = field(w, "Old", true, function() new1:SetFocus(true) end)
 	new1 = field(w, "New", true, function() new2:SetFocus(true) end)
@@ -1610,6 +1656,100 @@ passwd_page = function(back, message)
 	old:SetFocus(true)
 end
 M.password_page = function(back) passwd_page(back) end
+
+-- **The password asked again** ([ACCOUNTS_STEP_1]): the server refuses some
+-- requests until the account's password, or a new login of its Starport ID
+-- where it has none, comes with them. guarded(what, back, send): send()
+-- makes such a request; what it is, for the page asking, and back() draws
+-- the page it was made on. An older server just does it.
+function own.guarded(what, back, send)
+	own.asked = {what = what, back = back, send = send}
+	send()
+end
+-- The answer to a request the page then asks for: nothing to show. Any
+-- other answer: the request is done with
+function own.asks_again(text)
+	if text:find("This asks for your password again", 1, true) == 1 then
+		return true
+	end
+	own.asked = nil
+	return false
+end
+-- a: the request it is for, own.asked while it is under way only
+function own.confirm_page(a, how, err)
+	local function go(secret)
+		buildat.send_packet("accounts:confirm", cereal.binary_output(
+				{how, secret}, {"array", "string"}))
+		own.asked = a
+		a.send()
+	end
+	-- A scripted client's own (<env>_PASSWORD)
+	local env = (opts.env or "BUILDAT_JOIN") .. "_PASSWORD"
+	local scripted = how == "password" and not a.scripted and
+			buildat.get_env(env) or ""
+	if scripted ~= "" then
+		a.scripted = true
+		log:info("accounts: the password again, by " .. env)
+		return go(scripted)
+	end
+	local w = open_page("confirm", how == "password" and
+			"Your password again" or "Your Starport ID again", a.back)
+	page_text(w, a.what .. ", so " .. (how == "password" and
+			"your password is asked" or "a login of your Starport ID is asked") ..
+			" again: to be sure it is you and not somebody at your screen.")
+	if err ~= "" then
+		page_text(w, err, WARN)
+	end
+	if how == "password" then
+		local e
+		local function done()
+			local pw = e:GetText()
+			a.back()
+			go(pw)
+		end
+		e = field(w, "Password", true, done)
+		purpose(e, "current-password")
+		local r = row(w)
+		button(r, "Continue", done, true)
+		back_button(r)
+		e:SetFocus(true)
+	else
+		-- A client of before login_field shows a kept login's token, not a
+		-- new login's
+		if not buildat.login_field then
+			page_text(w, "Update Buildat, or log out of your Starport ID " ..
+					"and in again.", WARN)
+		end
+		local r = row(w)
+		button(r, "Log in to the Starport...", function()
+			local ok, starport = pcall(require, "buildat/extension/starport")
+			if not ok or not starport.id_token_here then
+				return own.confirm_page(a, how, "This client has no " ..
+						"Starport extension")
+			end
+			starport.id_token_here(function(token, why)
+				if token then
+					a.back()
+					go(token)
+				elseif why ~= "cancelled" then
+					own.confirm_page(a, how, why)
+				end
+			end, nil, true)
+		end, true)
+		back_button(r)
+	end
+	-- What a check waits for
+	log:info("accounts: asked again: " .. how .. (err ~= "" and ": " .. err
+			or ""))
+end
+buildat.sub_packet("accounts:confirm_ask", function(data)
+	local v = cereal.binary_input(data, {"array", "string"})
+	local a = own.asked
+	own.asked = nil
+	if a then
+		own.confirm_page(a, v[1] or "password", v[2] or "")
+	end
+end)
 
 -- A QR code of `text` for an authenticator app's camera ([STARPORT] 10a),
 -- drawn at 6 pixels a module with the quiet zone round it: scaled down by
@@ -1662,14 +1802,12 @@ totp_page = function(back)
 	if st.secret ~= "" then
 		page_text(w, "Add this key to an authenticator app, then enter " ..
 				"the code it shows:")
-		local k = w:CreateChild("LineEdit")
-		k:SetStyleAuto()
+		local k = own.edit(w, true)
 		k.minHeight = 26
-		k.textCopyable = true
-		k.textSelectable = true
 		k:SetText(st.secret)
+		k.cursorPosition = 0
 		qr_image(w, st.uri)
-		local code = field(w, "Code", false, function() end)
+		local code = field(w, "Code", "beside", function() end)
 		local r = row(w)
 		button(r, "Turn on", function()
 			buildat.send_packet("accounts:totp", cereal.binary_output(
@@ -1692,8 +1830,11 @@ totp_page = function(back)
 	else
 		local r = row(w)
 		button(r, "Turn on...", function()
-			buildat.send_packet("accounts:totp", cereal.binary_output(
-					{cmd = "begin", code = ""}, TOTP_REQ))
+			own.guarded("Two-step login changes how you log in",
+					function() totp_page(back) end, function()
+				buildat.send_packet("accounts:totp", cereal.binary_output(
+						{cmd = "begin", code = ""}, TOTP_REQ))
+			end)
 		end)
 		back_button(r)
 	end
@@ -1840,8 +1981,8 @@ account_page = function(back, message)
 	local name, how = M.who()
 	if name then
 		page_text(w, "Logged in as " .. name .. (how and " (" .. how .. ")"
-				or "") .. (M.users and M.users.level and ", " ..
-				M.level_name(M.users.level) or ""), DIM)
+				or "") .. (own.users and own.users.level and ", " ..
+				M.level_name(own.users.level) or ""), DIM)
 	end
 	if message then
 		page_text(w, message, WARN)
@@ -1853,7 +1994,7 @@ account_page = function(back, message)
 	local here = function() account_page(back) end
 	button(w, "Change password...", function() passwd_page(here) end)
 	button(w, "Two-step login...", function() M.totp_page(here) end)
-	if M.users and M.users.level >= 30 then
+	if own.users and own.users.level >= 30 then
 		button(w, "Notify me by ntfy...", function() M.ntfy_page(here) end)
 	end
 	-- [KIT_AGENTS] A token for one's own agentic tool (a guest has no
@@ -1865,12 +2006,15 @@ account_page = function(back, message)
 	if M.hello.starport == 1 then
 		page_text(w, "A linked Starport ID logs in as this account.", DIM)
 		-- One per Starport ([ID_CLAIM_ACCOUNT] 5)
-		for _, l in ipairs(M.links) do
+		for _, l in ipairs(own.links) do
 			local r = row(w)
 			local t = page_text(r, "Linked: an ID from " .. l)
 			t:SetWordwrap(false)
 			local b = button(r, "Unlink", function()
-				buildat.send_packet("accounts:unlink_starport", l)
+				own.guarded("Unlinking takes a way to log in away", here,
+						function()
+					buildat.send_packet("accounts:unlink_starport", l)
+				end)
 			end)
 			b:SetFixedWidth(b.minWidth)
 		end
@@ -1885,7 +2029,10 @@ account_page = function(back, message)
 					return account_page(back, why ~= "cancelled" and why or
 							nil)
 				end
-				buildat.send_packet("accounts:link_starport", token)
+				own.guarded("A linked Starport ID logs in as you", here,
+						function()
+					buildat.send_packet("accounts:link_starport", token)
+				end)
 			end)
 		end)
 	end
@@ -1900,7 +2047,12 @@ end
 
 buildat.sub_packet("accounts:totp_result", function(data)
 	local r = cereal.binary_input(data, TOTP_RESULT)
-	totp_state = {on = r.on, secret = r.secret, uri = r.uri, error = r.error}
+	totp_state = {on = r.on, secret = r.secret, uri = r.uri,
+		error = (r.error == "" and r.secret == "" or
+				not own.asks_again(r.error)) and r.error or ""}
+	log:info("accounts: two-step login: " .. (r.on == 1 and "on" or
+			r.secret ~= "" and "a key to add" or "off") ..
+			(r.error ~= "" and ": " .. r.error or ""))
 	if page_kind == "totp" then
 		totp_page(page_back)
 	end
@@ -1940,7 +2092,7 @@ ban_page = function(name, back)
 	draw()
 	local r = row(w)
 	button(r, "Ban", function()
-		M.admin("ban", name, reason or "other", report)
+		own.admin("ban", name, reason or "other", report)
 		users_page(back)
 	end)
 	button(r, "Back", go_back)
@@ -2000,7 +2152,7 @@ end
 -- simplified: a Windows client's boxed local server ("pipe:...") has no
 -- address a tool reaches, and the URL shown is a wrong one
 local ag = {scope = "builder", label = "My agent"}
-function M.mcp_url(address, tls)
+function own.mcp_url(address, tls)
 	local a = address:gsub("^%a+://", ""):gsub("/.*$", "")
 	local host = a:match("^%[.-%]") or a:match("^[^:]*")
 	local port = a:sub(#host + 2)
@@ -2010,13 +2162,13 @@ function M.mcp_url(address, tls)
 	return (tls and "https://" or "http://") .. host ..
 			((tls and port == "443") and "" or ":" .. port) .. "/api/v1/mcp"
 end
-assert(M.mcp_url("https://wb.example.org", true) ==
+assert(own.mcp_url("https://wb.example.org", true) ==
 		"https://wb.example.org/api/v1/mcp")
-assert(M.mcp_url("wb.example.org:8443", true) ==
+assert(own.mcp_url("wb.example.org:8443", true) ==
 		"https://wb.example.org:8443/api/v1/mcp")
-assert(M.mcp_url("localhost:29731", false) ==
+assert(own.mcp_url("localhost:29731", false) ==
 		"http://localhost:29731/api/v1/mcp")
-assert(M.mcp_url("[::1]", false) == "http://[::1]:29500/api/v1/mcp")
+assert(own.mcp_url("[::1]", false) == "http://[::1]:29500/api/v1/mcp")
 -- The examples by their buttons' labels
 function ag.example(kind, url, token)
 	if kind == "Claude Code" then
@@ -2029,7 +2181,7 @@ end
 -- A Copy button (named "copy <what>" for a drive) putting text there
 function ag.copy(parent, what, text)
 	button(parent, "Copy", function()
-		M.copy(text, "Copied the " .. what)
+		own.copy(text, "Copied the " .. what)
 		log:info("accounts: agents: the " .. what .. " copied")
 	end):SetName("copy " .. what)
 end
@@ -2038,8 +2190,8 @@ function ag.redraw()
 		ag.draw()
 	end
 end
-ag.req = M.requester("accounts:agent", function(why)
-	ag.error = why
+ag.req = own.requester("accounts:agent", function(why)
+	ag.error = not own.asks_again(why) and why or nil
 	log:info("accounts: agents: " .. why)
 	ag.redraw()
 end)
@@ -2065,11 +2217,11 @@ function ag.draw()
 	end
 	if ag.token then
 		local tls = buildat.connection_encrypted()
-		local url = M.mcp_url(buildat.server_address() or "", tls)
+		local url = own.mcp_url(buildat.server_address() or "", tls)
 		page_text(w, "For your agent, shown once: copy it now. If it leaks, " ..
 				"revoke the token on this page.", WARN)
 		for _, v in ipairs({{"MCP URL", "URL", url}, {"Token", "token", ag.token}}) do
-			local e, fr = field(w, v[1], false, nil, v[3])
+			local e, fr = field(w, v[1], "beside", nil, v[3])
 			e.cursorPosition = 0 -- (its start shown)
 			ag.copy(fr, v[2], v[3])
 		end
@@ -2086,9 +2238,10 @@ function ag.draw()
 			end)
 		end
 		if ag.shown then
-			local text = ag.example(ag.shown, url, ag.token)
-			page_text(w, text)
-			ag.copy(w, ag.shown .. " example", text)
+			-- (the token is in the field above and in what is copied)
+			page_text(w, ag.example(ag.shown, url, "<token>"))
+			ag.copy(w, ag.shown .. " example",
+					ag.example(ag.shown, url, ag.token))
 		end
 		button(w, "Done", function()
 			ag.token, ag.shown = nil, nil
@@ -2115,7 +2268,7 @@ function ag.draw()
 				"are shown to the others at once") .. " and are logged as its own.",
 				DIM)
 		-- [KIT_AGENTS_OAUTH] A tool that signs in by OAuth makes its own
-		local url = M.mcp_url(buildat.server_address() or "",
+		local url = own.mcp_url(buildat.server_address() or "",
 				buildat.connection_encrypted())
 		local e, fr = field(w, "MCP URL", false, nil, url)
 		e.cursorPosition = 0
@@ -2146,10 +2299,15 @@ function ag.draw()
 		local label = field(w, "Label", false, function() end, ag.label)
 		button(w, "Make a token", function()
 			ag.label, ag.error = label:GetText(), nil
-			ag.req("make", {scope = ag.scope, label = ag.label}, function(res)
-				ag.token = res.token
-				log:info("accounts: agents: a token made, " .. ag.scope)
-				ag.answer(res)
+			own.guarded("A token lets a tool act as you here", ag.draw,
+					function()
+				ag.req("make", {scope = ag.scope, label = ag.label},
+						function(res)
+					ag.token = res.token
+					own.asked = nil
+					log:info("accounts: agents: a token made, " .. ag.scope)
+					ag.answer(res)
+				end)
 			end)
 		end, true)
 	end
@@ -2199,7 +2357,7 @@ function ag.draw_for()
 	if ag.token then
 		page_text(w, "For " .. name .. "'s tool or script, shown once: copy " ..
 				"it now. If it leaks, revoke it on this page.", WARN)
-		local e, fr = field(w, "Token", false, nil, ag.token)
+		local e, fr = field(w, "Token", "beside", nil, ag.token)
 		e.cursorPosition = 0
 		ag.copy(fr, "token", ag.token)
 		page_text(w, "It goes as the header Authorization: Bearer <token>.", DIM)
@@ -2218,11 +2376,15 @@ function ag.draw_for()
 	local label = field(w, "Label", false, function() end, ag.for_label)
 	button(w, "Make a token", function()
 		ag.for_label, ag.error = label:GetText(), nil
-		ag.req("make", {account = name, scope = "builder",
-				label = ag.for_label}, function(res)
-			ag.token = res.token
-			log:info("accounts: agents: a token made for " .. name)
-			ag.answer(res)
+		own.guarded("A token lets a tool act as " .. name .. " here", ag.draw,
+				function()
+			ag.req("make", {account = name, scope = "builder",
+					label = ag.for_label}, function(res)
+				own.asked = nil
+				ag.token = res.token
+				log:info("accounts: agents: a token made for " .. name)
+				ag.answer(res)
+			end)
 		end)
 	end, true)
 	if #r.tokens > 0 then
@@ -2255,6 +2417,7 @@ local function ask_page(title, labels, on_done)
 	local back = page_back
 	local w = open_page("ask", title, function() users_page(back) end)
 	local es = {}
+	local secret = labels[#labels] == "Password"
 	local function done()
 		local v = {}
 		for i, e in ipairs(es) do
@@ -2264,7 +2427,7 @@ local function ask_page(title, labels, on_done)
 		users_page(back)
 	end
 	for i, l in ipairs(labels) do
-		es[i] = field(w, l, l == "Password", function()
+		es[i] = field(w, l, l == "Password" or secret and "beside", function()
 			if es[i + 1] then
 				es[i + 1]:SetFocus(true)
 			else
@@ -2285,7 +2448,7 @@ users_page = function(back)
 	-- What the last request came to, on a line that is always there so
 	-- that the buttons under it do not move when it appears; an invite's
 	-- code in a field, to copy
-	local message = M.message or ""
+	local message = own.message or ""
 	local code = message:match("^Invite code: (%w+)$")
 	if code then
 		local r = row(w)
@@ -2298,12 +2461,12 @@ users_page = function(back)
 		e.textSelectable = true
 		e:SetText(code)
 		button(r, "Copy", function()
-			M.copy(code, "Copied the invite code")
+			own.copy(code, "Copied the invite code")
 		end)
 	else
 		page_text(w, message ~= "" and message or " ", WARN).minHeight = 22
 	end
-	local u = M.users
+	local u = own.users
 	if not u then
 		page_text(w, "Waiting for the server...")
 		back_button(w)
@@ -2346,18 +2509,18 @@ users_page = function(back)
 		local it = item()
 		page_text(it, name .. ": a Starport ID waiting to be let in", WARN)
 		local r = row(it)
-		button(r, "Let in", function() M.admin("approve", name) end)
-		button(r, "Turn away", function() M.admin("turn_away", name) end)
+		button(r, "Let in", function() own.admin("approve", name) end)
+		button(r, "Turn away", function() own.admin("turn_away", name) end)
 	end
 	for _, user in ipairs(u.users) do
-		local has = {}
+		local name, has = user.name, {}
 		for _, p in ipairs(user.privs) do
 			has[p] = true
 		end
 		-- The name over its buttons: five of them are a narrow window's
 		-- width at the web client's scale
 		local it = item()
-		page_text(it, user.name .. " - " .. M.level_name(user.level) ..
+		page_text(it, name .. " - " .. M.level_name(user.level) ..
 				(user.here == 1 and " (here)" or "") ..
 				(user.id_only == 1 and " (Starport ID only)" or "") ..
 				(user.storage ~= "" and ", keeps " .. user.storage or ""))
@@ -2365,22 +2528,22 @@ users_page = function(back)
 		local below = user.level < u.level
 		if admin then
 			button(r, has.admin and "Admin: yes" or "Admin: no", function()
-				M.admin("priv", user.name, "admin", not has.admin)
+				own.admin("priv", name, "admin", not has.admin)
 			end)
 			-- [KIT] Kit's edit rights, which an admin has anyway; a row of
 			-- its own, the first is full on a narrow window
 			if not has.admin then
 				button(row(it), has.builder and "Builder: yes" or "Builder: no",
 						function()
-					M.admin("priv", user.name, "builder", not has.builder)
+					own.admin("priv", name, "builder", not has.builder)
 				end)
 			end
 		end
 		if user.here == 1 and (admin or below) then
-			button(r, "Kick", function() M.admin("kick", user.name) end)
+			button(r, "Kick", function() own.admin("kick", name) end)
 		end
 		if not has.admin and (admin or below) then
-			button(r, "Ban...", function() ban_page(user.name, back) end)
+			button(r, "Ban...", function() ban_page(name, back) end)
 		end
 		-- [TRUST_LADDER] Each level below the viewer's, on a row of its own
 		if below and user.level < 40 then
@@ -2391,7 +2554,7 @@ users_page = function(back)
 					local on = user.level >= lv
 					button(r2, (on and "No longer a " or "Make a ") ..
 							M.level_name(lv), function()
-						M.admin("level", user.name,
+						own.admin("level", name,
 								tostring(on and lv - 10 or lv))
 					end)
 				end
@@ -2399,21 +2562,27 @@ users_page = function(back)
 		end
 		if admin then
 			button(r, "Password...", function()
-				ask_page("A new password for " .. user.name, {"Password"},
-						function(p) M.admin("password", user.name, p) end)
+				ask_page("A new password for " .. name, {"Password"},
+						function(p)
+					-- (asked of one's own account only)
+					own.guarded("A new password changes how you log in",
+							function() users_page(back) end, function()
+						own.admin("password", name, p)
+					end)
+				end)
 			end)
 			-- [HEARTH_POST_API] its agent tokens; a row of its own, the
 			-- first is full on a narrow window
 			button(row(it), "Tokens...", function()
-				M.agent_tokens_page(user.name, function() users_page(back) end)
-			end):SetName("tokens " .. user.name)
+				M.agent_tokens_page(name, function() users_page(back) end)
+			end):SetName("tokens " .. name)
 			button(r, "Delete...", function()
-				local w2 = open_page("ask", "Delete the account " .. user.name ..
+				local w2 = open_page("ask", "Delete the account " .. name ..
 						"? Their session ends.",
 						function() users_page(back) end)
 				local r2 = row(w2)
 				button(r2, "Delete", function()
-					M.admin("delete", user.name)
+					own.admin("delete", name)
 					users_page(back)
 				end)
 				button(r2, "Back", go_back)
@@ -2426,7 +2595,7 @@ users_page = function(back)
 	for _, inv in ipairs(u.invites) do
 		local r = row(item())
 		page_text(r, inv.code .. "  (" .. inv.invite.by .. ")"):SetWordwrap(false)
-		button(r, "Delete", function() M.admin("uninvite", inv.code) end)
+		button(r, "Delete", function() own.admin("uninvite", inv.code) end)
 	end
 	-- [VANILLA_PUBLIC] 4: a ban is of the account, and of where it joined
 	-- from while registration is open
@@ -2436,22 +2605,22 @@ users_page = function(back)
 			local r = row(item())
 			page_text(r, b.name .. (b.address ~= "" and
 					"  (" .. b.address .. ")" or "")):SetWordwrap(false)
-			button(r, "Unban", function() M.admin("unban", b.name) end)
+			button(r, "Unban", function() own.admin("unban", b.name) end)
 		end
 	end
 	local r = row(w)
 	if admin then
 		button(r, "Add a user...", function()
 			ask_page("Add a user", {"Name", "Password"},
-					function(n, p) M.admin("add", n, p) end)
+					function(n, p) own.admin("add", n, p) end)
 		end)
 	end
-	button(r, "New invite", function() M.admin("invite") end)
+	button(r, "New invite", function() own.admin("invite") end)
 	local a = u.access
 	if admin then button(w, a.open_registration == 1 and
 			"Local accounts: anyone can make one" or
 			"Local accounts: invite only", function()
-		M.admin("setting", "open_registration", "", a.open_registration ~= 1)
+		own.admin("setting", "open_registration", "", a.open_registration ~= 1)
 	end) end
 	-- [FP_ABUSE] 3: past the budget an app takes no more from an untrusted
 	-- account
@@ -2461,7 +2630,7 @@ users_page = function(back)
 				" MB for untrusted accounts")
 		button(w, "Storage budget...", function()
 			ask_page("The storage budget in MB", {"MB"},
-					function(mb) M.admin("setting", "storage_budget", mb) end)
+					function(mb) own.admin("setting", "storage_budget", mb) end)
 		end)
 		-- [KIT_AGENTS] on by default; off, no agent token works. In every
 		-- app: the Host makes tokens here ([HEARTH_POST_API])
@@ -2469,14 +2638,14 @@ users_page = function(back)
 		button(w, (mcp and "Agents (MCP): " or "Agent tokens: ") ..
 				(u.agents == 1 and "on, with the tokens made" or "off"),
 				function()
-			M.admin("setting", "agents", "", u.agents ~= 1)
+			own.admin("setting", "agents", "", u.agents ~= 1)
 		end)
 		if mcp then
 			-- [KIT_AGENT_NEXT_1] the agents' pictures by a client of the
 			-- server's own, when theirs is not here
 			button(w, u.camera == 1 and "Server camera (agents' pictures): "..
 					"on" or "Server camera (agents' pictures): off", function()
-				M.admin("setting", "server_camera", "", u.camera ~= 1)
+				own.admin("setting", "server_camera", "", u.camera ~= 1)
 			end)
 		end
 	end
@@ -2494,7 +2663,7 @@ end
 
 -- A game's "Accounts...": the Server window at it
 M.users_page = function(back)
-	M.admin("list")
+	own.admin("list")
 	M.server_window("accounts", back or function() end)
 end
 
@@ -2565,7 +2734,7 @@ server_entries = function()
 		account_page(top_back())
 	end)
 	-- [ADMIN_NOTIFY] A Steward's or the Host's (the users list says so)
-	if M.users and M.users.level >= 30 then
+	if own.users and own.users.level >= 30 then
 		add("Mine", "Pushes (ntfy)", "ntfy", function()
 			if ntfy_state.ask then
 				ntfy_page(top_back())
@@ -2585,21 +2754,21 @@ server_entries = function()
 	end
 	-- The users list arriving says a moderator or the admin (the server
 	-- answers no one else); a moderator's is the Accounts page only
-	if M.users then
-		local admin = M.users.level >= 40
+	if own.users then
+		local admin = own.users.level >= 40
 		add(admin and "Admin" or "Moderation", "Accounts", "accounts",
 				function()
-			M.admin("list")
+			own.admin("list")
 			users_page(top_back())
-		end, #(M.users.approvals or {}))
+		end, #(own.users.approvals or {}))
 		if not admin then
 			add("Moderation", "Statistics", "stats", function()
-				M.admin("stats")
+				own.admin("stats")
 				stats_page(top_back())
 			end)
 		end
 	end
-	if M.users and M.users.level >= 40 then
+	if own.users and own.users.level >= 40 then
 		if M.hello.announce == 1 then
 			for _, x in ipairs({{"Starports", "starports"},
 					{"Listing", "listing"}, {"ID logins", "ids"}}) do
@@ -2609,7 +2778,7 @@ server_entries = function()
 			end
 		end
 		add("Admin", "Statistics", "stats", function()
-			M.admin("stats")
+			own.admin("stats")
 			stats_page(top_back())
 		end)
 		add("Admin", "Health", "health", function()
@@ -3006,9 +3175,9 @@ function M.server_window(key, on_close, on_exit)
 			end
 		end
 	end
-	if not M.users and not M.list_asked then
+	if not own.users and not M.list_asked then
 		M.list_asked = true
-		M.admin("list")
+		own.admin("list")
 	end
 	if not M.server_show(key or sw.current or "") then
 		sw.wanted = key
@@ -3337,13 +3506,13 @@ end
 
 -- The link's start: the address this client joined by, or, by this
 -- machine's own, the server's on the LAN; nil without one
-function M.invite_base(address, tls, lan)
+function own.invite_base(address, tls, lan)
 	local host = address:gsub("^%a+://", "")
 	if address:match("^pipe:") or host:match("^localhost%f[:/%z]") or
 			host:match("^127%.") or host:match("^%[::1%]") then
 		address, tls = lan, false
 	end
-	return address ~= "" and M.mcp_url(address, tls):gsub(
+	return address ~= "" and own.mcp_url(address, tls):gsub(
 			"/api/v1/mcp$", "") or nil
 end
 for _, c in ipairs({{"127.0.0.1:29301", false, "http://192.168.1.5:29301"},
@@ -3352,7 +3521,7 @@ for _, c in ipairs({{"127.0.0.1:29301", false, "http://192.168.1.5:29301"},
 		{"wb.example.org:443", true, "https://wb.example.org"},
 		{"localhost.example.org:80", false, "http://localhost.example.org:80"},
 		{"192.168.1.9:29301", false, "http://192.168.1.9:29301"}}) do
-	local got = M.invite_base(c[1], c[2], "192.168.1.5:29301")
+	local got = own.invite_base(c[1], c[2], "192.168.1.5:29301")
 	assert(got == c[3], got)
 end
 
@@ -3368,7 +3537,7 @@ function M.invite_page(back)
 	-- by that id
 	-- simplified: such a link is without the page's own address in front,
 	-- which nothing gives here; nothing turns the hosting on yet
-	local base = i.tab and "" or M.invite_base(buildat.server_address() or "",
+	local base = i.tab and "" or own.invite_base(buildat.server_address() or "",
 			buildat.connection_encrypted(), i.lan)
 	if i.here_only then
 		page_text(w, "Only this computer reaches this game now. Open it to " ..
@@ -3399,7 +3568,7 @@ function M.invite_page(back)
 		e:SetText(link)
 		e.cursorPosition = 0
 		button(w, "Copy", function()
-			M.copy(link, "Copied the invite link")
+			own.copy(link, "Copied the invite link")
 			log:info("accounts: the invite link copied")
 		end)
 		local q = qr_image(w, link, math.min(w.width - 32,
@@ -3533,6 +3702,7 @@ do
 			tostring(err))
 	starport_page, sp_panel, health_page, health_capture, updates_page,
 			stats_page = install({
+		own = own,
 		admin_public_address = admin_public_address,
 		back_button = back_button, button = button, DIM = DIM,
 		draw_sidebar = draw_sidebar, dropdown = dropdown, field = field,

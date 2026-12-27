@@ -205,6 +205,9 @@ const [mode, url, redirect, shot, name, password, host] = process.argv.slice(2);
 		await w.waitForFunction(() => location.pathname == "/authorize" &&
 			document.readyState == "complete" &&
 			!document.getElementById("login").classList.contains("hide"));
+		// (asked for even in a browser logged in to the Starport)
+		if(!/[?&]again=1(&|$)/.test(w.url()))
+			problems.push("the Starport's window does not ask for the login again");
 		await w.fill("#name", name);
 		await w.fill("#password", password);
 		await w.evaluate(() => document.getElementById("login").requestSubmit());
@@ -222,7 +225,7 @@ const [mode, url, redirect, shot, name, password, host] = process.argv.slice(2);
 JS
 
 cat > "$t/oauth.py" <<'PY'
-import base64, hashlib, html, http.server, json, os, re, secrets, subprocess, sys
+import base64, hashlib, hmac, html, http.server, json, os, re, secrets, subprocess, sys
 import threading, urllib.error, urllib.parse, urllib.request
 phase, B, T = sys.argv[1:4]
 MCP = B + "/api/v1/mcp"
@@ -687,6 +690,29 @@ if phase == "a":
     ok("reader's Starport ID in the Starport's window: the code, the client "
             "by HTTP Basic, MCP (%d tools); a non-builder's call refused, no "
             "agent made" % n)
+    # An ID that logged in to its Starport long ago is not taken there, as
+    # the password would be asked for ([ACCOUNTS_STEP_1])
+    own = json.load(open(T + "/u/starport.json"))
+    sp, idd = next(iter(own["ids"].items()))
+    listing = next(iter(json.load(open(
+            T + "/wb/apps/workbench/starport_state.json")).values()))
+    s, b, h = jpost(sp + "/api/v1/id/token", {"session": idd["session"],
+            "listing": listing["id"]})
+    p = json.loads(b)["result"]["token"].split(".")[0]
+    claims = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
+    def by_id(age_s):
+        p = base64.urlsafe_b64encode(json.dumps(dict(claims,
+                auth_time=claims["iat"] - age_s)).encode()).rstrip(b"=")
+        s, b, h = req("GET", auth_url(conf["client_id"], ch, "s6"))
+        return post_form({"rid": rid_of(b), "action": "allow", "id_token":
+                (p + b"." + hmac.new(bytes.fromhex(listing["secret"]),
+                b"buildat-token-1\n" + p, hashlib.sha256).hexdigest().encode())
+                .decode()})
+    s, b, h = by_id(1000)
+    assert s == 403 and "login is too old" in b, (s, b)
+    s, b, h = by_id(5)
+    assert s == 303, (s, b)
+    ok("an ID's login of long ago refused on the page, a new one taken")
 elif phase == "builder":
     # reader made a builder: its call answered, its agent here (its ban
     # below sends it off)

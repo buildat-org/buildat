@@ -57,6 +57,7 @@ for _, name in ipairs({"KEY_RETURN", "KEY_RETURN2", "KEY_KP_ENTER",
 	if _G[name] then MOVE_KEYS[_G[name]] = true end
 end
 assert(MOVE_KEYS[KEY_RETURN], "safe_classes: no key constants")
+magic_sandbox.MOVE_KEYS = MOVE_KEYS
 local function hidden_key(key)
 	return not MOVE_KEYS[key] and secret_focus()
 end
@@ -89,6 +90,9 @@ local function check_tree_move(new_parent, element)
 	if new_parent == nil or element == nil then
 		return
 	end
+	if magic_sandbox.is_secret(element) then
+		error("a client's secret field stays where it is", 0)
+	end
 	if __buildat_tree_depth(new_parent, MAX_TREE_DEPTH) + 1 +
 			__buildat_tree_height(element, MAX_TREE_DEPTH) > MAX_TREE_DEPTH then
 		error("the tree would be too deep (over " ..
@@ -97,6 +101,8 @@ local function check_tree_move(new_parent, element)
 end
 
 function M.define(dst, util)
+	local set_text = util.not_secret(util.self_function("SetText", {},
+			{"UIElement", "string"}))
 	util.wc("StringHash", {
 		unsafe_constructor = util.wrap_function({{"string"}},
 		function(value)
@@ -2094,11 +2100,12 @@ function M.define(dst, util)
 		instance = {
 			-- A string the engine reads off the element: a LineEdit's
 			-- "autocomplete", what it is for, to a browser ([LOGIN_UNLOADED])
-			SetVar = util.wrap_function({"UIElement", "string", "string"},
+			SetVar = util.not_secret(util.wrap_function({"UIElement", "string",
+					"string"},
 				function(self, name, value)
 					self:SetVar(StringHash(name), Variant(value))
 				end
-			),
+			)),
 			-- The root's "FitFactor", the client's UI fit
 			GetVar = util.wrap_function({"UIElement", "string"},
 				function(self, name)
@@ -2158,8 +2165,7 @@ function M.define(dst, util)
 					end
 				end
 			end,
-			-- Not a client's secret field's name taken away: that name is what
-			-- keeps what is typed into it from other scripts
+			-- Not a client's secret field's
 			SetName = function(self, name)
 				local m = getmetatable(self)
 				local raw = m and m.unsafe
@@ -2173,15 +2179,10 @@ function M.define(dst, util)
 			end,
 			-- Not into a client's secret field by any wrapper but its maker's
 			-- ([SECURITY_RUN_7]; the property's guard is magic_sandbox's)
+			-- (a function of its own, as gen_wasm_bindings.lua's import of
+			-- it was made by)
 			SetText = function(self, text)
-				local m = getmetatable(self)
-				local raw = m and m.unsafe
-				if raw ~= nil and magic_sandbox.is_secret_field(raw) and
-						not m.trusted_reader then
-					error("a client's secret field is not a script's to write")
-				end
-				return util.self_function("SetText", {},
-						{"UIElement", "string"})(self, text)
+				return set_text(self, text)
 			end,
 			-- Text::SetFont(Font*, float size), and **the size is the
 			-- argument that was missing**: without it in the signature the
@@ -2194,11 +2195,14 @@ function M.define(dst, util)
 					{"UIElement", "Font", {"number", "__nil"}}),
 			SetPosition = util.self_function(
 					"SetPosition", {}, {"UIElement", "number", "number"}),
-			SetStyleAuto = util.self_function("SetStyleAuto", {}, {"UIElement"}),
+			-- A style writes any of an element's attributes and its inner
+			-- elements', so not of a client's secret field
+			SetStyleAuto = util.not_secret(util.self_function("SetStyleAuto", {},
+					{"UIElement"})),
 			-- A non-auto style of the element's defaultStyle, by name
 			-- ("PrimaryButton", [MENU_BRAND])
-			SetStyle = util.self_function("SetStyle", {},
-					{"UIElement", "string"}),
+			SetStyle = util.not_secret(util.self_function("SetStyle", {},
+					{"UIElement", "string"})),
 			-- A size that is both the minimum and the maximum, which is what
 			-- a layout leaves alone. Functions rather than the fixedWidth /
 			-- fixedHeight / fixedSize properties, which have no setter in
@@ -2233,8 +2237,7 @@ function M.define(dst, util)
 			-- login -- and drops no focus
 			SetFocus = util.wrap_function({"UIElement", "boolean"},
 				function(self, enable)
-					if magic_sandbox.keys_withheld() and
-							(not enable or not magic_sandbox.is_secret_field(self)) then
+					if not magic_sandbox.may_focus(enable and self or nil) then
 						return
 					end
 					self:SetFocus(enable)
@@ -2361,7 +2364,7 @@ function M.define(dst, util)
 				if raw == nil then
 					error("GetText: not an element")
 				end
-				if magic_sandbox.is_secret_field(raw) and not m.trusted_reader then
+				if magic_sandbox.secret_withheld(m) then
 					return ""
 				end
 				return raw:GetText()
@@ -2502,7 +2505,7 @@ function M.define(dst, util)
 					"SetWordwrap", {}, {"Text", "boolean"}),
 		},
 		properties = {
-			text = util.simple_property("string"),
+			text = util.secret_property(util.simple_property("string")),
 			effectColor = util.simple_property(dst.Color),
 			-- Where a field's selection is, for a check's scan ([TEXT_KEYS])
 			selectionStart = util.read_only_property("number"),
@@ -2613,11 +2616,7 @@ function M.define(dst, util)
 			-- just typed into this program.
 			text = {
 				get = function(v, raw, meta)
-					if magic_sandbox.is_secret_field(raw) and
-							not (meta and meta.trusted_reader) then
-						return ""
-					end
-					return v
+					return magic_sandbox.secret_withheld(meta) and "" or v
 				end,
 				set = util.simple_property("string").set,
 			},
@@ -2630,7 +2629,13 @@ function M.define(dst, util)
 			-- default style, which paints it light and leaves the text
 			-- whatever the screen set ([LAUNCH_CONSOLE]'s playtest --
 			-- white on white until something was selected)
-			textElement = {get = util.simple_property(dst.Text).get},
+			textElement = {
+				get = function(v, raw, meta)
+					local t = util.simple_property(dst.Text).get(v)
+					getmetatable(t).trusted_reader = meta.trusted_reader
+					return t
+				end,
+			},
 			cursor = {get = util.simple_property(dst.BorderImage).get},
 			-- The character a password field shows instead of what was
 			-- typed, as its code point; 0 shows the text itself
@@ -3056,8 +3061,7 @@ function M.define(dst, util)
 				function(self, element)
 					-- **Not off the client's login** ([SEC_SECRET_FOCUS]):
 					-- see UIElement:SetFocus
-					if magic_sandbox.keys_withheld() and
-							not magic_sandbox.is_secret_field(element) then
+					if not magic_sandbox.may_focus(element) then
 						return
 					end
 					if element == nil then

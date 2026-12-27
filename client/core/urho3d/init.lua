@@ -191,6 +191,28 @@ local function read_only_property(valid_types)
 	}
 end
 
+-- f(self, ...), refused of a client's secret field to all but its maker
+-- ([ACCOUNTS_STEP_1])
+local function not_secret(f)
+	return function(self, ...)
+		local m = getmetatable(self)
+		if type(m) == "table" and m.unsafe ~= nil and
+				magic_sandbox.secret_withheld(m) then
+			error("a client's secret field is not a script's to write", 2)
+		end
+		return f(self, ...)
+	end
+end
+
+-- A property that reads "" of one, or of its Text, to all but its maker
+local function secret_property(p)
+	local get = p.get
+	p.get = function(v, raw, meta)
+		return magic_sandbox.secret_withheld(meta) and "" or get(v, raw, meta)
+	end
+	return p
+end
+
 for _, name in ipairs(safe_globals) do
 	local v = _G[name]
 	if v == nil then
@@ -224,6 +246,8 @@ safe_classes.define(Safe, {
 	self_function = self_function,
 	simple_property = simple_property,
 	read_only_property = read_only_property,
+	not_secret = not_secret,
+	secret_property = secret_property,
 	check_safe_resource_name = Unsafe.check_safe_resource_name,
 	mouse = mouse,
 	--resave_file = Unsafe.resave_file,
@@ -344,6 +368,19 @@ local function drop_entries(event_type, drop)
 	return n
 end
 
+-- **Whether scripts got a key's last press** ([ACCOUNTS_STEP_1]): they get
+-- its release too then, a password's field open by that time or not, so
+-- that no key of a game stays held; and no release of a press they did not
+-- get. Subscribed before any script's.
+local keys_heard = {} -- key -> true or false
+add_global_event_handler("KeyDown", "__buildat_keys_heard",
+	function(_, data)
+		if not data["Repeat"]:GetBool() then
+			local key = data["Key"]:GetInt()
+			keys_heard[key] = not magic_sandbox.key_withheld(key)
+		end
+	end)
+
 -- Every global handler a sandboxed script subscribed, dropped; the
 -- object-specific ones go with their objects
 -- `keep` is an extension whose handlers are not a game's -- the launch
@@ -445,6 +482,12 @@ local function subscribe(in_sandbox, owner, caller_env, x, y, z)
 		if t and t[sub_event_type] then
 			error("SubscribeToEvent(): the client's own code answers " ..
 					dump(sub_event_type) .. " of this object")
+		end
+		-- A password's field is its page's, its Return too
+		-- ([ACCOUNTS_STEP_1])
+		if in_sandbox and not getmetatable(object).trusted_reader and
+				magic_sandbox.is_secret_field(getmetatable(object).unsafe) then
+			error("SubscribeToEvent(): a secret field is its maker's alone")
 		end
 	end
 	if not safe_event_def(sub_event_type) then
@@ -554,11 +597,22 @@ local function subscribe(in_sandbox, owner, caller_env, x, y, z)
 		-- ([SECURITY_RUN_1]): a script's KeyDown is every key pressed,
 		-- with its shift, so it read a Starport password as it was typed
 		-- into the client's own login dialog
+		-- A KeyUp goes where its KeyDown went (keys_heard)
 		if callback_is_sandboxed and (sub_event_type == "KeyDown" or
 				sub_event_type == "KeyUp" or
-				sub_event_type == "TextInput") and
-				magic_sandbox.keys_withheld() then
-			return
+				sub_event_type == "TextInput") then
+			local key = sub_event_type ~= "TextInput" and
+					unsafe_event_data["Key"]:GetInt() or nil
+			local heard = nil
+			if sub_event_type == "KeyUp" then
+				heard = keys_heard[key]
+			end
+			if heard == nil then
+				heard = not magic_sandbox.key_withheld(key)
+			end
+			if not heard then
+				return
+			end
 		end
 		-- **F9 to F12 are the client's alone** ([TRUST_CODE],
 		-- [CLIENT_KEYS]): nobody here hears them, the client's own

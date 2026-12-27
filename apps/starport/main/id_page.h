@@ -14,6 +14,7 @@
 //     cross-origin isolated page's) goes on to <that origin>/starport_signin
 //     #code=..&state=.. (or #error=cancelled&state=..), never to an address
 //     from the query; the page there takes the token by the code (redeem).
+//     &again=1: logged in anew, whatever session is kept.
 //   /authorize?site=<id>  [STARPORT_SITE_LOGIN] the same for a website an
 //     operator registered: the token goes to the site's origin only.
 //   /id  the ID's settings, (b): its sessions and recent logins with "log
@@ -130,6 +131,8 @@ function back(hash){
 const $ = id => document.getElementById(id);
 let session = null, me = null, secret = "";
 try { session = localStorage.getItem("buildat_sp_session"); } catch(e){}
+// [ACCOUNTS_STEP_1] The server asks who it is once more: logged in anew
+if(authorize && q.get("again") == "1") session = null;
 function keep(s){
 	session = s;
 	try {

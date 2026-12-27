@@ -9,6 +9,7 @@
 #   1. The first join shows the dialog; Return signs in with the ID (the
 #      community's name asked once), and the client marks the server.
 #   2. The second join signs in with the ID by itself: no key pressed.
+#   2b. Two-step login asks that account for a new login of the ID first.
 #   3. Log out drops the mark; the third join shows the dialog again (no
 #      "Signing in with the Starport ID").
 #   4. Signed in by the ID again, then a password login there drops the
@@ -113,6 +114,12 @@ join "$t/u" "$t/j2.log" 'wait_log 30000 Joined as\nframes 3\nscreenshot '"$t"'/j
 by_itself "$t/j2.log" && grep -aq "Joined as reader" "$t/j2.log" ||
 	fail "the second join did not sign in by itself: $(grep -a 'Joined\|refused\|Signing' "$t/j2.log" | head -2)"
 echo "ok: the second join signed in with the ID by itself"
+
+# 2b. [ACCOUNTS_STEP_1] An account of the ID's alone is asked for a new
+# login of the ID before two-step login's key: the kept session is not one
+join "$t/u" "$t/j2b.log" "wait_log 30000 Joined as\nframes 3\nclick Button \"Server\"\nwait_log 5000 server window: the page\nframes 5\nclick Button \"Two-step login...\"\nwait_log 5000 accounts: two-step login: off\nframes 5\nclick Button \"Turn on...\"\nwait_log 5000 accounts: asked again: starport\nframes 5\nscreenshot $t/again.png\nclick Button \"Log in to the Starport...\"\nwait_log 5000 starport: the ID login shown\nframes 3\ntext reader\nkeypress Tab\nframes 2\ntext secret1\nframes 3\nscreenshot $t/again_id.png\nkeypress Return\nwait_log 10000 dim behind: starport id remind\nframes 5\nclick Button \"Later\"\nwait_log 10000 accounts: two-step login: a key to add\nframes 5\nscreenshot $t/again_key.png\nquit\n" ||
+	fail "the ID asked again ($t/j2b.log)"
+echo "ok: two-step login's key after a new login of the ID"
 
 # 3. Log out from the Server window; the next join asks. Log out leaves
 # the server, so that drive's own end is not asked for

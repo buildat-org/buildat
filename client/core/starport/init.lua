@@ -922,8 +922,8 @@ local function add_edit(parent, value, secret)
 	-- while it has the focus (magic_sandbox.is_secret_field) -- not only
 	-- the password, or a script would move the name field into a window
 	-- of its own labelled "Password"
-	e:SetName(secret and "__trusted_secret" or "__trusted_field")
-	getmetatable(e).trusted_reader = true
+	require("buildat/core/magic_sandbox").mark_secret(e,
+			secret and "secret" or "field")
 	-- A solid fill of the colour, the style's texture off: multiplied
 	-- into its dark texture, the colour came out near black. Not on the
 	-- web, whose page is the server's code: it shows no colour to match
@@ -2355,13 +2355,16 @@ M.set_web_starports = M.safe.set_web_starports
 
 -- rename_reason: the name this ID has here is refused; the Starport's
 -- window asks for another
-local function web_authorize(url, listing, address, cb, rename_reason)
+local function web_authorize(url, listing, address, cb, rename_reason, anew)
 	local q = "/authorize?address=" .. address
 	if listing then
 		q = q .. "&listing=" .. listing
 	end
 	if rename_reason then
 		q = q .. "&rename=1"
+	end
+	if anew then
+		q = q .. "&again=1"
 	end
 	local root, w = open_window("starport id web", 520, function()
 		web_wait = nil
@@ -2426,7 +2429,9 @@ end
 -- rename_reason, a new one is asked first, the reason shown (the server
 -- has an account of its own by the name the ID had there), with "That's
 -- my account" beside, which answers cb(nil, "mine")
-function M.safe.id_token_here(cb, rename_reason)
+-- again: the ID logs in to the Starport first, though it is logged in
+-- ([ACCOUNTS_STEP_1]: a server that asks who it is once more)
+function M.safe.id_token_here(cb, rename_reason, again)
 	local address = here_address()
 	if not address then
 		return cb(nil, "not connected")
@@ -2464,12 +2469,18 @@ function M.safe.id_token_here(cb, rename_reason)
 			end
 			return web_authorize(u, l or nil,
 					address:gsub("^https://", ""):gsub("^wss://", ""), cb,
-					rename_reason)
+					rename_reason, again)
 		end
 		for u, l in pairs(ids) do
 			if s.ids[u] then
 				url, listing = u, l or nil
 			end
+		end
+		if url and again then
+			return M.id_login(url, function()
+				M.safe.id_token_here(cb, rename_reason)
+			end, "The server you are on asks who you are again: log in once "..
+					"more")
 		end
 		if not url then
 			if not next(ids) then
@@ -2602,7 +2613,7 @@ function M.safe.id_token_here(cb, rename_reason)
 	if ws then
 		return web_authorize(ws.url, ws.listing,
 				address:gsub("^https://", ""):gsub("^wss://", ""), cb,
-				rename_reason)
+				rename_reason, again)
 	end
 	local row = row_of(address)
 	if row then

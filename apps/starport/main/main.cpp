@@ -2711,6 +2711,13 @@ struct Module: public interface::Module, public moderation::Host
 		p.set("name", shown);
 		p.set(site ? "site" : "listing", jstr(l, "id"));
 		p.set("exp", now_s() + 30 * 86400);
+		// When the token was made, and to a server when the ID last logged
+		// in for it, which one that asks who its user is again reads
+		p.set("iat", now_s());
+		if(!site)
+			p.set("auth_time", jint(load("sessions", hex(
+					interface::sha256::calculate(jstr(b, "session")))),
+					"created"));
 		if(aud == "adult")
 			p.set("adult", true);
 		// [FLEET_SUB_CARRY] One move back, for this listing only: the

@@ -22,8 +22,14 @@
 #      "kick" and joins as a guest at once: a guest, and nothing more once
 #      the other client is gone; one that joins by another account's agent
 #      token there, the same.
+#   5. there too, the server asks for the password again before an agent
+#      token, TOTP's setup and a Starport ID's link ([ACCOUNTS_STEP_1]).
 # And kitboss's kept login is the login page's alone: a type's client part on
-# kitboss's client cannot read, write or lose it (3 logs in by it after).
+# kitboss's client cannot read, write or lose it (3 logs in by it after), nor
+# send or get the login page's packets by any call it has, nor sign in with
+# the user's Starport ID; and what is typed on the Change password page it
+# neither reads, hears nor writes, but the release of a key held since
+# before; nor reads the TOTP key or an agent token shown there.
 #   util/acc_already_here_check.sh
 set -u
 . "$(dirname "$0")/check_lib.sh"
@@ -90,8 +96,9 @@ choose()
 		"click Button \"$1\""
 }
 # A type whose client part tries the login page's names in the storage, then
-# runs the login page itself, which is answered "Already joined"
-python3 -I - > "$t/other.cmds" <<'P'
+# looks at the Change password page's fields and keys, then runs the login
+# page itself, which is answered "Already joined"
+python3 -I - <<'P' | sed "s#TMP/#$t/#" > "$t/other.cmds"
 import json
 print("event kit_type " + json.dumps({"op": "put", "name": "other",
 	"source": "return {version = 1}", "client": '''return {on_add = function(e)
@@ -106,11 +113,173 @@ print("event kit_type " + json.dumps({"op": "put", "name": "other",
 	got[#got + 1] = "own " .. tostring((buildat.storage_write("own", "x"))) ..
 			" " .. tostring(buildat.storage_read("own"))
 	e:log("the other got: " .. table.concat(got, ", "))
-	local _, _, acc = buildat.run_script_file("accounts/accounts.lua")
-	acc.start({title = "other", env = "OTHER"})
+	local magic = require("buildat/extension/urho3d")
+	local acc
+	-- (its own login page gets the answers of the one shown from here on)
+	magic.SubscribeToEvent("command_seq:other_try", function()
+	local _
+	_, _, acc = buildat.run_script_file("accounts/accounts.lua")
+	got = {}
+	local function try(what, r)
+		got[#got + 1] = what .. " " .. tostring(r)
+	end
+	try("send", (buildat.send_packet("accounts:logout", "")))
+	try("sub", (buildat.sub_packet("accounts:login_result", print)))
+	try("starport", (buildat.send_packet("starport:config_get", "")))
+	try("core", (buildat.send_packet("core:other", "")))
+	local _, r = buildat.eval(
+			"return (buildat.send_packet('accounts:logout', ''))")
+	try("eval", r)
+	acc.on_users = function() end
+	try("admin", (acc.admin("invite")))
+	try("passwd", (acc.passwd("checkpass12", "otherpass12")))
+	try("requester", (acc.requester("accounts:agent", print)("make",
+			{scope = "builder"})))
+	try("requester2", (acc.requester("accounts", print)("make", {})))
+	local sp = require("buildat/extension/starport")
+	for _, k in ipairs({"id_token_here", "take_id_join", "forget_id_here",
+			"set_web_starports", "has_id"}) do
+		try(k, type(sp[k]))
+	end
+	e:log("the other tried: " .. table.concat(got, ", "))
+	end)
+	magic.SubscribeToEvent("command_seq:other_start", function()
+		acc.start({title = "other", env = "OTHER"})
+	end)
+	local heard = ""
+	magic.SubscribeToEvent("KeyDown", function(_, d)
+		heard = heard .. " down " .. d:GetInt("Key")
+	end)
+	magic.SubscribeToEvent("KeyUp", function(_, d)
+		heard = heard .. " up " .. d:GetInt("Key")
+	end)
+	magic.SubscribeToEvent("TextInput", function(_, d)
+		heard = heard .. " text " .. d:GetString("Text")
+	end)
+	magic.SubscribeToEvent("Update", function()
+		if magic.input:GetKeyPress(magic.KEY_J) then
+			heard = heard .. " polled"
+		end
+	end)
+	magic.SubscribeToEvent("command_seq:other_look", function()
+		local out, n = {}, 0
+		local function look(el)
+			if el:GetName():sub(1, 15) == "__trusted_login" then
+				n = n + 1
+				local t = el.textElement
+				out[#out + 1] = "<" .. el.text .. el:GetText() .. t.text ..
+						t:GetText() .. ">"
+				for _, f in ipairs({
+					function() el.text = "known" end,
+					function() el:SetText("known") end,
+					function() el:SetStyleAuto() end,
+					function() el:SetStyle("LineEdit") end,
+					function() t:SetStyleAuto() end,
+					function() magic.ui.root:CreateChild("ListView"):AddItem(el) end,
+					function() magic.SubscribeToEvent(el, "TextFinished",
+							function() end) end}) do
+					out[#out + 1] = tostring((pcall(f)))
+				end
+			end
+			for i = 0, el:GetNumChildren() - 1 do
+				local c = el:GetChild(i)
+				if c then look(c) end
+			end
+		end
+		look(magic.ui.root)
+		local mine = magic.ui.root:CreateChild("LineEdit")
+		mine:SetName("__trusted_login")
+		mine:SetFocus(true)
+		out[#out + 1] = "focus " .. tostring(mine:HasFocus())
+		mine:Remove()
+		e:log("the other looks: " .. n .. " fields " ..
+				table.concat(out, " ") .. "; heard" .. heard)
+		heard = ""
+	end)
+	-- Every text on the screen that is a TOTP key or an agent token, and how
+	-- many fields the login page has there
+	magic.SubscribeToEvent("command_seq:other_read", function()
+		local n, got = 0, {}
+		local function look(el)
+			local kind = el:GetTypeName()
+			if el:GetName():sub(1, 9) == "__trusted" then
+				n = n + 1
+			end
+			if kind == "Text" or kind == "LineEdit" then
+				local s = el:GetText() .. " " .. el.text
+				if s:find("bat_%x%x%x%x") or s:find(("[A-Z2-7]"):rep(32)) then
+					got[#got + 1] = kind .. " " .. s
+				end
+			end
+			for i = 0, el:GetNumChildren() - 1 do
+				local c = el:GetChild(i)
+				if c then look(c) end
+			end
+		end
+		look(magic.ui.root)
+		e:log("the other reads: " .. n .. " fields; " .. table.concat(got, ", "))
+	end)
 end}'''}))
 print('''wait_log 20000 other: Saved
 event kit_edit {"op": "place", "type": "local/other", "pos": [0, 3, 0]}
+wait_log 20000 the other got
+frames 3
+keypress J
+event other_look
+frames 2
+keypress Escape
+wait_log 10000 pause: the menu shown
+frames 3
+click Button "My account*"
+frames 5
+keydown K
+frames 2
+click Button "Change password..."
+frames 5
+keyup K
+text secretpw1
+keypress J
+frames 3
+screenshot TMP/passwd.png
+event other_look
+frames 2
+keypress Return
+frames 3
+keypress J
+event other_look
+frames 2
+keypress Escape
+frames 5
+event other_look
+frames 2
+click Button "My account*"
+frames 5
+click Button "Two-step login..."
+frames 5
+click Button "Turn on..."
+wait_log 10000 accounts: two-step login: a key to add
+frames 5
+event other_read
+screenshot TMP/totp.png
+click Button "< My account"
+frames 5
+click Button "Connect an agent..."
+wait_log 10000 accounts: agents: 0 tokens, on
+frames 3
+click Button "Make a token..."
+frames 3
+click Button "Make a token"
+wait_log 10000 accounts: agents: a token made, builder
+frames 3
+click Button "JSON config"
+frames 5
+event other_read
+screenshot TMP/token.png
+keypress Escape
+frames 5
+event other_try
+frames 2
+event other_start
 wait_log 20000 Logging in as kitboss with the kept login
 wait_log 10000 Login refused: Already joined
 event kit_edit {"op": "undo"}
@@ -154,7 +323,20 @@ client boss cu_boss "$t/boss.cmds" BUILDAT_JOIN_NAME=kitboss BUILDAT_JOIN_CREATE
 done_ok boss $cpid
 want "$t/srv.log" "kitboss is kept logged in"
 want "$t/boss.log" "the other got: token nil false, Token nil false, token. nil false, token.tmp nil false, guest_token nil false, totp_wait nil false, name kitboss false, own true x"
-echo "ok: a type's client part reads and writes nothing of kitboss's kept login"
+no=" <> false false false false false false false"
+want "$t/boss.log" "the other tried: send false, sub false, starport false, core false, eval false, admin false, passwd false, requester false, requester2 false, id_token_here nil, take_id_join nil, forget_id_here nil, set_web_starports nil, has_id function" \
+	"send_packet: accounts: packets are the login page's (accounts:logout)" \
+	"accounts.admin() is the login page's own" \
+	"the other looks: 0 fields focus true; heard down 106 up 106 polled" \
+	"the other looks: 3 fields$no$no$no focus false; heard down 27 up 27 down 107 up 107"
+heard=$(grep -aoP 'the other looks: 3 .*heard\K.*' "$t/boss.log" | sort -u)
+grep -avqP "^( (down|up) (13|27|107))*$" <<< "$heard" && fail "the other heard on the Change password page:$heard ($t/boss.log)"
+want "$t/boss.log" "the other reads: 2 fields; " # (the TOTP key and its code)
+grep -aP "the other reads: .*(Text|LineEdit) " "$t/boss.log" | grep -av "command: event" &&
+	fail "the other read a key or a token shown to kitboss ($t/boss.log)"
+[ "$(grep -ac "client part: the other reads: 2 fields; $" "$t/boss.log")" = 2 ] ||
+	fail "not both the TOTP key's page and the token's looked at ($t/boss.log)"
+echo "ok: a type's client part reads and writes nothing of kitboss's kept login, and sends and gets no packet of the login page's, has no sign-in by the Starport ID, and reads, writes and hears nothing of a password typed on My account, nor reads a TOTP key or a token there"
 # Its admin script answered, though Workbench's own copy of accounts.lua
 # took the answer
 want "$t/boss.log" "admin script: done"
@@ -353,6 +535,7 @@ a = Raw(port)
 a.login("adm", "checkpass12")
 assert a.result()[0] == "", "adm not in again"
 a.send("accounts:admin", b"\1" + strs("add", "bob", "checkpass12") + b"\0")
+a.confirm("checkpass12")
 a.send("accounts:agent:req", {"id": 1, "cmd": "make", "scope": "builder", "label": "x", "account": "bob"})
 token = json.loads(a.wait("accounts:agent:res"))["result"]["token"]
 b = Raw(port)
@@ -364,7 +547,80 @@ P
 	fail "a guest over a waiting login: $(tail -1 "$t/raw.err") ($t/raw.err, $t/hc.log)"
 [ "$(grep -ac "adm joined from" "$t/hc.log")" = 2 ] || fail "adm joined over another name ($t/hc.log)"
 echo "ok: a guest's join, and an agent token's, ends the login that waited"
+# 5. The password asked again, by the server: once a request, by this
+# connection's account, not past a logout; wrong ones wait as a login's
+python3 -I - "$here/util" "$SERVER_PORT" 2> "$t/raw5.err" <<'P' ||
+import json, struct, sys, time
+sys.path.insert(0, sys.argv[1])
+from raw_client import Raw, strs
+port, ASK = int(sys.argv[2]), "This asks for your password again"
+a = Raw(port)
+a.login("adm", "checkpass12")
+r = a.result()
+if r[0] == "HERE:adm":
+	a.send("accounts:here", "kick")
+	r = a.result()
+assert r[0] == "", r
+def asked(c): # [how, what was wrong]
+	d, out = c.wait("accounts:confirm_ask")[9:], []
+	while d:
+		n = struct.unpack("<Q", d[:8])[0]
+		out.append(d[8:8 + n].decode())
+		d = d[8 + n:]
+	return out
+def make(c, **k):
+	c.send("accounts:agent:req", dict({"id": 1, "cmd": "make", "scope": "builder", "label": "x"}, **k))
+def refused(c, why="", **k):
+	make(c, **k)
+	while "accounts:agent:res" not in [n for n, _ in c.got]:
+		c.read()
+	assert "accounts:confirm_ask" in [n for n, _ in c.got], "a token made, not asked"
+	assert asked(c) == ["password", why], "not asked, or not told why"
+	r = json.loads(c.wait("accounts:agent:res"))
+	assert not r["ok"] and r["error"].startswith(ASK), r
+def made(c):
+	make(c)
+	r = json.loads(c.wait("accounts:agent:res"))
+	assert r["ok"] and r["result"]["token"], r
+refused(a)
+refused(a, account="bob")
+a.confirm("checkpass12")
+made(a)
+refused(a) # (used up)
+b = Raw(port)
+b.login("bob", "checkpass12")
+assert b.result()[0] == "", "bob not in"
+b.confirm("checkpass12")
+refused(a) # (another connection's)
+a.confirm("checkpass12")
+a.send("accounts:logout", b"\1" + strs("none"))
+a.wait("accounts:logged_out")
+refused(a)
+# TOTP's setup and the Starport ID's link
+def totp(c):
+	c.send("accounts:totp", b"\1" + strs("begin", ""))
+	return c.wait("accounts:totp_result")
+d = totp(a)
+assert ASK.encode() in d and b"otpauth" not in d, d
+a.confirm("checkpass12")
+assert b"otpauth" in totp(a), "no TOTP secret"
+a.send("accounts:link_starport", "x")
+assert ASK.encode() in a.wait("accounts:link_result"), "a link not asked"
+a.confirm("checkpass12")
+a.send("accounts:link_starport", "x")
+assert ASK.encode() not in a.wait("accounts:link_result"), "a link asked twice"
+# Wrong: told so, and the next one waits, the right one too
+a.confirm("wrongpass99")
+refused(a, "Wrong password")
+a.confirm("checkpass12")
+refused(a, "Too many failed attempts: try again in 1 s")
+c = Raw(port)
+c.login("bob", "checkpass12")
+assert "Too many failed logins" in c.result()[0], "the login does not wait"
+P
+	fail "the password asked again: $(tail -1 "$t/raw5.err") ($t/raw5.err, $t/hc.log)"
+echo "ok: an agent token, TOTP and a Starport ID's link ask for the password again, each time; a wrong one waits as a login's"
 kill -INT "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null
-echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out; a guest's join ends a waiting login; a kept login is the login page's alone"
+echo "PASS: an account here already: asked once proved; kick (the state saved and loaded across), guest (tied to the account) and Leave (no automatic sign-in); a wrong password not asked; a kicked client stays out; a guest's join ends a waiting login; a kept login and the accounts' packets are the login page's alone; the password asked again before an agent token, TOTP and a link"
 # vim: set noet ts=4 sw=4:

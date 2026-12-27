@@ -842,8 +842,9 @@ a release or the app's new version ready, Update now, and the Updates
 setting -- when nobody is on, at most 5, 30 or 120 min; at once; when
 nobody is on or by Update now -- through files in <user>/apps/<app>/ the
 script reads; the admins on are told "<it> is ready: Update now in the
-Server window"; the script's header has the files); for a
-moderator Accounts and Statistics. **Statistics** ([SERVER_STATS]): accounts
+Server window, or by itself when nobody is on, within <N> min of being ready"
+(as the setting is; the page says so too); the script's header has the
+files); for a moderator Accounts and Statistics. **Statistics** ([SERVER_STATS]): accounts
 samples the players joined, the peak tick gap and the memory each minute
 into a row an hour (stats/h/, kept eight days; joins, distinct names and
 accounts made counted in it too), folded into a row a day when the day ends
@@ -860,6 +861,37 @@ accounts.server_window(key) and server_open(title) (Starport, Aitta);
 server_window(key, nil, accounts.ask_exit) gives it a × asking "Exit to
 launcher?", passed where accounts.can_exit() ([STARPORT_CLOSE]);
 accounts.health_rows(w) adds rows to Health.
+
+**The login page's packets** ([ACCOUNTS_STEP_1]): on the client, "accounts:"
+and "starport:" packets are sent and received by accounts/accounts.lua alone
+(client_api.txt's send_packet).
+- For app authors: what an app's client code may do goes through what
+  accounts.lua returns, as above: start(), logout(), who(), its pages, and
+  users, {level = one's own trust level} for staff. Its admin() and passwd()
+  do nothing any more, and its requester() takes the app's own packets only.
+  An app that has a login form of its own sends it by
+  accounts.send_login(name, password), with start() called before. A Kit
+  type needs none of it.
+- A field on a page that asks for a password, or shows a token or a TOTP
+  key, is the login page's own: other
+  code reads "" in it, cannot write it, and hears no letters while it is
+  shown (client_api.txt).
+- An agent token made (accounts:agent:req "make"), a Starport ID linked or
+  unlinked, TOTP turned on and an admin's own password set by the admin
+  request ask for the account's password again: the
+  server answers with accounts:confirm_ask and refuses the request, the
+  client sends accounts:confirm, {"password", the password}, and then the
+  request again. It counts for one request, in a minute, on that connection.
+  An account with a Starport ID alone sends {"starport", a token of its ID},
+  the ID having logged in to its Starport in the last 10 minutes (the
+  token's auth_time; one of an older Starport's without it, by when it was
+  made; 5 minutes' difference between the clocks is allowed). Wrong
+  passwords, and wrong codes for TOTP, wait as a login's do. A TOTP key's
+  first code is taken on the connection that asked for the key. The
+  launcher's own user (is_local) is not asked. A script of one's own that
+  makes these requests by packets sends accounts:confirm before each
+  (util/raw_client.py's confirm()); OAuth's sign-in asks on its own page, an
+  ID's login as new.
 
 builtin/moderation/api.h -- moderation::Interface: reports, their groups
 and weights, the queue, a moderator's decision, the audit log, statements
