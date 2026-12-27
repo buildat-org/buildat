@@ -15,6 +15,7 @@ local L = K.board_lib
 local V3 = magic.Vector3
 local MOVE, WAIT, SMALL = 0.35, 1.5, 0.5 -- s a move takes, s a wish is shown, the others' size
 local GOOD, PICK, LAST = "#48b070", "#f4d060", "#d8c468"
+local TOUCH = buildat.get_env("BUILDAT_TOUCH") == "1"
 -- How a die is turned with each of its six faces up
 local SIDES = {{0, 0, 0}, {90, 0, 0}, {0, 0, 90}, {0, 0, -90}, {-90, 0, 0}, {180, 0, 0}}
 
@@ -286,6 +287,7 @@ local function lay_out(e)
 	if own then
 		hands(e, q, box)
 	end
+	e.box = q
 	e:frame_box({q[1], e.h - 0.05, q[2], q[3], e.h + (b.order[1] and 0.7 or 0.3) * b.cell, q[4]})
 	-- (bursts where the server has a spot go to where it is here)
 	K.board_warps[e.id] = own and (e.turn ~= 0 or p.each_seat) and function(at)
@@ -816,6 +818,113 @@ local function own_left(e)
 	return left and left > 0 and left < v.s + 0.5 and math.min(1, left / v.s) or nil, v
 end
 
+-- ---- Where the pointer is
+
+-- Where the pointer's ray meets the height y over the board
+local function at_height(e, hit, y)
+	local inv = e.node.worldTransform:Inverse()
+	local o = inv * V3(hit.origin[1], hit.origin[2], hit.origin[3])
+	local d = inv * V3(hit.origin[1] + hit.dir[1], hit.origin[2] + hit.dir[2],
+			hit.origin[3] + hit.dir[3]) - o
+	local t = math.abs(d.y) > 1e-4 and (e.h + y - o.y) / d.y or 0
+	return o.x + d.x * t, o.z + d.z * t
+end
+
+-- The spot under a place, within reach of it; nil: none
+local function spot_under(e, x, z)
+	local best, bd = nil, 1e9
+	for _, name in ipairs(e.b:spots()) do
+		local sx, sz, a, s = spot_at(e, name)
+		local o = e.b:info(name)
+		local reach = (o.x and 0.62 or o.lay == "heap" and 1.3 or 0.75) * e.b.cell * s
+		local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2) / reach
+		if o.lay == "fan" then
+			local dx, dz = L.turned(x - sx, z - sz, -a)
+			local w, h = mat(e, o)
+			d = math.max(math.abs(dx) / (w * s), math.abs(dz) / (h * s)) * 2
+		end
+		if d < 1 and d < bd then
+			best, bd = name, d
+		end
+	end
+	return best
+end
+
+-- The piece under the pointer: its id, or a supply's spot's name
+local function piece_under(e, hit)
+	local best, bd = nil, 1
+	for id, q in pairs(e.P) do
+		if q.lay == "fan" and q.a and not (e.wait and e.wait.id == id) then
+			-- (where it lies or is on its way to; the one over the others there; one
+			-- picked, moved up, where it was too)
+			local x, z = at_height(e, hit, q.y + 0.3 * (q.hi - q.lo) * q.s)
+			local dx, dz = L.turned(x - (q.x or q.at[1]), z - q.z, -q.a)
+			local up = e.pick == id and 0.3 * q.hd * q.s or 0
+			if math.abs(dx) < q.hw * q.s and dz < q.hd * q.s and dz > -q.hd * q.s - up and -q.i < bd then
+				best, bd = id, -q.i
+			end
+		elseif q.at and not e.moving[q] then -- (one on its way: by its spot)
+			local x, z = at_height(e, hit, q.at[2] + (q.top and 0.3 or 0) * (q.hi - q.lo) * q.at[5])
+			local d = math.sqrt((x - q.at[1]) ^ 2 + (z - q.at[3]) ^ 2) /
+					math.max(math.max(q.hw, q.hd) * q.at[5], 0.3 * e.b.cell * (q.s or 1))
+			-- (a pile's: its top one)
+			if d < bd and q.top then
+				best, bd = id, d
+			end
+		end
+	end
+	if best then
+		return best
+	end
+	local x, z = at_height(e, hit, 0)
+	local name = spot_under(e, x, z)
+	return name and e.S[name] and e.b:piece(name) and name or nil
+end
+
+-- [KIT_BOARD_CONFIRM_BESIDE] Where a tap beside the board confirms what this
+-- player laid: {x0, z0, x1, z1} round e.box, to the screen's edges and past them
+-- as the board is the view (a cell's width where players walk or sit round it);
+-- nil: none does now
+local function beside(e)
+	if e.params.confirm_beside and e.params.confirm and laid(e) and live(e) then
+		local q = e.box
+		local r = e.bodyless and 4 * math.max(q[3] - q[1], q[4] - q[2]) or e.b.cell
+		return {q[1] - r, q[2] - r, q[3] + r, q[4] + r}
+	end
+end
+
+-- Whether a tap is there: on no cell, place or piece
+local function is_beside(e, hit)
+	local o = beside(e)
+	local x, z = at_height(e, hit, 0)
+	return o ~= nil and x > o[1] and x < o[3] and z > o[2] and z < o[4] and
+			not piece_under(e, hit) and not spot_under(e, x, z)
+end
+
+-- (its ground tinted, between the board's colour and the tick's)
+local function draw_beside(e)
+	local o, q, l = beside(e), e.box, {}
+	if o then
+		local w, d = o[3] - o[1], q[4] - q[2]
+		local x, z = (o[1] + o[3]) / 2, (q[2] + q[4]) / 2
+		l = {rect(x, (o[2] + q[2]) / 2, w, q[2] - o[2], 0.003), rect(x, (q[4] + o[4]) / 2, w, o[4] - q[4], 0.003),
+			rect((o[1] + q[1]) / 2, z, q[1] - o[1], d, 0.003), rect((q[3] + o[3]) / 2, z, o[3] - q[3], d, 0.003)}
+	end
+	if not o and not e.tint then
+		return
+	end
+	e.tint = e.tint or e.top:CreateChild("beside")
+	kit.shapes(e.tint, l)
+	if o then
+		local m, c = e.tint_mat or magic.Material:new(), mix(colors(e)[1] or "#806040", GOOD, 0.6)
+		e.tint_mat, m.cullMode = m, magic.CULL_NONE
+		m:SetTechnique(0, magic.cache:GetResource("Technique", "Techniques/NoTextureUnlitAlpha.xml"))
+		m:SetShaderParameter("MatDiffColor", magic.Color(tonumber(c:sub(2, 3), 16) / 255,
+				tonumber(c:sub(4, 5), 16) / 255, tonumber(c:sub(6, 7), 16) / 255, 0.4))
+		e.tint:GetComponent("CustomGeometry"):SetMaterial(0, m)
+	end
+end
+
 local function draw_ticks(e)
 	-- (laid tentatively: a tick at it, over all; the player's last move that a tap
 	-- takes back: an arrow round to the left)
@@ -951,6 +1060,7 @@ local function draw_marks(e)
 	end
 	kit.shapes(e.marks, l, {lit = true})
 	draw_ticks(e)
+	draw_beside(e)
 end
 
 -- ---- As the state has it
@@ -1105,67 +1215,6 @@ end
 
 -- ---- The pointer
 
--- Where the pointer's ray meets the height y over the board
-local function at_height(e, hit, y)
-	local inv = e.node.worldTransform:Inverse()
-	local o = inv * V3(hit.origin[1], hit.origin[2], hit.origin[3])
-	local d = inv * V3(hit.origin[1] + hit.dir[1], hit.origin[2] + hit.dir[2],
-			hit.origin[3] + hit.dir[3]) - o
-	local t = math.abs(d.y) > 1e-4 and (e.h + y - o.y) / d.y or 0
-	return o.x + d.x * t, o.z + d.z * t
-end
-
--- The spot under a place, within reach of it; nil: none
-local function spot_under(e, x, z)
-	local best, bd = nil, 1e9
-	for _, name in ipairs(e.b:spots()) do
-		local sx, sz, a, s = spot_at(e, name)
-		local o = e.b:info(name)
-		local reach = (o.x and 0.62 or o.lay == "heap" and 1.3 or 0.75) * e.b.cell * s
-		local d = math.sqrt((x - sx) ^ 2 + (z - sz) ^ 2) / reach
-		if o.lay == "fan" then
-			local dx, dz = L.turned(x - sx, z - sz, -a)
-			local w, h = mat(e, o)
-			d = math.max(math.abs(dx) / (w * s), math.abs(dz) / (h * s)) * 2
-		end
-		if d < 1 and d < bd then
-			best, bd = name, d
-		end
-	end
-	return best
-end
-
--- The piece under the pointer: its id, or a supply's spot's name
-local function piece_under(e, hit)
-	local best, bd = nil, 1
-	for id, q in pairs(e.P) do
-		if q.lay == "fan" and q.a and not (e.wait and e.wait.id == id) then
-			-- (where it lies or is on its way to; the one over the others there; one
-			-- picked, moved up, where it was too)
-			local x, z = at_height(e, hit, q.y + 0.3 * (q.hi - q.lo) * q.s)
-			local dx, dz = L.turned(x - (q.x or q.at[1]), z - q.z, -q.a)
-			local up = e.pick == id and 0.3 * q.hd * q.s or 0
-			if math.abs(dx) < q.hw * q.s and dz < q.hd * q.s and dz > -q.hd * q.s - up and -q.i < bd then
-				best, bd = id, -q.i
-			end
-		elseif q.at and not e.moving[q] then -- (one on its way: by its spot)
-			local x, z = at_height(e, hit, q.at[2] + (q.top and 0.3 or 0) * (q.hi - q.lo) * q.at[5])
-			local d = math.sqrt((x - q.at[1]) ^ 2 + (z - q.at[3]) ^ 2) /
-					math.max(math.max(q.hw, q.hd) * q.at[5], 0.3 * e.b.cell * (q.s or 1))
-			-- (a pile's: its top one)
-			if d < bd and q.top then
-				best, bd = id, d
-			end
-		end
-	end
-	if best then
-		return best
-	end
-	local x, z = at_height(e, hit, 0)
-	local name = spot_under(e, x, z)
-	return name and e.S[name] and e.b:piece(name) and name or nil
-end
-
 local function unghost(e)
 	if e.ghost then
 		e.ghost:Remove()
@@ -1318,7 +1367,9 @@ local part = {
 				e.pick = nil
 				truth(e)
 			end
-			return false
+			-- (a finger's at its lift: on_click, so that a pan or a pinch stays one)
+			e.press = not TOUCH and is_beside(e, hit) and {beside = true} or nil
+			return e.press ~= nil
 		end
 		local b = e.b
 		if not id and b:info(spot).lay ~= "fan" then -- (its piece still on its way there)
@@ -1395,6 +1446,13 @@ local part = {
 			draw_marks(e)
 		end
 	end,
+	on_click = function(e, hit)
+		if not e.b or not TOUCH or not is_beside(e, hit) then
+			return false
+		end
+		kit.report({confirm = true})
+		return true
+	end,
 	on_release = function(e, hit)
 		local s = e.press
 		e.press, e.hover = nil, nil
@@ -1404,6 +1462,11 @@ local part = {
 		elseif hit.cancelled then
 			e.pick = nil
 			return truth(e)
+		elseif s.beside then
+			if not hit.moved then
+				kit.report({confirm = true})
+			end
+			return
 		end
 		if e.held then
 			local x, z = at_height(e, hit, 0)
