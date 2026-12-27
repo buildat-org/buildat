@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
 # cost: ~2 min, more with a cold module cache (2026-12-27)
-# covers: builtin/chat/chat.cpp builtin/kit/kit_agents_view.h builtin/kit/kit_agents.cpp builtin/kit/module_agents.h builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/types/table.lua
+# covers: builtin/chat/chat.cpp builtin/kit/kit_agents_view.h builtin/kit/kit_agents.cpp builtin/kit/module_agents.h builtin/kit/client_lua/module.lua builtin/kit/client_lua/controls.lua builtin/kit/types/table.lua builtin/kit/client_lua/music.lua
 # An agent at a board game, alone: one Workbench server, kitboss's builder
 # token (made on a headless weston's Xwayland of the check's own; then gone),
 # the server's camera playing.
@@ -31,6 +31,8 @@
 #      and the others; the duel's board at rest none; a state changed, some,
 #      by change; a picture's by picture; its client not answering, none,
 #      the run's own refusal told.
+#      [KIT_MUSIC_HOLD] no song: its load holds no frames; one played later
+#      in the still game starts.
 #   4. [KIT_AGENT_CHAT] play_input's chat: each body's line in the server's
 #      chat under its name, one rate for both; too long and empty refused;
 #      kitboss, not in, among the chat's people to kitpal, who reports them;
@@ -406,13 +408,27 @@ screen(1, "1_round2", 2, False)
 screen(2, "2_round2", 1, True)
 assert comp("kit/table")["round"] == 2
 # [KIT_AGENT_DRAWN] the board at rest; a move, then rest
-# (a body's swap: loading, up to 3 s)
-d = drawn([{"wait": 3.5}, {"wait": 1.5}, {"try_input": {"id": table, "input": "move"}},
+# (a body's swap: a few frames; without a song none held for the load)
+song = placed({"type": "kit/music", "pos": [0, 1, 0], "params": {"autoplay": False,
+    "song": "title Probe\ntempo 120\ninst b osc wave=saw\ntrack t inst=b\npattern p\n"
+        "t: C3 . E3 . G3 . C4 .\nsection s: p\nplay s\nloop s\n"}})
+cam = out + "/user/camera/workbench/client.log"
+m = len(open(cam, errors="replace").read())
+d = drawn([{"wait": 2.5}, {"wait": 1.5}, {"try_input": {"id": song, "input": "play"}},
+    {"wait": 1}, {"try_input": {"id": table, "input": "move"}},
     {"wait": 0.8}, {"picture": True, "width": 400, "height": 400}], body=2)
-assert sorted(d) == [0, 1, 3, 4], d
+assert sorted(d) == [0, 1, 3, 5, 6], d
+assert "loading" not in d[0]["by"] and d[0]["frames"] <= 20, d[0]
 assert d[1]["frames"] <= 2, "a board at rest drew: %s" % d[1]
-assert 1 <= d[3]["frames"] <= 12 and "change" in d[3]["by"], d[3]
-assert "picture" in d[4]["by"], d[4]
+assert 1 <= d[5]["frames"] <= 12 and "change" in d[5]["by"], d[5]
+assert "picture" in d[6]["by"], d[6]
+# [KIT_MUSIC_HOLD] the song into the still game: on, its load's hold over
+said = re.findall(r"kit: (music.*)", open(cam, errors="replace").read()[m:])
+print("   " + "; ".join(said))
+assert any("held: the scene loading" in l for l in said), said
+assert re.match(r"music %d on at" % song, said[-1]), said
+call("delete", {"id": song})
+print("ok: a song into a still game held since its load: starts")
 # (its client stopped as the steps end, no answer of what it drew: the run's
 # own answer, its later step's reason in it)
 cam = [int(p) for p in os.listdir("/proc") if p.isdigit() and
