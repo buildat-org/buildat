@@ -669,6 +669,8 @@ type kit/board param cell | {"default": 1, "kind": "number", "max": 16, "min": 0
 type kit/board param columns | {"default": 8, "kind": "number", "max": 32, "min": 1}
 type kit/board param confirm | {"default": false, "kind": "bool"}
 type kit/board param confirm_after | {"default": 0, "kind": "number", "max": 3600, "min": 0}
+type kit/board param confirm_beside | {"default": false, "kind": "bool"}
+type kit/board param dots | {"default": true, "kind": "bool"}
 type kit/board param each_seat | {"default": false, "kind": "bool"}
 type kit/board param grid | {"choices": ["square", "hex", "hex_flat", "none"], "default": "square", "kind": "string"}
 type kit/board param hide_moves | {"default": false, "kind": "bool"}
@@ -722,6 +724,7 @@ type kit/board state lit | per_player
 type kit/board state marks | shared
 type kit/board state mine | per_player
 type kit/board state n
+type kit/board state own_due | per_player
 type kit/board state own_laid | per_player
 type kit/board state pieces | shared
 type kit/board state stock | shared
@@ -1769,7 +1772,7 @@ type kit/table input act | any
 type kit/table input done | none
 type kit/table input new_game | none
 type kit/table input next | string
-type kit/table input start | none
+type kit/table input start | any
 type kit/table input stop | any
 type kit/table input undone | none
 type kit/table output acts_again | string

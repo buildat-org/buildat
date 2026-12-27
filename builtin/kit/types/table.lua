@@ -5,6 +5,7 @@
 -- component of that type: a deck or the dice under it are no seats; in id
 -- order); the rest and latecomers watch until the next start, but by `late`
 -- ([KIT_BOARD_START]: a friend invited into a game with a bot takes its seat).
+-- [KIT_TABLE_START_WHO] start with a list of bys: those of them alone.
 -- says: whose turn it is, in words. new_game: its button. Rounds: in
 -- mode all everyone acts in each, in order one seat after another (turn;
 -- next: the given seat's turn after this one, a trick's winner leading, a
@@ -575,8 +576,48 @@ local function seat_times(c)
 	check(c)
 end
 
-local function start(c)
+-- [KIT_TABLE_START_WHO] start's value as a list of bys (of them, or of seats as
+-- began has them; an empty one is nobody); nil: everybody (a number, a place, a
+-- word: what a link to it carries)
+local function listed(c, v)
+	local first = type(v) == "table" and v[1]
+	if type(first) == "string" or type(first) == "table" and first.by or
+			type(v) == "table" and next(v) == nil then
+		local l = {}
+		for i, x in ipairs(v) do
+			l[i] = tostring(type(x) == "table" and x.by or x)
+		end
+		return l
+	elseif type(v) == "table" and not first or type(v) == "string" and v:match("^player:") then
+		c:log("start: its value is no list of bys, {\"player:1\", ...}: everybody here is seated")
+	end
+end
+
+-- Those of a list who can have a seat, {[by] = true}; the others said
+local function picked(c, list)
+	local l = {}
+	for _, by in ipairs(list) do
+		local p, why = nil, nil
+		for _, q in ipairs(c.players or {}) do
+			p = q.by == by and q or p
+		end
+		if not p then
+			why = "is no player's by"
+		elseif not eligible(c, p) then
+			why = (p.away or not p.here) and "is away" or p.bot and c.params.who ~= "chairs" and
+					"is a bot (bots is off)" or "does not sit at it"
+		end
+		if why then
+			c:log("start:", by, p and "(" .. p.label .. ")" or "", why)
+		end
+		l[by] = not why or nil
+	end
+	return l
+end
+
+local function start(c, value)
 	local st = c.state
+	local list = listed(c, value)
 	if playing(c) then
 		if not deserted(c) then
 			return c:log("start: a game is on")
@@ -587,11 +628,12 @@ local function start(c)
 	local max = #ids > 0 and math.min(#ids, c.params.max_seats) or
 			c.params.max_seats
 	local pl, key, rank = {}, {}, {}
+	local only = list and picked(c, list)
 	for i, by in ipairs(st.came) do
 		rank[by] = i
 	end
 	for i, p in ipairs(c.players or {}) do
-		if eligible(c, p) then
+		if eligible(c, p) and (not only or only[p.by]) then
 			pl[#pl + 1] = p
 			key[p.by] = c.params.order == "random" and math.random() or
 					c.params.order == "name" and p.label or
@@ -610,8 +652,11 @@ local function start(c)
 	end
 	if #l < c.params.min_seats then
 		says(c, "Waiting for players: " .. #l .. " of " .. c.params.min_seats)
-		return c:log("start: " .. #l .. " here, " .. c.params.min_seats ..
+		return c:log("start: " .. #l .. (list and " of those listed" or "") .. " here, " .. c.params.min_seats ..
 				" needed")
+	end
+	for i = max + 1, list and #pl or 0 do
+		c:log("start: no seat left for", pl[i].label, "of the list:", max, "seats")
 	end
 	st.seats, st.phase, st.round, st.turn, st.next = l, "play", 0, "", 0
 	st.mode, st.clock = c.params.mode, c.now
@@ -758,7 +803,7 @@ return {
 		keywords = "board card turns seats players rounds",
 		what = "Seats and turns for a board or card game: who plays, whose turn, time limits, away and back. The game's own type beside it keeps the rules.",
 		inputs = {
-			start = "Seats the players here and begins round 1, unless a game is on (one whose people are all away is stopped and replaced).",
+			start = "Seats the players here and begins round 1, unless a game is on (one whose people are all away is stopped and replaced). With a list of players' bys as its value (or of seats, as began has them) only those of them who can have a seat, in the order that order says; the others watch. One of the list who has none is said in the entity's log.",
 			stop = "Ends the game: ended \"stopped\"; with the value \"over\" ended \"over\" (the game is won).",
 			done = "The sender finished their move this round or turn (sent by the game's type with the player's by).",
 			undone = "The sender takes their done back, to move again: only while others are still acting in the same round (mode all, or free and picked by act; the roster has again = true for them); acts_again tells it was done. The time limit runs on. With a kit/board beside it send its take_back instead.",
@@ -845,7 +890,7 @@ return {
 		own = {default = {}, per_player = true},
 		sure = {default = ""},
 	},
-	inputs = {start = "none", stop = "any", done = "none", undone = "none", next = "string",
+	inputs = {start = "any", stop = "any", done = "none", undone = "none", next = "string",
 		act = "any", new_game = "none"},
 	outputs = {began = "any", round = "number", turn = "string",
 		all_done = "number", timeout = "string", skipped = "string", ended = "string",
@@ -877,7 +922,7 @@ return {
 		local st = c.state
 		clock(c)
 		if input == "start" then
-			start(c)
+			start(c, value)
 		elseif input == "new_game" then
 			new_game(c, by)
 		elseif input == "act" then
