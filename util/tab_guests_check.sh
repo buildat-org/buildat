@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0 OR MIT
 # tier: full
-# cost: ~5 min (2026-12-26)
+# cost: ~6 min (2026-12-26)
 # covers: builtin/network/network_web.cpp builtin/accounts/accounts_web.cpp builtin/accounts/invite_link.h builtin/accounts/names.h src/server/web/pre.js src/impl/packet_stream.cpp util/tab_guests.js util/raw_client.py
 # [TAB_HOST] Workbench's server built for the web, run by node with guests
 # beside the page's own client (util/tab_guests.js gives each a port), by
@@ -19,8 +19,9 @@
 #   4. Broken, huge, silent, slow, nameless and too many guests: each is
 #      dropped alone, with its reason logged, and what a nameless one sends
 #      beyond a join is not heard. Four guests of one address, no fifth.
-#      Seven that send all they can, of packets no module gets among others:
-#      dropped, a guest in the game answered and the ticks on time meanwhile.
+#      Six that send all they can, of packets no module gets among others:
+#      dropped, their address not let in for a while, a guest in the game
+#      answered and the ticks on time meanwhile.
 #      Guests that fill what may wait of them and go, a hundred at once: not
 #      kept. A server frozen for longer than a guest's clocks drops none.
 #   5. A native client as the page's, and one as a guest by the link: both in
@@ -130,10 +131,10 @@ def edits(c): # whether its edit is taken
 
 failed = []
 def late(*a):
-	raise AssertionError("not done in 100 s")
+	raise AssertionError("not done in 160 s")
 signal.signal(signal.SIGALRM, late)
 def step(f): # each on its own, so that all that is wrong is said
-	signal.alarm(100)
+	signal.alarm(160)
 	try:
 		f()
 		print("ok: " + f.__doc__, flush=True)
@@ -143,7 +144,7 @@ def step(f): # each on its own, so that all that is wrong is said
 		print(f"FAILED {f.__name__}: {str(e)[:300] or type(e).__name__}", flush=True)
 
 tab = Tab("a")
-host = ann = None
+host = ann = chatty = None
 link, token = {}, {}
 
 @step
@@ -181,7 +182,16 @@ def first():
 @step
 def joins():
 	"a guest in by a name and the link, in the game with no rights"
-	global ann
+	global ann, chatty
+	chatty = guest(tab.guest) # there, and never joins: see slow()
+	def talk():
+		try:
+			while True:
+				chatty.send("network:keepalive")
+				time.sleep(1)
+		except OSError:
+			pass
+	threading.Thread(target=talk, daemon=True).start()
 	ann, err, token["Ann"], name = invited("Ann", link["secret"])
 	assert not err and token["Ann"] and name == "Ann", (err, name)
 	assert ann.wait("main:account") == b"guest"
@@ -302,17 +312,25 @@ def broken():
 		until(lambda: tab.count("; dropping it") == n + 1, what + " logged")
 	# A message of 5 MiB: over what may wait
 	c = guest(tab.guest, join=None)
+	c.wait(2)
 	tab.say("big")
 	gone(c, "over 4 MiB dropped")
 	tab.wait("over 4194304 bytes from it not read yet; dropping it")
-	n = tab.count("(not read yet|more than a guest may); dropping it")
-	c = guest(tab.guest, join=None)
+	# Empty messages cost no bytes and count all the same; told why, and its
+	# address is not let in for 10 s (see frozen())
+	n = tab.count("it sends more than a guest may; dropping it")
+	c = guest(tab.guest, "127.0.4.1", join=None)
+	c.wait(2) # (one with no hello yet is told nothing)
 	tab.say("empty")
-	gone(c, "empty messages dropped")
-	until(lambda: tab.count("(not read yet|more than a guest may); dropping it") == n + 1, "logged")
+	assert gone(c, "empty messages dropped") == "The game dropped this client: it sends more than a guest may"
+	until(lambda: tab.count("it sends more than a guest may; dropping it") == n + 1, "logged")
+	n = tab.count("a guest's stream opened")
+	gone(plain(hello(), src="127.0.4.1"), "refused", 5)
+	assert tab.count("a guest's stream opened") == n, "a flooder in again at once"
 	# What comes after a guest's close is nobody's
 	n = tab.count("a guest's stream opened"), tab.count("Client \\d+ from tab-\\S+ disconnected"), tab.count("dropping it")
 	c = guest(tab.guest, join=None)
+	c.wait(2)
 	tab.say("late")
 	tab.wait("tab: late ones sent")
 	until(lambda: tab.count("Client \\d+ from tab-\\S+ disconnected") == n[1] + 1, "it left")
@@ -348,7 +366,7 @@ def flood():
 	assert not err, err
 	define = lambda n, name: packet(0, struct.pack("<HI", n, len(name)) + name)
 	kinds = {
-		"empty definitions": packet(0, b""), "definitions": define(100, b"x"),
+		"definitions": packet(0, b"") + define(100, b"x"),
 		"definitions again": define(101, b"kit:edit"),
 		"fragments of nothing": packet(1, struct.pack("<IHHHB", 1, 1, 1, 1, 0)),
 		"packets of nobody's": packet(100, b""), "packets before a name": packet(101, b""),
@@ -365,6 +383,7 @@ def flood():
 					c.wait("network:sync")
 			except (AssertionError, OSError):
 				ends[kind] += 1
+				time.sleep(.05) # (its address is refused for a while)
 	lines = lambda: re.findall(r"network: (\S+) ticks/s, (\S+) ms the longest;.* memory (\d+) MiB", tab.text())
 	was = len(lines())
 	until(lambda: len(lines()) > was, "the ticks said", 15)
@@ -422,6 +441,7 @@ def frozen():
 	new.send("accounts:get_hello")
 	new.wait("accounts:hello")
 	assert tab.count("dropping it") == n, "a guest dropped"
+	plain(hello(), src="127.0.4.1").wait(2) # broken()'s flooder, over 10 s ago
 
 @step
 def slots():
@@ -430,14 +450,19 @@ def slots():
 	for c in four:
 		c.wait(2)
 	gone(plain(hello(), src="127.0.3.1"), "the fifth dropped", 5)
-	plain(hello()).wait(2)
+	n = tab.count("Client \\d+ from tab-\\S+ disconnected")
+	four.append(plain(hello()))
+	four[-1].wait(2)
+	for c in four:
+		c.s.close()
+	until(lambda: tab.count("Client \\d+ from tab-\\S+ disconnected") >= n + 5, "their places free")
 
 @step
 def slow():
 	"silent, nameless and stuck guests dropped by their clocks; the ninth at once"
 	silent = plain() # sends nothing at all
 	quiet = plain(hello()) # a hello, and no more
-	chatty = guest(tab.guest) # there, and never joins
+	# (chatty, there since joins(), never joins)
 	stuck = plain(hello(), tab.stuck) # takes nothing
 	sam, err, _, _ = invited("Sam", link["secret"], src="127.0.0.10")
 	assert not err, err
@@ -446,11 +471,10 @@ def slow():
 	gone(ninth, "the ninth dropped", 5)
 	for c in more:
 		c.s.close()
-	end = time.time() + 75
 	alive = True
 	def talk():
 		while alive:
-			for c in chatty, sam, stuck:
+			for c in sam, stuck:
 				try:
 					c.send("network:keepalive")
 				except OSError:
@@ -461,11 +485,12 @@ def slow():
 		tab.wait("Client \\d+: no hello; dropping it", 14)
 		tab.wait("it has taken nothing in 30 s; dropping it", 36)
 		tab.wait("nothing from it in 60 s; dropping it", 40)
-		tab.wait("it has not joined; dropping it", 20)
+		tab.wait("it has not joined in time; dropping it", 90)
 	finally:
 		alive = False
-	for c in silent, quiet, chatty:
+	for c in silent, quiet:
 		gone(c)
+	assert gone(chatty) == "The game dropped this client: it has not joined in time"
 	sam.quiet()
 	sam.s.close()
 	assert not tab.count("tab: BAD"), "more in the page than it has room for"

@@ -1100,7 +1100,7 @@ games<br><input id="name_in" maxlength="20" spellcheck="false"><button>Play</but
 				p.q = [];
 				p.closed = p.gone;
 			} else if(m.host !== undefined){
-				if(p.on_host)
+				if(p.on_host && !p.gone)
 					p.on_host(m.host);
 			} else if(m.log !== undefined)
 				console.log('server: ' + m.log);
