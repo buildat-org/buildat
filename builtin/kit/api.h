@@ -1514,14 +1514,15 @@ namespace interface
 //   sandbox). Kit's store's rows "type:local/<name>" {"source", "client",
 //   "by"}; at most 64 of them, 64 KiB a server part (its declaration
 //   too, as JSON), 32 KiB a client part. Any builder with the tools on
-//   puts, reads and deletes them, in the default round, each an undo:
+//   puts, reads and deletes them, each an undo, in the default round or
+//   ([KIT_DRAFT_TYPES], "Sessions" below) their draft, there only:
 //   "kit:type" {"op": "get"|"put"|"check"|"delete"|"guide", "name" ("bike" is
 //   local/bike), "source", "client"} (outside "kit:edit"'s 4096 bytes;
 //   check: a put's answer, the version before put back and nothing saved;
 //   both are loaded, so while the type is in play the locals at its
 //   file's top level start over, as at a put),
 //   answered with "kit:type" {"op", "name", "ok", "what"|"why"} (code true:
-//   the why is about the files, not a draft or a wait); a get's
+//   the why is about the files, not a session or a wait); a get's
 //   with "source", "client" and "custom" (Kit's own types, installed
 //   packages' and custom ones read; never the app's own, which may be
 //   private); [KIT_AI_COPY_GUIDE] a guide's with "text" and "game", what
@@ -2139,7 +2140,17 @@ namespace interface
 // kind: "default" | "draft" | "game", by, clock, can}); {"op": "publish"}
 // puts the entities the draft's edits changed into the composition as one
 // edit (one undo) and the cells its builds and edits wrote into the start
-// as live edits; {"op": "leave_draft"} ends it (a builder back in the
+// as live edits. [KIT_DRAFT_TYPES] A draft has custom types of its own from
+// its first put or delete of one on (their box too): the rules and client
+// parts it changes are in that draft only, not in the save; one it has not
+// changed follows the game's. A prefab saved there is refused while it uses
+// a changed one, prefabs being the whole game's. The publish puts them into
+// the game in the same edit and undo, all or nothing: one that does not load
+// refuses it; one the game changed too since asks first ("kit:publish_clash",
+// a list of "<type> (changed by <who>)"; "anyway": true puts the draft's
+// over it); one the draft deleted and the game still uses stays, and a
+// "kit:warning" says so. An undo in the draft of a type published already
+// changes it in the draft again. {"op": "leave_draft"} ends it (a builder back in the
 // default with their tools on as they were in the session, as after a
 // game session's end). In a draft the World, the
 // environment, terrain, voxel types, new scenes, rounds (Play, Stop) and

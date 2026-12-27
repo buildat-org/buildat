@@ -26,6 +26,9 @@
 #      game since, stays and is named; one undo takes all back; two
 #      types, the second refused in the game (its 64 full): neither is in it;
 #   8. leave: a draft's change goes with it; a restart has the game's types;
+#   9. the editor: New type says it is saved in the draft only (type.png);
+#      Publish over a type changed in the game asks, naming it (clash.png),
+#      Cancel leaves both as they are, Publish anyway puts it.
 # simplified: which frame a client swaps a part in is not looked at
 #   util/kit_draft_types_check.sh
 set -u
@@ -360,6 +363,15 @@ elif phase == "leave":
 elif phase == "restarted":
     assert state()["session"]["kind"] == "main"
     assert "+ 10" in source("tick") and "local/fresh" not in listed()
+elif phase == "clash":
+    # (kitboss changed it in their draft: 200)
+    assert "+ 10" in source("tick")
+    call("put_type", {"name": "tick", "source": tick(300)})
+elif phase == "clash_not":
+    assert source("tick") == tick(300)
+elif phase == "clash_over":
+    until(lambda: "+ 200" in source("tick"), "the draft's put over it")
+    goes_by(s["K"], 200)
 print("ok:", phase)
 PY
 mcp() # <phase>
@@ -438,6 +450,26 @@ echo "ok: publish refused for a type changed in the game too, done anyway, a typ
 # 8. Left
 mcp leave
 grep -aq "tick part L" "$BL" && fail "kitbob has the left draft's client part ($BL)"
+# 9. The editor
+step 20 "kit editor: in session [0-9]+ draft" 'event kit_edit {"op": "draft"}'
+await "$CL" 0 10 "kit editor: edit mode on"
+step 10 "kit editor: the type dialog, new" "frames 10" 'click Button "type new"'
+step 10 "Wrote screenshot $t/type.png" "frames 5" "screenshot $t/type.png"
+cmd "frames 3" 'click Button "type close"' "frames 3"
+step 10 "kit editor: type: put local/tick: Saved: .*, in this draft only" "$(ticks 200 U)"
+mcp clash
+step 10 "kit editor: at publish: local/tick .changed by kitboss's agent." "frames 5" 'click Button "Publish"'
+step 10 "Wrote screenshot $t/clash.png" "frames 5" "screenshot $t/clash.png"
+step 10 "kit editor: publish cancelled" 'click Button "Cancel"'
+mcp clash_not
+step 10 "kit editor: at publish: local/tick" "frames 5" 'click Button "Publish"'
+m=$(mark "$BL")
+step 10 "kit editor: published over the game's types" "frames 5" 'click Button "Publish anyway"'
+await "$BL" "$m" 10 "client part: tick part U"
+mcp clash_over
+step 20 "kit editor: in session 0" 'event kit_edit {"op": "leave_draft"}'
+step 10 "kit editor: type: put local/tick: Saved" "$(ticks 10 G)"
+echo "ok: the editor's New type in a draft, and its Publish over a type changed in the game"
 mcp leave
 for f in 3 4; do
 	FD=$f cmd "sync 2000" quit

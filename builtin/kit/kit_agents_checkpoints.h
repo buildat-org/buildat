@@ -1746,8 +1746,8 @@
 			"topic \"tools\" lists them, and batch with one op calls any, "
 			"one not in your own list too.\n"
 			// [KIT_AGENT_NEXT_1] 2, 3b
-			"- Make big changes in a draft (your own copy; publish or "
-			"leave_draft), after a checkpoint of the start; playtest runs "
+			"- Make big changes in a draft (your own copy, types too; publish "
+			"or leave_draft), after a checkpoint of the start; playtest runs "
 			"bots through it. get_session: how the builders played it "
 			"(their marks first).\n"
 			// [KIT_AGENT_VISUALS]

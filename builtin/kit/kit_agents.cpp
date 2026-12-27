@@ -939,8 +939,8 @@ namespace kit {
 				R"J({"type": "object", "properties": {"anyway": {"type": "boolean",
 				"description": "Publish with goal warnings, and over custom types changed in the game meanwhile"}}})J", ""},
 			{"leave_draft", "leave_draft", "Goes back to the main round: your "
-				"draft ends, and what publish did not take goes with it (a "
-				"builder in it goes back too).",
+				"draft ends, and what publish did not take goes with it, custom "
+				"types too (a builder in it goes back too).",
 				R"J({"type": "object", "properties": {}})J", ""},
 			{"checkpoint", "checkpoint", "Saves the game's start (what stop "
 				"goes back to: the main round's, from a draft too) as checkpoint "
@@ -975,8 +975,9 @@ namespace kit {
 				"\"before restore <name>\" does. Players' kept state (kept = "
 				"true: best times) is in no checkpoint: what an older type does "
 				"not declare, and an entity's that goes, is lost for good. "
-				"Drafts and sessions share the types: refused while an open "
-				"draft has an entity on a type it changes. Only in the main "
+				"Refused while an open draft has an entity on a type it changes "
+				"(a type the draft has changed itself stays as it is there). "
+				"Only in the main "
 				"round and Stopped: it is refused from a draft (the draft is a "
 				"copy and stays as it is: leave_draft first) and while Running "
 				"(stop first, asking the builder). The start as it was is "

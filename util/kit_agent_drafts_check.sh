@@ -144,7 +144,7 @@ def rpc(method, params=None):
     if params is not None:
         m["params"] = params
     # (a builder token's 120 calls a minute: waited out)
-    for i in range(40):
+    for i in range(70):
         s, b = post(m)
         if s != 429:
             break

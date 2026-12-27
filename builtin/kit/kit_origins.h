@@ -3394,6 +3394,7 @@
 		const size_t peer = m_edit_peer;
 		TypeRows types, types_was;
 		ss_ clash, why;
+		json::Value clashes = json::array();
 		for(const ss_ &t : type_changes(*s)){
 			auto lt = m_local_types.find(t);
 			auto gi = m_game_types.local_types.find(t);
@@ -3402,13 +3403,25 @@
 			types.push_back({t, lt == m_local_types.end() ? json::Value() :
 					lt->second});
 			if(!same_type(now, s->own_types->base[t]) &&
-					!same_type(now, types.back().second))
-				clash += (clash.empty() ? "" : ", ")+t+(now.is_object() ?
-						" (changed by "+jstr(now, "by")+")" : " (deleted)");
+					!same_type(now, types.back().second)){
+				clashes.append(t+(now.is_object() ? " (changed by "+
+						jstr(now, "by")+")" : ss_(" (deleted)")));
+				clash += (clash.empty() ? "" : ", ")+
+						clashes.at(clashes.size() - 1).as_string();
+			}
 		}
-		if(!clash.empty() && !anyway)
+		if(!clash.empty() && !anyway){
+			// (the editor asks)
+			if(!agent_of(peer)){
+				log_i(MODULE, "%s's publish of draft %s waits: %s", cs(name),
+						cs(itos(m_active)), cs(clash));
+				network::send(m_server, peer, "kit:publish_clash",
+						clashes.stringify());
+				return;
+			}
 			return refuse("changed in the game too since your draft changed it: "+
 					clash+"; anyway: true puts the draft's over it");
+		}
 		sv_<std::pair<uint64_t, json::Value>> change;
 		for(uint64_t id : s->touched){
 			auto it = m_entities.find(id);
