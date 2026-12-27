@@ -318,6 +318,7 @@ end}"""))
     d = js("diff")
     print("  diff:", json.dumps(d))
     assert [a["id"] for a in d["added"]] == [part], d
+    assert d["types"] == [{"name": "local/ck_view", "change": "changed"}], d
     assert d["voxels"]["cells"] == 4 and len(d["voxels"]["areas"]) == 1, d
     a = d["voxels"]["areas"][0]
     assert a["min"] == [2, 30, 2] and a["max"] == [3, 30, 3] and a["cells"] == 4, a
@@ -515,6 +516,10 @@ if phase == "own":
         "params": {"size": 3}}))
     text("start")
     text("try_input", {"id": g, "input": "go"}) # (the log has it, below)
+    for _ in range(50):
+        if g not in ids(js("get_state")):
+            break
+        time.sleep(0.1)
     text("put_type", {"name": "ck_gem", "source": G2})
     text("stop")
     assert comp(g)["params"]["size"] == 6, comp(g)

@@ -8,7 +8,7 @@
 		"Puts a custom type of this game, "
 		"local/<name> (any builder may edit any; one undo), loaded at "
 		"once, Running or not; in a draft: in that draft "
-		"only. On an error (syntax, load) the answer is "
+		"only, until publish. On an error (syntax, load) the answer is "
 		"the error and the version before runs on. Once taken, the "
 		"entities of the type keep their params and state and run its "
 		"new handlers; a movement's bodies step with its new step. ";

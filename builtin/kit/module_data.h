@@ -756,6 +756,9 @@ struct Change
 	// and its row before (not an object: there was none)
 	ss_ local_type;
 	json::Value local_before;
+	// [KIT_DRAFT_TYPES] a publish's custom types, in the same undo as its
+	// entities: each one's row before it (not an object: none)
+	sv_<std::pair<ss_, json::Value>> types;
 	// [CRAG_BEST_RESET] a clear_kept's instance (kept_id 0: none) and its
 	// kept state before
 	uint64_t kept_id = 0;

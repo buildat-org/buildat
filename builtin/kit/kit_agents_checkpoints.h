@@ -936,6 +936,14 @@
 				start = authored_json();
 			}
 			diff_entities(start, authored_json(), d);
+			// [KIT_DRAFT_TYPES]
+			for(const ss_ &t : type_changes(*gs)){
+				json::Value h = json::object();
+				h.set("name", t);
+				h.set("change", !m_local_types.count(t) ? "removed" :
+						gs->own_types->base[t].is_object() ? "changed" : "added");
+				d.add("types", h);
+			}
 			// The cells its edits and play wrote that differ from the start's
 			voxelworld::access(m_server, [&](voxelworld::Interface *ivw){
 				for(auto &sec : m_marks){
@@ -1960,7 +1968,8 @@
 				"warnings unless anyway); leave_draft drops it. It ends after 5 "
 				"minutes without a call of yours. put_type, edit_type and "
 				"delete_type there change the draft only (its rules and its "
-				"client parts), so test new rules there; put_type with check: "
+				"client parts) until publish puts them in the game with the "
+				"entities, so test new rules there; put_type with check: "
 				"true only tries that a file loads. checkpoint keeps the start "
 				"under a name (at most 16 and 32 MiB a game) with the game's own "
 				"types, prefabs, items, sounds and voxel types, so rules and "

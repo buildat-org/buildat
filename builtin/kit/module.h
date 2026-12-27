@@ -1039,6 +1039,9 @@ struct Module: public interface::Module, public Interface
 			bool *code = nullptr);
 	sm_<ss_, int64_t> m_type_slow;
 	bool undo_local(const Change &c, Peer &p, ss_ &why);
+	typedef sv_<std::pair<ss_, json::Value>> TypeRows;
+	bool types_in(const TypeRows &types, TypeRows &was, ss_ &why);
+	ss_ types_out(const TypeRows &types, TypeRows &was);
 	void on_type(const network::Packet &packet);
 	void load_packages();
 	void add_package(const ss_ &name, const json::Value &r);
@@ -3811,6 +3814,7 @@ struct Module: public interface::Module, public Interface
 	void each_type_session(const std::function<void()> &f);
 	void each_other_types(const std::function<void()> &f);
 	bool own_types_make(ss_ &why);
+	void own_types_drop();
 	sv_<ss_> type_changes(const GameSession &gs);
 	void send_state_all();
 
@@ -3888,7 +3892,8 @@ struct Module: public interface::Module, public Interface
 	int64_t m_rc_at = 0;
 	void round_controls_tick();
 	void remove_bot(uint64_t bid);
-	void publish(Peer &p, const std::function<void(const ss_&)> &refuse);
+	void publish(Peer &p, bool anyway,
+			const std::function<void(const ss_&)> &refuse);
 };
 
 }

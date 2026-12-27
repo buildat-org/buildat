@@ -3188,6 +3188,63 @@ namespace kit {
 		return true;
 	}
 
+	// [KIT_DRAFT_TYPES] Of a publish's (or its undo's) types, those with a row
+	// put in the game's: each tried before anything is told of one, so all or
+	// none (why). was: the rows before
+	bool Module::types_in(const TypeRows &types, TypeRows &was, ss_ &why)
+	{
+		for(auto &t : types){
+			if(!t.second.is_object())
+				continue;
+			auto lt = m_local_types.find(t.first);
+			const json::Value old = lt == m_local_types.end() ? json::Value() :
+					lt->second;
+			why = local_refusal(t.first, jstr(t.second, "source"),
+					jstr(t.second, "client"));
+			if(why.empty())
+				why = swap_local(t.first, t.second, false);
+			if(!why.empty()){
+				why = "the type "+t.first+" does not load: "+why+" (nothing "
+						"changed)";
+				while(!was.empty()){
+					const ss_ e = swap_local(was.back().first, was.back().second,
+							false);
+					if(!e.empty())
+						log_w(MODULE, "%s as it was: %s", cs(was.back().first),
+								cs(e));
+					was.pop_back();
+				}
+				return false;
+			}
+			was.push_back({t.first, old});
+		}
+		for(auto &t : types)
+			if(t.second.is_object())
+				local_swapped(t.first, t.second);
+		return true;
+	}
+
+	// and those without one deleted, after the entities: one still in use
+	// kept and named ("": none was)
+	ss_ Module::types_out(const TypeRows &types, TypeRows &was)
+	{
+		ss_ kept;
+		for(auto &t : types){
+			auto lt = m_local_types.find(t.first);
+			if(t.second.is_object() || lt == m_local_types.end())
+				continue;
+			const ss_ used = local_used(t.first);
+			if(!used.empty()){
+				kept += (kept.empty() ? "" : "; ")+t.first+" is not deleted: "+used;
+				continue;
+			}
+			was.push_back({t.first, lt->second});
+			swap_local(t.first, json::Value(), false);
+			local_swapped(t.first, json::Value());
+		}
+		return kept;
+	}
+
 	// "kit:type": {"op": "get"|"put"|"check"|"delete"|"guide", "name",
 	// "source", "client"}
 	// from a builder's editor (local_rights()); answered with "kit:type"

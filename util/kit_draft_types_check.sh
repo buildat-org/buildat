@@ -20,6 +20,11 @@
 #   5. runaway: an endless handler in the draft: a new box there, the game's
 #      not restarted and counting on;
 #   6. prefab: one with a changed type is not saved in the draft; without, it is;
+#   7. publish: local/tick, changed in the game since, refuses it, named with
+#      who; anyway: the draft's types and entities in the game, in the save and
+#      on kitbob's client; local/doomed, deleted in the draft and placed in the
+#      game since, stays and is named; one undo takes all back; two
+#      types, the second refused in the game (its 64 full): neither is in it;
 #   8. leave: a draft's change goes with it; a restart has the game's types;
 # simplified: which frame a client swaps a part in is not looked at
 #   util/kit_draft_types_check.sh
@@ -252,6 +257,9 @@ elif phase == "apart":
     goes_by(K, 1000)
     goes_by(K, 1, True)
     assert source("tick") == tick(1000) and "local/fresh" in listed()
+    d = json.loads(call("diff"))
+    assert d["types"] == [{"name": "local/fresh", "change": "added"},
+        {"name": "local/tick", "change": "changed"}], d
     assert rows() == was, rows()
     save(F=F)
 elif phase == "undo":
@@ -275,6 +283,8 @@ elif phase == "follow":
     until(lambda: "aside 2" in source("aside"), "the game's aside in the draft")
     assert source("tick") == tick(1000)
     goes_by(s["K"], 1000)
+    assert [t["name"] for t in json.loads(call("diff"))["types"]] == \
+        ["local/doomed", "local/fresh", "local/tick"]
     assert "aside 2" in rows()["aside"] and "+ 10" in rows()["tick"], rows()
     goes_by(s["K"], 10, True)
 elif phase == "runaway":
@@ -294,6 +304,49 @@ elif phase == "prefab":
     call("save_prefab", {"ids": [s["T"]], "name": "timers"})
     names = [p["prefab"] for p in json.loads(call("list_prefabs"))]
     assert any("timers" in x for x in names) and not any("ticks" in x for x in names), names
+elif phase == "publish":
+    K, F, G = s["K"], s["F"], s["G"]
+    game = rows()
+    r = refused("publish")
+    assert "changed in the game too since your draft changed it: local/tick " \
+        "(changed by kitboss); anyway: true" in r and "fresh" not in r, r
+    assert rows() == game and F not in ids(True)
+    r = call("publish", {"anyway": True})
+    assert "custom types" in r and "local/doomed is not deleted: " in r, r
+    until(lambda: rows() == {"tick": tick(1000), "fresh": PLAIN % "fresh 1",
+        "aside": game["aside"], "doomed": PLAIN % "doomed 1"}, "the save's rows")
+    main = ids(True)
+    assert F in main and G in main and s["O"] not in main, main
+    goes_by(K, 1000, True)
+    # The draft goes on, on the game's
+    assert "types" not in json.loads(call("diff")) and "local/doomed" in listed()
+    goes_by(K, 1000)
+    call("leave_draft")
+    goes_by(K, 1000)
+    save(game=game)
+elif phase == "unpublish":
+    K, F, G = s["K"], s["F"], s["G"]
+    r = call("undo")
+    assert "Undone: " in r and "2 custom types put back" in r, r
+    assert rows() == s["game"], rows()
+    assert not {"local/fresh"} & listed() and F not in ids() and s["O"] in ids()
+    goes_by(K, 10)
+elif phase == "fill":
+    # Two short of the 64 there may be, the draft's two taking those
+    for i in range(62 - len(rows())):
+        call("put_type", {"name": "fill_%d" % i, "source": PLAIN % "fill"})
+    call("draft")
+    call("put_type", {"name": "last_a", "source": PLAIN % "a"})
+    call("put_type", {"name": "last_b", "source": PLAIN % "b"})
+    call("place", {"type": "local/last_a", "pos": [9, 1, 6]})
+elif phase == "full":
+    was = rows()
+    main = ids(True)
+    assert len(was) == 63, len(was)
+    r = refused("publish")
+    assert "the type local/last_b does not load: " in r and "(nothing changed)" in r, r
+    call("leave_draft")
+    assert rows() == was and not {"local/last_a", "local/last_b"} & listed() and ids() == main
 elif phase == "leave":
     K = s["K"]
     if state()["session"]["kind"] == "main":
@@ -358,6 +411,30 @@ echo "ok: an endless handler in the draft: a new box there, the game's counting 
 # 6. A prefab
 mcp prefab
 echo "ok: a prefab on a type changed in the draft not saved, another is"
+# 7. Publish
+m=$(mark "$SL")
+step 10 "kit editor: state: " 'event kit_edit {"op": "place", "type": "local/doomed", "pos": [9, 1, 2]}'
+await "$SL" "$m" 10 "An edit by kitboss: placed local/doomed [0-9]+"
+G=$(tail -c +$((m + 1)) "$SL" | grep -aoP "An edit by kitboss: placed local/doomed \K[0-9]+" | tail -1)
+python3 -I - "$t/ids.json" "$G" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+s["G"] = int(sys.argv[2])
+json.dump(s, open(sys.argv[1], "w"))
+PY
+m=$(mark "$BL")
+mcp publish
+await "$BL" "$m" 10 "client part: tick part B"
+await "$BL" "$m" 10 "client part: fresh part"
+m=$(mark "$BL")
+mcp unpublish
+await "$BL" "$m" 10 "client part: tick part G"
+await "$BL" "$m" 10 "kit: the client part of local/fresh gone"
+mcp fill
+step 10 "kit editor: type: put local/fill_last: Saved" \
+	'event kit_type {"op": "put", "name": "fill_last", "source": "return {version = 1}"}'
+mcp full
+echo "ok: publish refused for a type changed in the game too, done anyway, a type still used kept and named; one undo; one of two types refused: neither in"
 # 8. Left
 mcp leave
 grep -aq "tick part L" "$BL" && fail "kitbob has the left draft's client part ($BL)"

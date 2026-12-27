@@ -833,7 +833,7 @@ namespace kit {
 				"be there exactly once at its turn, else nothing is changed and "
 				"the answer names the edit. Then the type is put as put_type "
 				"puts it (its checks, loaded at once, one undo; in a draft: there "
-				"only). "
+				"only, until publish). "
 				"get_type reads the files.",
 				R"J({"type": "object", "properties": {
 				"name": {"type": "string", "description": "local/<name> or <name>"},
@@ -849,7 +849,7 @@ namespace kit {
 				"required": ["name", "edits"]})J", ""},
 			{"delete_type", "type_delete", "Deletes a custom type nothing uses "
 				"(no entity, prefab or round's start has it). One undo; in a "
-				"draft: there only.",
+				"draft: there only, until publish.",
 				R"J({"type": "object", "properties": {"name": {"type": "string"}},
 				"required": ["name"]})J", ""},
 			{"new_scene", "new_scene", "Makes a scene (letters, digits and _) "
@@ -927,12 +927,17 @@ namespace kit {
 				R"J({"type": "object", "properties": {}})J", ""},
 			{"publish", "publish", "In your draft: writes it over the game's "
 				"start, as the editor's Publish does: the entities you changed "
-				"as the draft has them and the voxels you set, one edit (undo "
-				"in the main round takes it back); the draft goes on. Refused "
-				"while the draft has goal warnings (get_goal_warnings, which the "
-				"editor's Publish asks about) unless anyway: true.",
+				"as the draft has them, the voxels you set and the custom types "
+				"you put, changed or deleted (live at once, Running too; a "
+				"deleted one the game still uses stays, and the answer says so), "
+				"one edit (undo in the main round takes it back, the voxels "
+				"not); the draft goes on. Refused while the draft has goal "
+				"warnings (get_goal_warnings, which the editor's Publish asks "
+				"about), or when a custom type you changed was changed in the "
+				"game too since (it says which and by whom), unless anyway: "
+				"true; and when a type does not load, nothing changed.",
 				R"J({"type": "object", "properties": {"anyway": {"type": "boolean",
-				"description": "Publish with goal warnings"}}})J", ""},
+				"description": "Publish with goal warnings, and over custom types changed in the game meanwhile"}}})J", ""},
 			{"leave_draft", "leave_draft", "Goes back to the main round: your "
 				"draft ends, and what publish did not take goes with it (a "
 				"builder in it goes back too).",
@@ -4042,16 +4047,19 @@ namespace kit {
 		size_t cells = 0;
 		for(auto &s : m_marks)
 			cells += s.second.size();
-		const size_t ents = gs->touched.size();
+		const size_t ents = gs->touched.size(), types = type_changes(*gs).size();
 		json::Value e = json::object();
 		e.set("op", "publish");
+		e.set("anyway", a.get("anyway").is_true());
 		ss_ refused, warnings;
 		if(!agent_edit(peer, e, refused, warnings))
 			return "Refused: "+refused+warnings;
 		failed = false;
 		return "Published into the game's start: "+itos(ents)+" entities, "+
-				itos(cells)+" voxel cells (one edit; undo in the main round "
-				"takes the entities back); your draft goes on"+(gw.size() ?
+				itos(cells)+" voxel cells"+(types ? ", "+itos(types)+" custom "
+				"types" : ss_())+" (one edit; undo in the main round takes the "
+				"entities"+(types ? " and types" : "")+" back); your draft goes "
+				"on"+(gw.size() ?
 				", with "+itos(gw.size())+" goal warnings" : ss_())+warnings;
 	}
 

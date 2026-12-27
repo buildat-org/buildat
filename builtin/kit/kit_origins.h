@@ -2207,6 +2207,26 @@
 		return false;
 	}
 
+	// The draft at hand on the game's types again, as its entities and clients
+	// are told
+	void Module::own_types_drop()
+	{
+		GameSession *gs = active_session();
+		if(!gs || !gs->own_types)
+			return;
+		for(auto &b : gs->own_types->base){
+			auto gi = m_game_types.local_types.find(b.first);
+			auto lt = m_local_types.find(b.first);
+			const json::Value row = gi == m_game_types.local_types.end() ?
+					json::Value() : gi->second;
+			if(!same_type(row, lt == m_local_types.end() ? json::Value() :
+					lt->second) && swap_local(b.first, row, false).empty())
+				local_swapped(b.first, row);
+		}
+		SessionScope sc(*this, 0);
+		gs->own_types.reset();
+	}
+
 	// The custom types whose files a draft has other than the game had as it
 	// first changed them (who put one is no difference)
 	sv_<ss_> Module::type_changes(const GameSession &gs)
@@ -3359,20 +3379,36 @@
 
 	// Publish: the entities the draft's edits changed, as the draft has
 	// them, into the default's composition (one edit, one undo), and the
-	// cells its builds and edits wrote into the start, as live edits. The
-	// draft goes on, its edits published
-	void Module::publish(Peer &p, const std::function<void(const ss_&)> &refuse)
+	// cells its builds and edits wrote into the start, as live edits;
+	// [KIT_DRAFT_TYPES] with the entities the custom types it changed, all or
+	// nothing: one changed in the game meanwhile too refuses it (anyway: the
+	// draft's put over that), one it deleted stays while the game uses it. The
+	// draft goes on, its edits published, on the game's types
+	void Module::publish(Peer &p, bool anyway,
+			const std::function<void(const ss_&)> &refuse)
 	{
 		GameSession *s = active_session();
 		if(!s || !s->draft)
 			return refuse("not in a draft");
-		const sv_<ss_> types = type_changes(*s);
-		if(!types.empty())
-			return refuse(types[0]+(types.size() > 1 ? " and "+itos(types.size() -
-					1)+" more custom types are" : ss_(" is"))+" changed in this "
-					"draft only: undo that, or leave the draft and put it in the "
-					"main round");
 		const ss_ name = p.name;
+		const size_t peer = m_edit_peer;
+		TypeRows types, types_was;
+		ss_ clash, why;
+		for(const ss_ &t : type_changes(*s)){
+			auto lt = m_local_types.find(t);
+			auto gi = m_game_types.local_types.find(t);
+			const json::Value now = gi == m_game_types.local_types.end() ?
+					json::Value() : gi->second;
+			types.push_back({t, lt == m_local_types.end() ? json::Value() :
+					lt->second});
+			if(!same_type(now, s->own_types->base[t]) &&
+					!same_type(now, types.back().second))
+				clash += (clash.empty() ? "" : ", ")+t+(now.is_object() ?
+						" (changed by "+jstr(now, "by")+")" : " (deleted)");
+		}
+		if(!clash.empty() && !anyway)
+			return refuse("changed in the game too since your draft changed it: "+
+					clash+"; anyway: true puts the draft's over it");
 		sv_<std::pair<uint64_t, json::Value>> change;
 		for(uint64_t id : s->touched){
 			auto it = m_entities.find(id);
@@ -3412,6 +3448,12 @@
 				}
 			}
 		});
+		// (before anything else, as they may not load)
+		if(!types.empty()){
+			SessionScope sc(*this, 0);
+			if(!types_in(types, types_was, why))
+				return refuse(why);
+		}
 		for(auto &sec : m_marks)
 			m_marks_dirty.insert(sec.first);
 		m_marks.clear();
@@ -3424,12 +3466,31 @@
 			commit(change, &m_undo[name]);
 			world_check(name);
 		}
+		if(!types.empty()){
+			const ss_ kept = types_out(types, types_was);
+			if(!kept.empty())
+				tell(peer, kept);
+			std::deque<Change> &u = m_undo[name];
+			if(change.empty())
+				u.push_back(Change());
+			u.back().types = types_was;
+			while(u.size() > UNDO_MAX)
+				u.pop_front();
+		}
+		{
+			SessionScope in(*this, id);
+			own_types_drop();
+		}
+		if(!types.empty())
+			send_state_all();
 		for(const Write &w : cells)
 			m_start_writes.push_back(w);
-		log_i(MODULE, "%s publishes draft %s: %zu entities, %zu cells%s",
-				cs(name), cs(itos(id)), change.size(), cells.size(),
+		log_i(MODULE, "%s publishes draft %s: %zu entities, %zu cells, %zu "
+				"types%s", cs(name), cs(itos(id)), change.size(), cells.size(),
+				types_was.size(),
 				unknown ? cs(", "+itos(unknown)+" not read") : "");
 		history(name, "published draft "+itos(id)+": "+itos(change.size())+
-				" entities, "+itos(cells.size())+" cells");
+				" entities, "+itos(cells.size())+" cells"+(types.empty() ? "" :
+				", "+itos(types_was.size())+" custom types"));
 	}
 // vim: set noet ts=4 sw=4:
