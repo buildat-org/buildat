@@ -1808,6 +1808,27 @@
 #endif
 	}
 
+	// [TAB_HOST] tab_host(what) -> on the web, where the page runs a game
+	// that friends may be let into: how that stands, as JSON; nil elsewhere
+	static int l_tab_host(lua_State *L)
+	{
+#ifdef __EMSCRIPTEN__
+		char *s = (char*)EM_ASM_PTR({
+			const r = Module.buildatTabHost && Module.buildatTabHost(
+					UTF8ToString($0));
+			return r ? stringToNewUTF8(r) : 0;
+		}, luaL_checkstring(L, 1));
+		if(!s)
+			return 0;
+		lua_pushstring(L, s);
+		free(s);
+		return 1;
+#else
+		(void)L;
+		return 0;
+#endif
+	}
+
 	// [WEB_LOCAL_SERVER] web_go_local(app[, menu]): on the web, the page goes
 	// to ?local=<app>[&menu=<menu>, the launch's], the app with its own server in the page (the page
 	// checks the name); nothing natively. The trusted side's only.

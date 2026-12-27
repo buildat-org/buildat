@@ -200,6 +200,15 @@ end
 buildat.safe.leave_web_page = function(go)
 	return __buildat_leave_web_page(go and true or false)
 end
+-- [TAB_HOST] tab_host(what) -> {on, ready, text, base, share} or nil: on the
+-- web, a game that runs in this page and that friends may be let into. what:
+-- "state"; "ask", the page's own panel, whose button alone turns it on (a
+-- game's code cannot press it); "stop"; "share", the browser's share sheet
+-- with the link. base is what "#tab=<GAME>.<SECRET>" goes after
+buildat.safe.tab_host = function(what)
+	local s = __buildat_tab_host(tostring(what))
+	return s and buildat.safe.parse_json(s) or nil
+end
 -- Back to the launcher, true when there was one to go back to; `why`, a
 -- dialog over it. A launcher with no game running under it (a client
 -- started straight into a server) answers false
