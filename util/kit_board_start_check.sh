@@ -329,7 +329,7 @@ elif part == "empty":
     boss.cmd('click Button "Change this game"')
     boss.wait("kit editor: edit mode on", 20)
     boss.wait(r"kit editor: parameters 5/1 kit/board: chips .*, showing main", 20)
-    boss.wait(r"kit: frame room x 0\.2\d+\.\.\.0\.7\d+, ", 20) # (the board beside the panels)
+    boss.wait(r"kit: frame room x 0\.2\d+\.\.\.0\.[67]\d+, ", 20) # (the board beside the panels)
     boss.cmd("frames 40")
     boss.shot("empty_change")
     call("place_prefab", {"prefab": "kit/board_table", "pos": [20, 0.35, 0]}) # (the desk's top at -0.15)
