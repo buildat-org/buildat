@@ -308,7 +308,7 @@ if [ -n "$web" ]; then
  ["type", "checkpass12"], ["frames", 2], ["key", "Tab"], ["frames", 2],
  ["type", "checkpass12"], ["frames", 2], ["key", "Tab"], ["frames", 2],
  ["key", "Enter"], ["waitlog", "Joined as webplayer", 30],
- ["waitlog", "player physics enabled", 120], ["frames", 30],
+ ["waitlog", "player physics enabled", 120], ["waitlog", "pause: the menu shown", 30],
  ["click", "Button", "Continue"], ["frames", 10],
  ["key", "j"], ["frames", 3], ["shot", "${OUT}/web_fountain.png"], ["sync", 1000]
 ]
