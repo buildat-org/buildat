@@ -645,7 +645,7 @@ local function listed(c, v)
 	end
 	if some then
 		return l
-	elseif type(v) == "table" or type(v) == "string" and v:match("^player:") then
+	elseif type(v) == "table" and next(v) ~= nil or type(v) == "string" and v:match("^player:") then
 		c:log("start: its value is no list of bys, {\"player:1\", ...}: as with none")
 	end
 end
