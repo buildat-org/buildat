@@ -1859,7 +1859,28 @@
 				"- A mute button: place the prefab kit/mute_button (a "
 				"kit/ui_button of action \"mute\", top right; set_parent it "
 				"into a lobby screen). It mutes and unmutes the player's own "
-				"client, its text Sound on or Sound off.\n"
+				"client, its text Sound on or Sound off. Action \"pause_menu\" "
+				"opens the menu: while a player on a touch screen can press it "
+				"(shown, nothing over it), Kit's own Menu button is gone.\n"
+				// [KIT_UI_COVER]
+				"- A tap anywhere (Tap to begin, a card to read): a kit/ui_panel "
+				"with screen \"cover\" lies over the whole screen, the game seen "
+				"through its background, and takes every tap and click its own "
+				"buttons do not: its output pressed, and with tap_closes it "
+				"hides. Nothing of the game or the HUD under it gets one.\n"
+				// [KIT_UI_PRESS_LOCAL]
+				"- On phones, views open without waiting for the server: set "
+				"at_once on the kit/ui_button (or the cover) that opens them. "
+				"The kit/ui_* elements of to \"player\" it is linked to by id "
+				"(show, hide, toggle), and the panel it closes, then change on "
+				"the presser's client as they press. That client knows what "
+				"the button leads to before it is pressed: leave at_once off "
+				"where that is a secret (a quiz's right answer).\n"
+				// [KIT_TEXT_KEEPS_CLEAR]
+				"- A line of text at the top with a button in the corner: "
+				"keep_clear on the kit/ui_text wraps it beside the button (or "
+				"puts it under it) where a phone's upright screen has no room "
+				"for both.\n"
 				// [KIT_PIECES]
 				"- Boards and pieces (checkers, a hex board, tiles) need no "
 				"code: kit/board on the table's entity (grid square, hex or hex_flat, setup \"1b1b1b1b/"
@@ -1909,6 +1930,10 @@
 				"player's own client as their predicted body meets the zone "
 				"(the server's shapes), a round trip before the server's "
 				"on_enter: animate there (e:predict), decide on the server. "
+				// [KIT_UI_PRESS_LOCAL]
+				"Its on_input(e, input) likewise: the player pressed a "
+				"kit/ui_button linked (by id) to that input of its entity, "
+				"called on their client before the server's on_input. "
 				+TYPE_PLAYERS_TEXT+"\n"
 				// [KIT_CLIENT_REACT] (2), (3), (4)
 				"- "+TYPE_CLIENT_PART_TEXT+"\n"

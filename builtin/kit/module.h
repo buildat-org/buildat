@@ -1681,6 +1681,9 @@ struct Module: public interface::Module, public Interface
 		drop_per_player([&](const ss_ &k){ return k == by; });
 	}
 	const json::Value& ui_of(const Instance &in);
+	// Its kind ("": none); "cover" for a panel of `screen` "cover"
+	// ([KIT_UI_COVER]: pressed as a button is)
+	ss_ ui_kind(const Instance &in);
 	bool ui_visible(uint64_t id, uint64_t player, int depth = 0);
 	void own_voxels();
 	void queue_run(const Run &r);
@@ -2445,6 +2448,33 @@ struct Module: public interface::Module, public Interface
 	bool any_moving();
 	void send_controls();
 	void send_player_params();
+	// [KIT_UI_PRESS_LOCAL] A session's buttons (covers) of send_ui_links(), what
+	// each does at once; said: them as text, gen: another as that changes
+	struct UiPress
+	{
+		struct To
+		{
+			uint64_t id = 0;
+			ss_ scene;
+			bool root = false;
+			json::Value said;
+		};
+		uint64_t id = 0;
+		ss_ scene;
+		bool root = false;
+		sv_<To> to;
+	};
+	struct UiPresses
+	{
+		int64_t scanned = 0;
+		uint64_t gen = 0;
+		ss_ said;
+		sv_<UiPress> l;
+	};
+	std::map<uint64_t, UiPresses> m_ui_presses;
+	void send_ui_links();
+	void ui_press_of(const Entity &e, const Instance &in, sv_<UiPress> &l,
+			ss_ &said);
 
 	// ---- [MUSIC_SYNTH] kit/music: each player's song, played by their client
 	// (client_lua/music.lua) from the audio thread

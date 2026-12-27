@@ -37,6 +37,7 @@
 --   [KIT_RECORDS] {value:time1} (12.3, 1:02.3; none yet: 0.0); a
 --   kit/stopwatch's running value counts on here (shown_text()), and a
 --   text's clear_after clears each value set after that many seconds.
+--   [KIT_TEXT_KEEPS_CLEAR] `keep_clear`: M.keep_clear().
 --   [KIT_STUNTS] A text showing nothing with no width or height is not
 --   drawn (no empty plate), and leaves no gap in a stack.
 --   **Stacking**: a panel's `layout` "column" or "row" stacks its shown
@@ -96,7 +97,12 @@
 -- one is up, the rest of the HUD (Kit's own too, kit.hud_off()) is hidden
 -- and the world not drawn (kit.full_screen(), the editor's viewport). Edit
 -- mode draws one layer, kit.hud_layer() (the HUD view's screen picker, else
--- the selected element's). **kit/ui_chat** (kind "chat"): builtin/chat's
+-- the selected element's). [KIT_UI_COVER] A "cover" is a layer that fills the
+-- box too, the world and the HUD drawn under it as its background lets
+-- through: its element one button, so whatever tap or click its own buttons do
+-- not take is the cover's (kit:ui, as a button's press) and nothing's under
+-- it; the pointer freed, the touch bars out but Kit's Menu (controls.lua).
+-- **kit/ui_chat** (kind "chat"): builtin/chat's
 -- last lines (the app hands it over, kit.use_chat) over a field whose Enter
 -- says a line; **kit/ui_view** (kind
 -- "view"): a View3D of the scene, its camera this client's own (its turn,
@@ -248,6 +254,7 @@ local BOX = {0, 0, 1, 1, 0.01}
 -- the screen (not in a panel, not a screen's layer): {anchor, x0, y0, x1, y1}
 -- each (0...1 of the screen, y down) as last laid out, and a count changing
 -- as they do. controls.lua fits a framed area into the room they leave.
+-- [KIT_UI_COVER] Third the cover up in play (its id; M.cover)
 local HUD = {{}, 0}
 function M.hud_rects()
 	return HUD[1], HUD[2]
@@ -360,7 +367,7 @@ local function min_text()
 end
 
 -- The state as this player sees it: theirs over everyone's
-local function state(n, id, key)
+local function server_state(n, id, key)
 	local own = mine[id] and mine[id].own
 	if type(own) == "table" and own[key] ~= nil then
 		return own[key]
@@ -379,6 +386,55 @@ local function state(n, id, key)
 		c[key] = got
 	end
 	return got[1]
+end
+
+-- [KIT_UI_PRESS_LOCAL] As the server has it, or this player's own press's
+-- "shown" till it answers (M.ui_local)
+local function state(n, id, key)
+	local v = server_state(n, id, key)
+	local p = key == "shown" and n.ui_shown
+	if p then
+		if M.holds(p, v) then
+			M.wake((p.till - buildat.get_time_us()) / 1e6)
+			return p.value
+		end
+		n.ui_shown = nil
+	end
+	return v
+end
+
+-- [KIT_UI_PRESS_LOCAL] What this player's press of a kit/ui_button (or a
+-- cover, of `at_once`) does at once here, before the server's answer: {["<its id>"] = {
+-- {output, to, what, input}...}}, the links of those on their screen as the
+-- server tells them (kit_play_grants.h's send_ui_links()). what: "ui", an
+-- element shown, hidden or toggled for them alone; else the type whose
+-- client part has on_input
+local ui_links = {}
+buildat.sub_packet("kit:ui_links", function(data)
+	local m = network.parse_json(data)
+	ui_links = type(m) == "table" and m or {}
+	log:verbose("kit: ui links told: " .. data:sub(1, 500))
+end)
+
+function M.ui_local(id, output)
+	for _, l in ipairs(ui_links[tostring(id)] or {}) do
+		local to = tonumber(l[2])
+		local n = l[1] == output and P.nodes[to]
+		if n and l[3] == "ui" then
+			local now, on = state(n, to, "shown") == true, l[4] == "show"
+			if l[4] == "toggle" then
+				on = not now
+			end
+			if on ~= now or n.ui_shown then
+				n.ui_shown = M.predicted(n.ui_shown, on, server_state(n, to, "shown"))
+				log:info("kit: ui " .. to .. " " .. (on and "shown" or "hidden") ..
+						" by the press of " .. id .. ", before the server's answer")
+			end
+		elseif n then
+			M.part_input(n, l[3], l[4])
+		end
+	end
+	M.wake()
 end
 
 -- [KIT_PIECES] The name of whose "player:<id>" or "bot:<id>" (or id) v is, one who
@@ -453,6 +509,10 @@ local function shown(el)
 end
 
 local function drop(r)
+	-- (gone while held: let go)
+	if r.down then
+		r.press(false)
+	end
 	if r.el then
 		pcall(function() r.el:Remove() end)
 	end
@@ -520,9 +580,16 @@ local function make(r, id, parent, in_panel)
 	local u, el = r.ui, nil
 	r.host = parent
 	local shapes = u.style ~= "plain"
-	if u.kind == "button" then
+	-- [KIT_UI_COVER] a cover is one button: a tap on it no button of its own
+	-- takes is its own (its elements, but those, take none)
+	r.cover = u.kind == "panel" and u.screen == "cover"
+	if u.kind == "button" or r.cover then
 		el = parent:CreateChild("Button")
-		if shapes then
+		-- ([KIT_UI_BUTTON_CLEAR] a plain one of background "none": see-through)
+		if r.cover then
+			el.color = magic.Color(0, 0, 0, 0)
+			el:SetFocusMode(magic.FM_NOTFOCUSABLE)
+		elseif shapes or u.background == "none" then
 			el.color = magic.Color(0, 0, 0, 0)
 		else
 			el.defaultStyle = K.STYLE
@@ -539,10 +606,12 @@ local function make(r, id, parent, in_panel)
 		el.blendMode = magic.BLEND_ALPHA
 		el.color = magic.Color(0, 0, 0, 0)
 	end
-	-- Under the editor's panels (-1); a panel over the rest; in a panel, over
-	-- its background
+	-- Under the editor's panels (-1); a panel over the rest, a cover (-55...-5)
+	-- over those (-60) and Kit's other HUD (-58 at most: the kill feed, the rts
+	-- camera's windows); in a panel, over its background
 	local order = num(u.order, 0, -40, 40)
 	el.priority = math.floor(in_panel and 60 + order or
+			r.cover and -30 + num(order, 0, -25, 25) or
 			u.kind == "panel" and -100 + order or -1000 + order)
 	r.prio, r.prio_at = el.priority, el.priority
 	el.bringToFront = false
@@ -582,13 +651,14 @@ local function make(r, id, parent, in_panel)
 	end
 	-- [KIT_LOBBY] A full screen's opaque base: no world under it
 	r.full = u.kind == "panel" and u.screen == "full"
+	r.whole = r.full or r.cover -- (it fills its box)
 	if r.full then
 		p.base = part(r, 0, magic.Color(0, 0, 0, 1))
 	end
 	r.has_bg = (p.bg or p.disc or p.base) and true or false
 	-- A fitted label cut at the shape's edge
 	el.clipChildren = u.kind == "bar" or u.kind == "button" or u.kind == "input" or
-			u.kind == "chat" or u.kind == "view" or r.full or
+			u.kind == "chat" or u.kind == "view" or r.whole or
 			(u.kind == "text" and num(u.width, 0, 0, 400) > 0)
 	-- [KIT_LOBBY] The chat's lines (its field below, as an input's)
 	if u.kind == "chat" then
@@ -658,13 +728,21 @@ local function make(r, id, parent, in_panel)
 	end
 	el.enabled = true
 	r.press = function(down)
+		-- A press whose end never came (hidden while held, or slid off: no
+		-- Released) ends first: the server takes no second one of it
+		if down and r.down then
+			r.press(false)
+		elseif not down and not r.down then
+			return
+		end
+		r.down = down
 		if E.editing then
 			return
 		end
 		local a = tostring(u.action or "")
 		-- (said first: what the press does logs after it)
 		if down then
-			log:info("kit: ui button " .. id .. " pressed" ..
+			log:info("kit: ui " .. (r.cover and "cover " or "button ") .. id .. " pressed" ..
 					(a ~= "" and " (action " .. a .. ")" or ""))
 		end
 		if a == "pause_menu" then
@@ -686,6 +764,7 @@ local function make(r, id, parent, in_panel)
 			M.press_action(a, down)
 		else
 			buildat.send_packet("kit:ui", id .. (down and " 1" or " 0"))
+			M.ui_local(id, down and "pressed" or "released")
 		end
 	end
 end
@@ -853,7 +932,7 @@ function M.own_frames_top(x0, x1, y0, game)
 	local top, hit
 	for _, r in pairs(U) do
 		if (game and not r.own and (r.kind == "panel" or r.kind == "button") or
-				not game and r.own) and r.el and r.w and shown(r.el) and
+				not game and r.own) and r.el and r.w and shown(r.el) and not r.whole and
 				tostring(r.ui.anchor):find("bottom") then
 			local p = r.el.screenPosition
 			if p.x < x1 and p.x + r.w > x0 then
@@ -870,7 +949,7 @@ end
 function M.game_top_left_bottom(x0, x1)
 	local b
 	for _, r in pairs(U) do
-		if not r.own and not r.pr and r.el and r.w and r.h and shown(r.el) and
+		if not r.own and not r.pr and not r.whole and r.el and r.w and r.h and shown(r.el) and
 				tostring(r.ui.anchor) == "top_left" then
 			local p = r.el.screenPosition
 			if p.x < x1 and p.x + r.w > x0 then
@@ -1201,9 +1280,11 @@ end
 -- (the HUD view's frame and the touch mode's Walk area are the HUD's own)
 local function clickable(r)
 	local a = M.hud_area and M.hud_area()
-	return not (a and a.signals) and (E.editing or
+	-- ([KIT_UI_COVER] a panel in a cover: the cover's)
+	return not (a and a.signals) and (E.editing or r.cover or
 			r.kind == "button" or r.kind == "input" or r.kind == "chat" or
-			r.kind == "list" or (r.kind == "panel" and r.has_bg))
+			r.kind == "list" or (r.kind == "panel" and r.has_bg and
+			not M.cover_of(r)))
 end
 
 -- [KIT_LAYOUT_AUTO] A panel's layout ("none", "column", "row"): "auto" a
@@ -1270,13 +1351,14 @@ local function stack(r, V)
 	local cw, ch = row and along or across, row and across or along
 	local titled = r.text ~= ""
 	-- ([KIT_LOBBY] a full screen's size the box's)
-	if num(u.width, 0, 0, 400) <= 0 and not r.full then
+	if num(u.width, 0, 0, 400) <= 0 and not r.whole then
 		r.w = math.min(math.max(cw, titled and r.tw or 0) + 2 * pad, r.pw)
 	end
-	if num(u.height, 0, 0, 400) <= 0 and not r.full then
+	if num(u.height, 0, 0, 400) <= 0 and not r.whole then
 		r.h = math.min(ch + 2 * pad + r.title_h, r.ph)
 	end
-	r.empty = #kids == 0 and not titled and num(u.width, 0, 0, 400) <= 0
+	r.empty = #kids == 0 and not titled and num(u.width, 0, 0, 400) <= 0 and
+			not r.cover
 	local at = 0
 	for _, k in ipairs(kids) do
 		if row then
@@ -1315,10 +1397,198 @@ function M.full_screen()
 	return not E.editing and full_up or nil
 end
 
--- [KIT_SCENE_PACKAGES] Whether the full screen up shows a button of action
--- "pause_menu" (the touch overlay's Menu not needed then)
-function M.full_screen_menu()
-	return full_up ~= nil and full_menu
+-- [KIT_UI_COVER] The cover up in play, the topmost's id (nil: none): what is
+-- under it takes no taps
+function M.cover()
+	return HUD[3]
+end
+
+-- [KIT_SCENE_PACKAGES] [KIT_TOUCH_MENU_OWN] On a touchscreen in play: whether
+-- the game shows a button of action "pause_menu" a finger can press, on the
+-- HUD or the screen up (Kit's own Menu not needed then): which and where it is
+-- placed, and its middle (UI); nil: none
+function M.own_menu_button()
+	local r = full_menu
+	if not (r and r.el) then
+		return nil
+	end
+	local p, u = r.el.screenPosition, r.ui
+	return table.concat({r.id, tostring(u.anchor), tostring(u.x), tostring(u.y)}, " "),
+			p.x + r.w / 2, p.y + r.h / 2
+end
+
+-- [KIT_UI_COVER] The cover r is or is in (its panel's panel's too), nil: none
+function M.cover_of(r)
+	while r and not r.cover do
+		r = r.pr
+	end
+	return r
+end
+
+-- Where the layout puts element r of its size (r.w, r.h) in its box
+function M.place_of(r, V, lift)
+	if r.whole then
+		return 0, 0
+	end
+	-- ([KIT_SCENE_PACKAGES] in a full screen above the touch Menu over it)
+	return place(r.ui, r.w, r.h, r.pw, r.ph,
+			r.pr and (r.pr.whole and not E.editing and lift or 0) or
+			r.own and function(x0, x1)
+				return own_lift(r.own, V, x0, x1)
+			end or lift, V)
+end
+
+-- [KIT_TEXT_KEEPS_CLEAR] Whether a `keep_clear` text's own size (r.clear.w, h)
+-- is still that of these: not fitted twice a layout then. ("" r.wrap: another
+-- size's font put on it, a pop's)
+function M.clear_kept(r, text, px, W, H, pw, ph)
+	local key = table.concat({text, px, W, H, pw, ph}, "|")
+	if r.clear and r.clear.w and r.clear.key == key and r.wrap then
+		return true
+	end
+	r.clear = {key = key}
+	return false
+end
+
+-- [KIT_TEXT_KEEPS_CLEAR] The kit/ui_texts of `keep_clear` out of a panel, at
+-- the top or the bottom, moved clear of the other elements shown at that edge
+-- where one is over them as placed: wrapped in the width free beside them, as
+-- tall as that takes; with less than a third of the box free (and less than it
+-- needs), past them instead, as wide as it is. They move for the rest, which
+-- move for none, and among themselves the later (before()) for the earlier: no
+-- two for each other. Leaves r.w, r.h and r.kx, r.ky, what it is moved by.
+-- Framed edit mode has them as placed.
+-- simplified: for where the layout puts the others, not where a client part or
+-- an animation moves them to; of Kit's own HUD for its health bar and its
+-- hotbar, not the item line, the kill feed and the hint, which come and go
+function M.keep_clear(list, V, bw, bh, pad, lift, frame)
+	local texts, boxes = {}, {}
+	local function box(r, edge, x, y)
+		boxes[#boxes + 1] = {edge = edge, x = x, y = y, w = r.w, h = r.h}
+	end
+	for _, id in ipairs(list) do
+		local r = U[id]
+		r.kx, r.ky = nil, nil
+		local edge = tostring(r.ui.anchor or ""):match("^%a+")
+		if r.el and not r.pr and (r.on or r.own == "hotbar") and not r.skip and not r.empty and
+				r.layer == "hud" and (edge == "top" or edge == "bottom") then
+			if r.ui.keep_clear and r.kind == "text" and not frame then
+				texts[#texts + 1] = {r = r, edge = edge}
+			else
+				local x, y = M.place_of(r, V, lift)
+				box(r, edge, x, y + (r.dy or 0))
+				r.clear = nil
+			end
+		else
+			r.clear = nil
+		end
+	end
+	table.sort(texts, function(a, b) return before(a.r, b.r) end)
+	local gap = math.floor(math.max(4, 0.8 * V))
+	for _, t in ipairs(texts) do
+		local r, c, top = t.r, t.r.clear, t.edge == "top"
+		if not c.w then
+			c.w, c.h, c.px = r.w, r.h, r.px
+		end
+		local x, y = M.place_of(r, V, lift)
+		local near, key = {}, {x, y}
+		local function over(b, y0, h)
+			return b.y < y0 + h and y0 < b.y + b.h
+		end
+		local function across(b)
+			return b.x < x + c.w and x < b.x + b.w
+		end
+		local hit = false
+		for _, b in ipairs(boxes) do
+			if b.edge == t.edge then
+				near[#near + 1] = b
+				key[#key + 1] = table.concat({b.x, b.y, b.w, b.h}, ",")
+				hit = hit or (across(b) and over(b, y, c.h))
+			end
+		end
+		key = table.concat(key, " ")
+		if c.near ~= key then
+			c.near, c.nw, c.nh, c.kx, c.ky = key, c.w, c.h, 0, 0
+			local W, H = num(r.ui.width, 0, 0, 400) * V, num(r.ui.height, 0, 0, 400) * V
+			local room, lo, hi
+			local h = c.h
+			-- (a narrower one is taller, and may meet more of them)
+			for _ = 1, hit and #near + 1 or 0 do
+				lo, hi = 0, bw
+				for _, b in ipairs(near) do
+					if over(b, top and y or y + c.h - h, h) then
+						if b.x + b.w / 2 < x + c.w / 2 then
+							lo = math.max(lo, b.x + b.w + gap)
+						else
+							hi = math.min(hi, b.x - gap)
+						end
+					end
+				end
+				if hi - lo < math.min(c.w, bw / 3) then
+					room = nil
+					break
+				elseif room == hi - lo then
+					break
+				end
+				room = hi - lo
+				fit_text(r, r.text, c.px, nil, nil, room, pad)
+				c.nw = math.floor(math.min(room, W > 0 and W or r.tw + 2 * pad))
+				c.nh = math.max(H, r.t.height + math.floor(pad * 0.7) * 2)
+				h = math.max(h, c.nh)
+			end
+			if room then
+				r.w, r.h = c.nw, c.nh
+				local px = M.place_of(r, V, lift)
+				c.kx = math.max(lo, math.min(hi - c.nw, px)) - px
+			else
+				-- (as it is by itself; under them, or at the bottom over them)
+				c.nw, c.nh = c.w, c.h
+				fit_text(r, r.text, c.px, W > 0 and W - 2 * pad or nil,
+						W > 0 and H > 0 and H - 2 or nil, bw, pad)
+				local at = y
+				for _ = 1, hit and #near or 0 do
+					for _, b in ipairs(near) do
+						if across(b) and over(b, at, c.h) then
+							at = top and b.y + b.h + gap or b.y - c.h - gap
+						end
+					end
+				end
+				c.ky = math.max(0, math.min(bh - c.h, at)) - y
+			end
+			local said = not hit and "nothing over it" or room and
+					"beside the others, in a width of " .. math.floor(room) or
+					"past the others, by " .. math.floor(c.ky)
+			if r.clear_said ~= said then
+				r.clear_said = said
+				log:info("kit: ui " .. tostring(r.id) .. " keeps clear: " .. said)
+			end
+		end
+		r.w, r.h, r.kx, r.ky = c.nw, c.nh, c.kx, c.ky
+		x, y = M.place_of(r, V, lift)
+		box(r, t.edge, x + r.kx, y + r.ky)
+	end
+end
+
+-- Whether a finger can press button r now: big enough, seen (op: its opacity,
+-- its panels' in it) and it, or the panel it is in, the top at its middle (no
+-- window, no other element over it; Kit's own touch bars go by this: not
+-- counted)
+-- simplified: what lies over it within its own panel is not looked at
+-- (GetTopElementAt hands out the root's children alone)
+function M.ui_in_reach(r, op)
+	local sc, p, top = magic.ui.scale, r.el.screenPosition, r
+	while top.pr do
+		top = top.pr
+	end
+	if op < 0.2 or r.w < 16 or r.h < 16 then
+		return false
+	end
+	local x, y = (p.x + r.w / 2) * sc, (p.y + r.h / 2) * sc
+	local _, t = M.over_ui(x, y)
+	if t and t:GetVar("kit_bar") ~= "" then
+		t = M.under_bars(x, y)
+	end
+	return t ~= nil and t:GetVar("kit_ui") == tostring(top.id)
 end
 
 -- [KIT_LOBBY] The layer a UI element is on: a screen's id, or "hud" (nil: no
@@ -1486,7 +1756,7 @@ local function lift_for_keyboard(play)
 		lifted.el:SetPosition(tonumber(x), tonumber(y))
 	end
 	if kb > 0 then
-		while g.pr and not g.pr.full do
+		while g.pr and not g.pr.whole do
 			g = g.pr
 		end
 		local room = magic.ui.root.height - kb - 4
@@ -1534,7 +1804,7 @@ local function takes_keys(r)
 		return k == "on", 0
 	end
 	local s = tostring(r.ui.screen or "none")
-	if s == "over" then
+	if s == "over" or s == "cover" then
 		return M.out_of_play ~= nil and M.out_of_play(), 0.3
 	end
 	return s == "full", 0
@@ -1873,8 +2143,9 @@ local function update()
 	local menu_on = false
 	-- A placed health bar up instead of the rules' own
 	local placed_health = false
-	-- [KIT_LOBBY] the full screen up (the first of the list's)
-	local up = nil
+	-- [KIT_LOBBY] the full screen up (the first of the list's); [KIT_UI_COVER]
+	-- the topmost cover's record
+	local up, cov = nil, nil
 	-- First each one's parent, shown state and size
 	for _, id in ipairs(list) do
 		local r = U[id]
@@ -1909,7 +2180,7 @@ local function update()
 			r.pr = pr
 			-- [KIT_LOBBY] a screen's own layer, the rest its panel's
 			r.layer = (u.kind == "panel" and (u.screen == "full" or
-					u.screen == "over")) and id or (pr and pr.layer) or "hud"
+					u.screen == "over" or r.cover)) and id or (pr and pr.layer) or "hud"
 			local value
 			if r.own then
 				local rules_on = M.game_rule("show_health") ~= false
@@ -1966,6 +2237,9 @@ local function update()
 				end
 				if r.full and r.on and not up then
 					up = id
+				end
+				if r.cover and r.on and not (cov and cov.prio > r.prio) then
+					cov = r
 				end
 			end
 			r.value = value
@@ -2042,8 +2316,8 @@ local function update()
 				if tostring(u.layout or "none") == "none" and H <= 0 then
 					h = math.min(15 * V, ph)
 				end
-				-- [KIT_LOBBY] a full screen the whole box
-				if r.full then
+				-- [KIT_LOBBY] a full screen (and a cover) the whole box
+				if r.whole then
 					w, h = pw, ph
 				end
 				-- (grown below for what it holds; not while its size is dragged)
@@ -2134,6 +2408,9 @@ local function update()
 					w = math.min(W > 0 and W or 48 * V, pw)
 					h = math.min(H > 0 and H or 27 * V, ph)
 					fit_text(r, text, px, w - 2 * pad, nil, pw, pad)
+				elseif u.keep_clear and u.kind == "text" and
+						M.clear_kept(r, text, px, W, H, pw, ph) then
+					w, h = r.clear.w, r.clear.h
 				elseif W > 0 then
 					fit_text(r, text, px, W - 2 * pad, H > 0 and H - 2 or nil, pw, pad)
 					w = math.min(W, pw)
@@ -2160,6 +2437,14 @@ local function update()
 		full_up = play and up or nil
 		log:info("kit: ui full screen " .. (full_up and tostring(full_up) .. " up"
 				or "none"))
+	end
+	cov = play and cov and cov.id or nil
+	if cov ~= HUD[3] then
+		HUD[3] = cov
+		log:info("kit: ui cover " .. (cov and tostring(cov) .. " up" or "none"))
+		if cov then
+			M.let_go()
+		end
 	end
 	-- Then the stacking panels, the innermost first
 	for i = #list, 1, -1 do
@@ -2218,6 +2503,7 @@ local function update()
 			at = at + r.h + math.floor(0.4 * V)
 		end
 	end
+	M.keep_clear(list, V, bw, bh, pad, lift, frame)
 	-- Then each one's place and looks
 	local now = buildat.get_time_us() / 1e6
 	local hud_now = {}
@@ -2235,10 +2521,15 @@ local function update()
 			if E.editing then
 				layer_on = r.layer == (M.hud_layer and M.hud_layer() or "hud")
 			else
-				layer_on = up == nil or r.layer == up
+				layer_on = up == nil or r.layer == up or
+						M.cover_of(r) ~= nil
 			end
 			r.vis = not edit_off() and layer_on and not r.skip and
 					not (r.empty and not frame) and ((live and r.on) or frame or (r.own ~= nil and r.on))
+			-- (hidden while held: Urho3D says no Released of it)
+			if r.down and not r.vis then
+				r.press(false)
+			end
 			-- [KIT_UI_EMPHASIS] its appear, on_change and pulse_below
 			local es, eop, edy = emphasis(r, u, now, frame)
 			r.eop = eop * (pr and pr.eop or 1)
@@ -2246,23 +2537,13 @@ local function update()
 			if r.sx then
 				x, y = r.sx, r.sy
 			else
-				if r.full then
-					x, y = 0, 0
-				else
-					-- ([KIT_SCENE_PACKAGES] in a full screen above the touch
-					-- Menu over it)
-					x, y = place(u, w, h, r.pw, r.ph,
-							pr and (pr.full and not E.editing and lift or 0) or
-							r.own and function(x0, x1)
-								return own_lift(r.own, V, x0, x1)
-							end or lift, V)
-				end
+				x, y = M.place_of(r, V, lift)
 				if pr then
 					x, y = x + pad, y + pad + r.top
 				else
 					x, y = x + bx, y + by
 				end
-				y = y + (r.dy or 0)
+				x, y = x + (r.kx or 0), y + (r.dy or 0) + (r.ky or 0)
 			end
 			-- [KIT_UI_CLIENT_PART] its client part's offset, kept in its box
 			local cp = not frame and r.n and r.n.ui_set
@@ -2319,7 +2600,7 @@ local function update()
 				else
 					px, py = px - bx, py - by
 				end
-				py = py - (r.dy or 0)
+				px, py = px - (r.kx or 0), py - (r.dy or 0) - (r.ky or 0)
 				return from_place(u, nw or w, nh or h, r.pw, r.ph, px, py, V)
 			end
 			if drag and drag.id == id and drag.at then
@@ -2414,10 +2695,7 @@ local function update()
 			if differs(r, "vis", r.vis) then
 				r.el.visible = r.vis
 			end
-			if r.vis and up and r.layer == up and r.kind == "button" and
-					u.action == "pause_menu" then
-				menu_on = true
-			end
+
 			-- ([KIT_UI_INPUT_GATE] enabled: a click on it is the UI's, not the
 			-- world's, kit.over_ui)
 			if differs(r, "enabled", clickable(r)) then
@@ -2440,6 +2718,11 @@ local function update()
 			end
 			if differs(r, "opacity", op) then
 				r.el.opacity = op
+			end
+			r.seen_op = op * (pr and pr.seen_op or 1)
+			if TOUCH and play and r.vis and r.kind == "button" and
+					u.action == "pause_menu" then
+				menu_on = menu_on or M.ui_in_reach(r, r.seen_op) and r
 			end
 			-- (a Text's opacity is its own, not its parent's times it; a
 			-- panel's emphasis it takes)
@@ -2508,7 +2791,9 @@ local function update()
 			-- [KIT_PANEL_HIDDEN_INPUT] only a panel drawn, for a button in it
 			-- that is shown: one with its buttons hidden (to be shown later)
 			-- held the walk still and the pointer free for nothing to click
+			-- ([KIT_UI_COVER] a cover's own tap: with none in it too)
 			if play and r.vis and r.kind == "panel" then
+				wants = wants or r.cover
 				for _, o in pairs(U) do
 					if (o.kind == "button" or o.kind == "input" or
 							o.kind == "chat" or o.kind == "list") and
@@ -2625,7 +2910,10 @@ local function update()
 	-- down one's: its clicks are the game's, the panel's own under kit.over_ui, and
 	-- Deepcore's build bar up made every click on a unit nothing)
 	want.visible = wants and not (M.pointer_free and M.pointer_free())
-	full_menu = menu_on
+	-- (as it was while the pause menu is over it)
+	if not (E.menu and E.menu.held()) then
+		full_menu = menu_on
+	end
 end
 
 -- ---- The selected one's handles (edit mode)
@@ -2642,7 +2930,7 @@ local function selected_rec()
 end
 
 local function resizable(r)
-	return r and r.el and r.kind ~= "own" and shown(r.el) and not r.full
+	return r and r.el and r.kind ~= "own" and shown(r.el) and not r.whole
 end
 
 -- [KIT_PARAM_CATEGORIES] Kit's own element selected with entity `id`: its name
@@ -2794,7 +3082,7 @@ local function markers()
 	-- a panel, in the box's top quarter): {x0, x1, bottom} in the box
 	local tops = {}
 	for _, u in pairs(U) do
-		if u.el and shown(u.el) and not u.pr and u.ui and
+		if u.el and shown(u.el) and not u.pr and not u.whole and u.ui and
 				tostring(u.ui.anchor or "top_left"):find("^top") then
 			local p = u.el.screenPosition
 			if p.y - by < H / 4 then
@@ -3025,7 +3313,8 @@ local function hit(x, y)
 	x, y = x / sc, y / sc
 	local best, area = nil, nil
 	for id, r in pairs(U) do
-		if r.el and shown(r.el) and clickable(r) then
+		if r.el and shown(r.el) and clickable(r) and
+				(not HUD[3] or M.cover_of(r) == U[HUD[3]]) then
 			local ok, a = pcall(function()
 				local p, s = r.el.screenPosition, r.el.size
 				return x >= p.x and y >= p.y and x < p.x + s.x and
@@ -3057,11 +3346,12 @@ end
 
 -- [KIT_RTS_PLAYTEST_1] A press (down) or release of the button at x, y
 -- (pixels) as a click there: the rts camera's held pointer, which the UI does
--- not see. true: a button was there. ([KIT_AGENT_TAP] ui_button_at: its
--- record, {id, ui (its params), press(down)})
+-- not see. true: a button (or [KIT_UI_COVER] a cover) was there.
+-- ([KIT_AGENT_TAP] ui_button_at: its record, {id, ui (its params),
+-- press(down)})
 function M.ui_button_at(x, y)
 	local r = U[hit(x, y) or ""]
-	return r and r.kind == "button" and r.press and r or nil
+	return r and (r.kind == "button" or r.cover) and r.press and r or nil
 end
 function M.ui_press_at(x, y, down)
 	local r = M.ui_button_at(x, y)
@@ -3117,7 +3407,7 @@ local function press(x, y)
 		M.hud_picked()
 	end
 	-- ([KIT_LOBBY] a full screen selected, not moved: it is the box)
-	if (TOUCH and not was) or r.full then
+	if (TOUCH and not was) or r.whole then
 		return
 	end
 	drag = {id = id, x0 = x, y0 = y, px = r.el.position.x,

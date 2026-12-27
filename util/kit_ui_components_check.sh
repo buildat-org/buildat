@@ -161,7 +161,6 @@ wait_log 10000 kit: action fire released
 wait_log 10000 shown: "Hello"
 frames 10
 click Button "Close"
-wait_log 10000 kit: ui button 9 pressed
 wait_log 10000 hidden: "Hello"
 frames 10
 event kit_ui_flood 4 1

@@ -605,6 +605,7 @@ namespace kit {
 			return false;
 		}
 		t.client = client;
+		t.client_input = client.find("on_input") != ss_::npos;
 		const json::Value &st = t.decl.get("state");
 		if(st.is_object())
 			for(json::Iterator it(st); it; ++it){

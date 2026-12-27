@@ -5757,7 +5757,7 @@ function M.hud_layer()
 	return M.layer_of(S.primary) or "hud"
 end
 
--- The screens there are (kit/ui_panels whose `screen` is full or over)
+-- The screens there are (kit/ui_panels whose `screen` is full, over or cover)
 local function hud_screens()
 	local l = {}
 	for _, e in ipairs(entities()) do

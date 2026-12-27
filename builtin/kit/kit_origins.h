@@ -1600,6 +1600,7 @@
 		sv_<Row> change;
 		for(size_t i : order_of(change_in))
 			change.push_back(Row{change_in[i].first, change_in[i].second});
+		m_ui_presses[m_active].scanned = 0;
 		// [KIT_SESSIONS_1] a draft's, for its Publish
 		if(in_draft())
 			for(const auto &c : change)
@@ -2746,6 +2747,7 @@
 		const size_t comp = s.maker_comp;
 		log_i(MODULE, "Session %s ended%s", cs(itos(id)),
 				by.empty() ? "" : cs(" by "+by));
+		m_ui_presses.erase(id);
 		m_sessions.erase(it);
 		save_sessions();
 		if(tell && maker && m_entities.count(maker)){
