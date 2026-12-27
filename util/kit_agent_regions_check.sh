@@ -304,12 +304,16 @@ elif phase == "batch":
     call("undo")
     assert cells([0, top + 9, 0], [1, 1, 1]) == ["air"]
     # Refused before anything runs
-    assert "a batch has no start" in refused("batch", {"ops": [{"tool": "start"}]})
+    assert "a batch has no start" in refused("batch", {"ops": [{"tool": "start"}] * 2})
+    assert "a batch has no batch" in refused("batch", {"ops": [{"tool": "batch", "args": {"ops": []}}]})
+    # [MCP_NEW_TOOLS] one op: that tool alone, its answer and its refusals
+    assert call("batch", {"ops": [{"tool": "get_guide", "args": {"topic": "music"}}]}) == \
+        call("get_guide", {"topic": "music"})
     assert "ops: a list of 1 to 64" in refused("batch", {"ops": [{"tool": "undo"}] * 65})
     assert "op 1: {\"id_of\": k}: k an op before this one" in refused("batch", {"ops": [
         {"tool": "place", "args": {"type": "kit/counter", "pos": [0, 0, 0]}},
         {"tool": "rename", "args": {"id": {"id_of": 1}, "name": "x"}}]})
-    assert "rename needs id" in refused("batch", {"ops": [{"tool": "rename", "args": {"name": "x"}}]})
+    assert "rename needs id" in refused("batch", {"ops": [{"tool": "rename", "args": {"name": "x"}}] * 2})
     assert "write up to 65536 cells" in refused("batch", {"ops": [
         {"tool": "edit_voxels", "args": {"action": "fill", "at": E, "size": [32, 32, 32], "voxel": v1}}] * 2})
     assert len(state(type="kit/counter")["entities"]) == n0

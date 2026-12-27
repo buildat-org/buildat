@@ -31,6 +31,8 @@
 #      watch read back by get_events, get_log and the state; a new scene
 #      taking the agent's edits there and back; every edit of it undone, the
 #      entities as before; get_guide's topic "visuals"; get_state's round;
+#      [MCP_NEW_TOOLS] its topic "tools" (this token's tools/list) and a
+#      batch of one op: as that tool called alone, refusals too;
 #   2c. [KIT_AGENT_VISUALS] by the admin token (a minute's 120 calls are the
 #      builder's): get_state's scene entity and where each scene's root
 #      types come from; that entity as a parent; set_param's params (all or
@@ -199,8 +201,13 @@ def rpc(token, method, params=None, status=200):
     assert j["jsonrpc"] == "2.0" and j["id"] == n, j
     return j
 def call(token, name, args={}, error=False):
-    r = rpc(token, "tools/call", {"name": name, "arguments": args})["result"]
-    c = r["content"]
+    # (a token's 120 calls a minute: waited out)
+    for i in range(70):
+        r = rpc(token, "tools/call", {"name": name, "arguments": args})["result"]
+        c = r["content"]
+        if not str(c[0].get("text")).startswith("Over 120 calls a minute"):
+            break
+        time.sleep(1)
     assert len(c) == 1 and c[0]["type"] == "text", r
     assert r["isError"] == error, (name, args, r)
     print(" ", name, json.dumps(args), "->", c[0]["text"][:120])
@@ -321,6 +328,29 @@ elif phase == "build":
             "export_scene", "photorealism", "put_texture", "get_ground"):
         assert w in vis, (w, vis)
     call(tok, "get_guide", {"topic": "nope"}, error=True)
+    # [MCP_NEW_TOOLS] the tools as they are now, this token's alone; a batch
+    # of one op calls any of them, with that tool's rights, caps and refusals
+    names = [t["name"] for t in rpc(tok, "tools/list")["result"]["tools"]]
+    tt = call(tok, "get_guide", {"topic": "tools"})
+    assert re.findall(r"^- (\w+)\(", tt, re.M) == names, tt
+    assert re.search(r"\n- link\([^)]*\bid: integer", tt) and len(tt) < 32768, (len(tt), tt)
+    whole = call(tok, "get_guide", {"topic": "tools", "tool": "put_type"})
+    assert whole.startswith("put_type: Puts a custom type") and '"required"' in whole, whole
+    call(tok, "get_guide", {"topic": "tools", "tool": "set_builder"}, error=True)
+    assert 'topic "tools"' in ins and "batch with one op" in ins, ins
+    def one(tool, args=None, error=False):
+        op = {"tool": tool} if args is None else {"tool": tool, "args": args}
+        return call(tok, "batch", {"ops": [op]}, error=error)
+    assert one("list_types", {"type": "kit/timer"}) == call(tok, "list_types", {"type": "kit/timer"})
+    assert isinstance(json.loads(one("get_state")), dict)
+    for tool, args in (("set_builder", {"name": "kitboss", "on": True}),
+            ("publish_log", {}), ("list_games", {}), ("nope", {}), ("batch", {"ops": []}),
+            ("get_voxels", {"at": [0, 0, 0], "size": [17, 16, 16]}),
+            ("rename", {"id": 1, "nope": 2}), ("rename", "x")):
+        r = one(tool, args, error=True)
+        if tool not in ("nope", "batch") and args != "x":
+            assert r == call(tok, tool, args, error=True), r
+    print("the tools' topic", len(tt), "characters")
     print("instructions", len(ins), "characters, get_guide", len(guide),
         "its visuals", len(vis))
     st = state(tok)

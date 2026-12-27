@@ -143,9 +143,13 @@ namespace kit {
 				"effects), what you can and cannot see of it; read it before "
 				"changing a look. topic \"music\": kit/music and the song format "
 				"(jam1), every line and parameter; read it before writing a "
-				"song.",
+				"song. topic \"tools\": every tool of this server's that you may "
+				"call, as they are now (it may have got some since you "
+				"connected), each one's arguments and what it does; with tool, "
+				"one of them whole.",
 				R"J({"type": "object", "properties": {"topic": {"type": "string",
-				"enum": ["visuals", "music"], "description": "None: the main guide"}}})J", ""},
+				"enum": ["visuals", "music", "tools"], "description": "None: the main guide"},
+				"tool": {"type": "string", "description": "topic tools: this one's whole description and schema"}}})J", ""},
 			{"analyze_music", "=music", "Your ears for music: renders a song "
 				"on the server and measures it, since you cannot listen. It "
 				"renders the whole play order plus 0.1 s past the loop's join, "
@@ -884,7 +888,9 @@ namespace kit {
 			// [KIT_AGENT_NEXT_2] 4 (agent_batch())
 			{"batch", "batch", "Many edits in one call, all or nothing, one "
 				"undo: ops [{tool, args}] (64 at most), each as that tool alone "
-				"would do it, in order. Tools: place, place_prefab, set_param, "
+				"would do it, in order. One op alone: any tool of this server's, "
+				"in your own list or not (get_guide topic \"tools\" lists them), "
+				"called and answered as itself. More: place, place_prefab, set_param, "
 				"link, unlink, delete, move, rename, set_comments, "
 				"add_component, remove_component, set_parent, duplicate, "
 				"set_voxels, edit_voxels, edit_terrain. Every op is checked "
@@ -1294,8 +1300,25 @@ namespace kit {
 				return false;
 			};
 			m_mcp.call = [this](const accounts::Interface::AgentToken &at,
-					const ss_ &name, const json::Value &args,
+					const ss_ &called, const json::Value &given,
 					accounts::mcp::Call &c){
+				// [MCP_NEW_TOOLS] A batch of one op is that tool, called by
+				// this token as by its own name: how a tool newer than the
+				// list an agent read as it connected is reached
+				ss_ name = called;
+				json::Value args = given;
+				const json::Value &ops = given.get("ops");
+				if(name == "batch" && given.size() == 1 && ops.is_array() &&
+						ops.size() == 1){
+					const json::Value one = ops.at(0u);
+					const ss_ tool = jstr(one, "tool");
+					const json::Value &oa = one.get("args");
+					if(tool != "batch" && m_mcp.has_tool(tool) &&
+							(oa.is_undefined() || oa.is_object())){
+						name = tool;
+						args = oa;
+					}
+				}
 				const AgentTool *t = nullptr;
 				for(const AgentTool &x : agent_tools())
 					if(name == x.name)
@@ -1883,7 +1906,8 @@ namespace kit {
 						"place_prefab, set_param, link, unlink, delete, move, "
 						"rename, set_comments, add_component, remove_component, "
 						"set_parent, duplicate, set_voxels, edit_voxels, "
-						"edit_terrain); nothing changed";
+						"edit_terrain; another tool: the one op of a batch); "
+						"nothing changed";
 			const json::Value args = o.get("args").is_object() ?
 					o.get("args") : json::object();
 			if(!o.get("args").is_undefined() && !o.get("args").is_object())
@@ -2930,9 +2954,12 @@ namespace kit {
 				return agent_visuals();
 			if(topic == "music")
 				return agent_music();
+			if(topic == "tools")
+				return agent_tools_text(peer, jstr(a, "tool"), failed);
 			if(!topic.empty()){
 				failed = true;
-				return "topic: \"visuals\", \"music\" or none (the main guide)";
+				return "topic: \"visuals\", \"music\", \"tools\" or none (the "
+						"main guide)";
 			}
 			return agent_guide(p.name, true);
 		}
@@ -3857,6 +3884,51 @@ namespace kit {
 			}
 		}
 		return out;
+	}
+
+	// [MCP_NEW_TOOLS] get_guide's topic "tools": the agent's tools/list as it
+	// is now, a line each: its arguments (?: may be left out) and its
+	// description's first sentence; one: that one whole
+	ss_ Module::agent_tools_text(size_t peer, const ss_ &one, bool &failed)
+	{
+		json::Value list = json::array();
+		if(const Agent *ag = agent_of(peer)){
+			accounts::Interface::AgentToken at;
+			at.name = ag->account;
+			at.scope = ag->scope;
+			m_mcp.list(at, list);
+		}
+		ss_ s = "The tools you may call now. One not in your own list: batch "
+				"{\"ops\": [{\"tool\": \"<name>\", \"args\": {...}}]}. topic tools "
+				"with tool <name>: its whole description and arguments.\n";
+		for(unsigned i = 0; i < list.size(); i++){
+			const json::Value t = list.at(i);
+			const ss_ name = jstr(t, "name"), about = jstr(t, "description");
+			const json::Value schema = t.get("inputSchema");
+			if(name == one)
+				return name+": "+about+"\nArguments: "+schema.stringify();
+			std::set<ss_> need;
+			const json::Value &req = schema.get("required");
+			for(unsigned k = 0; k < req.size(); k++)
+				need.insert(req.at(k).as_string());
+			ss_ args;
+			for(json::Iterator it(schema.get("properties")); it; ++it){
+				const json::Value v = *it;
+				ss_ type = jstr(v, "type", "any");
+				const json::Value &en = v.get("enum");
+				for(unsigned k = 0; k < en.size(); k++)
+					type = (k ? type+"|" : ss_())+en.at(k).as_string();
+				args += (args.empty() ? "" : ", ")+ss_(it.key())+
+						(need.count(it.key()) ? ": " : "?: ")+type;
+			}
+			s += "- "+name+"("+args+"): "+cut_utf8(about.substr(0,
+					about.find(". ")), 300)+"\n";
+		}
+		if(one.empty())
+			return s;
+		failed = true;
+		return "no tool \""+one.substr(0, 64)+"\" that you may call (topic tools "
+				"without tool lists them)";
 	}
 
 	// The guide: how a composition is built and run, then the palette's
