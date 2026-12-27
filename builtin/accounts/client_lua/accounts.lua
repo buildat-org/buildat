@@ -3416,6 +3416,7 @@ function M.invite_page(back)
 			inv.ask("new")
 		end
 	end
+	local q
 	if st and not st.on then
 		button(w, "Let friends join...", function()
 			buildat.tab_host("ask")
@@ -3457,35 +3458,36 @@ function M.invite_page(back)
 		if st and st.share then
 			button(w, "Share...", function() buildat.tab_host("share") end)
 		end
-		local q = qr_image(w, link, math.min(w.width - 32,
-				magic.ui.root.height - (st and 420 or 360) - 30 * math.min(#i.guests, 4)))
+		-- (in the place of what is below it: a phone has room for one)
+		button(w, inv.qr and "Hide QR code" or "Show QR code", function()
+			inv.qr = not inv.qr
+			M.invite_page(page_back)
+		end)
+		q = inv.qr and qr_image(w, link, math.min(w.width - 32,
+				magic.ui.root.height - (st and 420 or 360)))
 		if q then
 			q:SetAlignment(magic.HA_CENTER, magic.VA_TOP)
+		else
+			local r = row(w)
+			button(r, "New link", function() inv.ask("new") end)
+			button(r, st and "Stop" or "End the link", function()
+				if st then
+					buildat.tab_host("stop")
+				else
+					inv.ask("end")
+				end
+			end)
+			page_text(w, st and "New link ends this one, but those in the " ..
+					"game stay; Stop takes everybody out." or
+					"Either one ends this link and forgets those who are not " ..
+					"in the game now.", DIM)
 		end
-		local r = row(w)
-		button(r, "New link", function() inv.ask("new") end)
-		button(r, st and "Stop" or "End the link", function()
-			if st then
-				buildat.tab_host("stop")
-			else
-				inv.ask("end")
-			end
-		end)
-		page_text(w, st and "New link ends this one: those in the game stay, " ..
-				"and whoever comes later, or comes back, needs the new one. " ..
-				"Stop closes the game to friends: " ..
-				"those in it are out, and the link works again when you let " ..
-				"friends join again." or
-				"Either one stops this link and forgets everybody who " ..
-				"is not in the game now: their names and places. Those in it " ..
-				"stay; after End, until they leave or reload the page.", DIM)
 	end
 	-- Those who joined by a link, each with a way out; four at a time
-	if #i.guests > 0 then
+	if #i.guests > 0 and not q then
 		if i.secret ~= "" then
-			page_text(w, "Remove takes somebody out. They can come back by " ..
-					"the link until you " .. (st and "" or "end it or ") ..
-					"make a new one.", DIM)
+			page_text(w, "Somebody removed can come back until the link is " ..
+					"a new one.", DIM)
 		end
 		local list = w:CreateChild("ListView")
 		list:SetStyleAuto()
@@ -3516,6 +3518,7 @@ end
 
 -- The invite page, who is in now asked for it
 function M.open_invite(back)
+	inv.qr = false
 	M.invite_page(back)
 	inv.ask("get")
 end

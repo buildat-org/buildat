@@ -771,12 +771,6 @@ buildat.leave_web_page(go) -> bool or nil
 - On the web, whether there is a page before this one, and with go, back
   to it, past the web page's own history entries ([HEARTH_WEB_BACK]); nil
   natively.
-buildat.tab_host(what) -> {on, ready, text, base, share} or nil
-- [TAB_HOST] On the web, a game whose server runs in this page and that
-  friends may be let into (doc/tab_host.txt): how that stands; text is for
-  the player. what: "state"; "ask", which shows the page's own panel, whose
-  button alone turns it on; "stop"; "share", the browser's share sheet with
-  the link. nil anywhere else. builtin/accounts' "Invite friends" uses it.
 buildat.feedback() -> {subject, package, version, engine, platform, place}
     or nil
 - The Hearth's side of set_feedback(), once; place is true for "Discuss"
